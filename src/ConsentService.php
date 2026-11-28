@@ -76,7 +76,8 @@ class ConsentService {
                 ':consent_key' => $key,
                 ':version' => $definition['version'],
                 ':consent_text' => $definition['text'],
-                ':ip_hash' => GdprService::hashPii($ip),
+                // R63 (review round 28, finding 2): kept without the hash while a restore holds the GDPR salt aside (was: checkout failed).
+                ':ip_hash' => GdprService::hashPiiOrNull($ip) ?? '',
                 ':user_agent' => substr($userAgent, 0, 500),
             ]);
         }

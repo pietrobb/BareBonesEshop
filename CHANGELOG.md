@@ -503,6 +503,15 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   postcode ("10115", "1051") or note line ended in a blank error 500 instead of "Checkout failed" with its reference:
   the masking itself threw. It now masks the postcode like the other typed fields.
 
+- **The shop keeps selling while a restore holds the GDPR salt aside (review round 28, findings 2, 3 and 11).** After a
+  restore onto a new server, until the salt was moved in, the cookie banner (with and without JavaScript), the account's
+  privacy preferences and every checkout with a consent (the digital-delivery one is on by default) answered error 500,
+  and so did the admin GDPR export and a guest's customer page. These records are now kept without their hash meanwhile;
+  an erasure is refused with the reason, and `setup.php doctor` fails `backup.set_aside` (was: a warning) naming what
+  each missing copy stops, now with the legal texts and jobs set aside too. A shop running as another user than the
+  restore, which cannot list the restore's 0700 directories, still started a new salt: the restore now names the copy in
+  `<gdpr_salt_file>.pending`, and a recovery directory the shop cannot list is not taken as empty.
+
 - **The signed update from 2.1.0, 2.1.1 and 2.1.2 installs again (review round 27, finding 1).** `apply` runs this
   release's migrations inside the installed updater, whose `DataOverrides` is already loaded with its old code; six
   new migrations reach `Bootstrap::stores()`, which called `DataOverrides::readStores()` that 2.1.x does not have, so

@@ -1555,6 +1555,7 @@ class BackupService
         $staged = null;
         $stagingDir = null;
         $asideRun = null;
+        $saltPending = null;
         try {
             $staged = self::stagingPath('.files.tar');
             $archiveMeta = self::downloadVerified($archivePath, $staged);
@@ -1673,6 +1674,7 @@ class BackupService
                 }
                 $plan[] = [$entry, $source, $target, $base, $ownership, $overwrite];
                 if ($isAside) $destinations[$entry] = ['aside' => $target, 'live' => $liveTarget];
+                if ($isAside && $name === 'gdpr_salt' && !file_exists($liveTarget) && !is_link($liveTarget)) $saltPending = [$entry, $liveTarget, $target];
                 if ($isQuarantined) $quarantined[] = $entry;
                 elseif ($isAside) $setAside[] = $entry;
             }
@@ -1705,6 +1707,9 @@ class BackupService
                 if ($overwrite) $overwritten[] = $entry;
             }
             if ($asideRun !== null) self::pruneAsideRuns($asideRun);
+            // R63 (review round 28, finding 3): the shop may run as another user, who cannot list this restore's 0700
+            // directories and took the salt for missing: the copy is named next to where the salt belongs.
+            if ($saltPending !== null && in_array($saltPending[0], $writtenAside, true)) RestoreRecovery::markPending($saltPending[1], $saltPending[2]);
             // R61 (review round 26, low): "written" counts the files written into the shop only (was: also those set aside).
             self::log("RESTORE FILES OK src={$archivePath} written=" . count($written) . " unchanged={$unchanged} overwritten=" . count($overwritten)
                 . ($skippedSources !== [] ? ' skipped_sources=' . implode(',', array_keys($skippedSources)) : '')

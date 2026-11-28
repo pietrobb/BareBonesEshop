@@ -82,7 +82,8 @@ try {
         'R62 restore: each with the copy and the path the shop reads it from');
 
     $r62rChecks = $r62rDoctor($r62rCfg);
-    assert_true(($r62rChecks['backup.set_aside']['status'] ?? '') === 'warn'
+    // R63 (review round 28, finding 2): a fail that names what each copy stops (was: a warning).
+    assert_true(($r62rChecks['backup.set_aside']['status'] ?? '') === 'fail'
         && str_contains((string)$r62rChecks['backup.set_aside']['message'], $r62rAside . '/gdpr_salt -> ' . $r62rData . '/gdpr_salt'),
         'R62 doctor: backup.set_aside warns with each copy and where it belongs (was: nothing)');
     $r62rStoresAction = (string)($r62rChecks['stores.file']['action'] ?? '');

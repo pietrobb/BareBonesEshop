@@ -10,6 +10,15 @@ final class RestoreRecovery
     /** One-file sources a restore sets aside where the live shop lacks them (BackupService::defaultFileSources()). */
     public const FILE_SOURCES = ['gdpr_salt', 'stores', 'shipping', 'mail'];
 
+    /**
+     * R63 (review round 28, finding 11): directory sources whose files a restore sets aside where the live shop lacks them
+     * (BackupService::ASIDE_SOURCES). Not themes or uploads: what they set aside is quarantined scripts, never to be moved in.
+     */
+    public const DIRECTORY_SOURCES = ['legal', 'jobs'];
+
+    /** R63 (review round 28, finding 3): next to the live GDPR salt, readable by the web user: <gdpr_salt>.pending. */
+    public const PENDING_SUFFIX = '.pending';
+
     /** backup_recovery_dir, else <private_runtime_dir>/restore-recovery, as BackupService::init() uses it. */
     public static function directory(array $appCfg, string $rootDir): string
     {
@@ -24,7 +33,7 @@ final class RestoreRecovery
      * <recovery>/from-backup/<time>-<random>/, newest first. Only real directories and regular files, never through a link.
      * @return list<string>
      */
-    public static function asideCopies(string $recoveryDir, string $basename): array
+    public static function asideCopies(string $recoveryDir, string $basename, bool $directory = false): array
     {
         if ($recoveryDir === '' || $basename === '') return [];
         $root = rtrim(str_replace('\\', '/', $recoveryDir), '/') . '/from-backup';
@@ -34,7 +43,7 @@ final class RestoreRecovery
             if (preg_match('/^\d{8}-\d{6}-[0-9a-f]{12}$/D', $entry) !== 1) continue;
             $run = $root . '/' . $entry;
             $copy = $run . '/' . $basename;
-            if (is_link($run) || !is_dir($run) || is_link($copy) || !is_file($copy)) continue;
+            if (is_link($run) || !is_dir($run) || is_link($copy) || !($directory ? is_dir($copy) : is_file($copy))) continue;
             $copies[$entry] = $copy;
         }
         krsort($copies, SORT_STRING);
@@ -56,6 +65,87 @@ final class RestoreRecovery
             $copy = self::asideCopies($recoveryDir, basename($live))[0] ?? null;
             if ($copy !== null) $missing[$name] = ['copy' => $copy, 'live' => $live];
         }
+        // R63 (review round 28, finding 11): the legal texts and queued jobs set aside where the live shop lacks them. Was:
+        // only one-file sources were listed, so a restore onto a new server named 3 of its 6 copies.
+        foreach (self::DIRECTORY_SOURCES as $name) {
+            $live = rtrim(str_replace('\\', '/', (string)($sources[$name] ?? '')), '/');
+            if ($live === '') continue;
+            foreach (self::asideCopies($recoveryDir, $name, true) as $copy) {
+                $absent = self::absentBelow($copy, $live);
+                if ($absent > 0) {
+                    $missing[$name] = ['copy' => $copy, 'live' => $live, 'files' => $absent];
+                    break;
+                }
+            }
+        }
         return $missing;
+    }
+
+    /** The regular files below $copy (not through links) that $live lacks, counted. */
+    private static function absentBelow(string $copy, string $live): int
+    {
+        $absent = 0;
+        $pending = [''];
+        while ($pending !== []) {
+            $relative = array_pop($pending);
+            foreach (@scandir($copy . $relative) ?: [] as $entry) {
+                if ($entry === '.' || $entry === '..') continue;
+                $path = $copy . $relative . '/' . $entry;
+                if (is_link($path)) continue;
+                if (is_dir($path)) $pending[] = $relative . '/' . $entry;
+                elseif (is_file($path) && !file_exists($live . $relative . '/' . $entry)) $absent++;
+            }
+        }
+        return $absent;
+    }
+
+    /**
+     * R63 (review round 28, finding 3): the part of the recovery directory this user cannot list (the directory itself,
+     * from-backup or a restore's run), or null. A restore run as another user (root, a deploy user) leaves its 0700
+     * directories closed to the web user, which then saw no copy and started a new GDPR salt.
+     */
+    public static function unlistable(string $recoveryDir): ?string
+    {
+        if ($recoveryDir === '') return null;
+        $dir = rtrim(str_replace('\\', '/', $recoveryDir), '/');
+        $root = $dir . '/from-backup';
+        foreach ([$dir, $root] as $path) {
+            if (is_link($path) || !is_dir($path)) return null;
+            if (@scandir($path) === false) return $path;
+        }
+        foreach (@scandir($root) ?: [] as $entry) {
+            if (preg_match('/^\d{8}-\d{6}-[0-9a-f]{12}$/D', $entry) !== 1) continue;
+            $run = $root . '/' . $entry;
+            if (!is_link($run) && is_dir($run) && @scandir($run) === false) return $run;
+        }
+        return null;
+    }
+
+    /** The copy a restore named in <live>.pending (a regular file, not a link), or null when there is none. */
+    public static function pendingCopy(string $live): ?string
+    {
+        $marker = $live . self::PENDING_SUFFIX;
+        if (is_link($marker) || !is_file($marker)) return null;
+        $copy = trim((string)@file_get_contents($marker, false, null, 0, 4096));
+        return $copy !== '' ? $copy : $marker;
+    }
+
+    /**
+     * Records next to a missing live file which copy the restore set aside (<live>.pending, 0644), for a shop running as
+     * another user than the restore. False when the live file's directory is missing or not writable here.
+     */
+    public static function markPending(string $live, string $copy): bool
+    {
+        $marker = $live . self::PENDING_SUFFIX;
+        $dir = dirname($live);
+        if (file_exists($live) || is_link($marker) || is_link($dir) || !is_dir($dir) || !is_writable($dir)) return false;
+        $temp = $dir . '/.' . basename($marker) . '.' . bin2hex(random_bytes(6));
+        if (@file_put_contents($temp, $copy . "\n", LOCK_EX) === false) return false;
+        @chmod($temp, 0644);
+        if (!@rename($temp, $marker)) {
+            @unlink($temp);
+            return false;
+        }
+        return true;
     }
 }
