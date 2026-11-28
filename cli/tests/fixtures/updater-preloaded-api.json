@@ -1,5 +1,5 @@
 {
-    "_about": "Application classes each release's updater has loaded before it swaps the files, with their API, and the migrations that release has. Written by php cli/test-release-upgrade.php --record-preloaded; read by cli/tests/UpdaterCompat.php.",
+    "_about": "Application classes each release's updater has loaded before it swaps the files, with their API, and the migrations that release has; the classes it loads after the swap (this release's code) and what its own code calls in them (after_entries). Written by php cli/test-release-upgrade.php --record-preloaded; read by cli/tests/UpdaterCompat.php.",
     "releases": {
         "2.1.0": {
             "migrations": [
@@ -426,7 +426,44 @@
                     ],
                     "props": []
                 }
-            }
+            },
+            "loaded_after": [
+                "AppConfig",
+                "Bootstrap",
+                "CatalogAttributes",
+                "CoreIntegrity",
+                "EurRates",
+                "Import",
+                "InvoiceService",
+                "JobQueue",
+                "Logger",
+                "MigrationSql",
+                "Migrator",
+                "ObsoleteAdminForms",
+                "OrderAddress",
+                "OssThreshold",
+                "SalesDaily",
+                "SalesReport",
+                "Search",
+                "SellerLegal",
+                "ShopTime",
+                "StoreContext",
+                "Str",
+                "VatService"
+            ],
+            "after_entries": [
+                "CoreIntegrity::__construct",
+                "CoreIntegrity::record",
+                "Logger::error",
+                "Logger::phpLog",
+                "Logger::warning",
+                "Migrator::__construct",
+                "Migrator::apply",
+                "ObsoleteAdminForms::find",
+                "StoreContext::current",
+                "StoreContext::hasCurrent",
+                "Str::slug"
+            ]
         },
         "2.1.1": {
             "migrations": [
@@ -898,7 +935,44 @@
                     ],
                     "props": []
                 }
-            }
+            },
+            "loaded_after": [
+                "AppConfig",
+                "Bootstrap",
+                "CatalogAttributes",
+                "CoreIntegrity",
+                "EurRates",
+                "Import",
+                "InvoiceService",
+                "JobQueue",
+                "Logger",
+                "MigrationSql",
+                "Migrator",
+                "ObsoleteAdminForms",
+                "OrderAddress",
+                "OssThreshold",
+                "SalesDaily",
+                "SalesReport",
+                "Search",
+                "SellerLegal",
+                "ShopTime",
+                "StoreContext",
+                "Str",
+                "VatService"
+            ],
+            "after_entries": [
+                "CoreIntegrity::__construct",
+                "CoreIntegrity::record",
+                "Logger::error",
+                "Logger::phpLog",
+                "Logger::warning",
+                "Migrator::__construct",
+                "Migrator::apply",
+                "ObsoleteAdminForms::find",
+                "StoreContext::current",
+                "StoreContext::hasCurrent",
+                "Str::slug"
+            ]
         },
         "2.1.2": {
             "migrations": [
@@ -1373,7 +1447,44 @@
                     ],
                     "props": []
                 }
-            }
+            },
+            "loaded_after": [
+                "AppConfig",
+                "Bootstrap",
+                "CatalogAttributes",
+                "CoreIntegrity",
+                "EurRates",
+                "Import",
+                "InvoiceService",
+                "JobQueue",
+                "Logger",
+                "MigrationSql",
+                "Migrator",
+                "ObsoleteAdminForms",
+                "OrderAddress",
+                "OssThreshold",
+                "SalesDaily",
+                "SalesReport",
+                "Search",
+                "SellerLegal",
+                "ShopTime",
+                "StoreContext",
+                "Str",
+                "VatService"
+            ],
+            "after_entries": [
+                "CoreIntegrity::__construct",
+                "CoreIntegrity::record",
+                "Logger::error",
+                "Logger::phpLog",
+                "Logger::warning",
+                "Migrator::__construct",
+                "Migrator::apply",
+                "ObsoleteAdminForms::find",
+                "StoreContext::current",
+                "StoreContext::hasCurrent",
+                "Str::slug"
+            ]
         }
     }
 }

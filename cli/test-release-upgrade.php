@@ -17,8 +17,10 @@ require_once __DIR__ . '/cli-only.php';
  * MySQL: TEST_MYSQL_UPDATE_HOST/_PORT/_USER/_PASS (the user creates and drops barebones_rel_*), TEST_MYSQL_DUMP_BINARY and
  * TEST_MYSQL_CLIENT_BINARY (a client that matches the server: MariaDB's dump of a MySQL 8 schema does not restore).
  * --record-preloaded writes, per release, which application classes its updater had loaded before the swap and their
- * API: cli/tests/UpdaterCompat.php checks every migration against it in the ordinary suite. Without the option the run
- * fails when that file does not cover a tested release's loaded classes. Needs git, tar and the tags.
+ * API, and (R63) the classes it loads after the swap with what its own code calls in them: cli/tests/UpdaterCompat.php
+ * checks every migration and those calls against it in the ordinary suite. Without the option the run fails when that
+ * file does not cover a tested release's loaded classes, records another API for one, or misses a class or call after
+ * the swap. Runs as root too (the shop is named in BBE_INSTALLED_ROOT). Needs git, tar and the tags.
  */
 require_once __DIR__ . '/../src/autoload.php';
 
@@ -99,6 +101,9 @@ foreach ($tags as $tag) {
         releaseUpgradeRun(['php', $work . '/new/cli/build-update.php', "--from={$work}/old", "--to={$work}/new", "--base-version={$baseVersion}",
             '--version=0.0.0-upgrade', "--output={$work}/package", "--secret-key={$work}/update-secret.key"], $shop);
         $updateEnv = ['BAREBONES_UPDATE_PUBLIC_KEY' => trim((string)file_get_contents($work . '/update-public.key'))];
+        // R63 (review round 28, finding 10): as root, the 2.1.x updater runs the new release's theme probe only for a shop
+        // named in BBE_INSTALLED_ROOT (the upgrade notes); this shop is root's alone.
+        if (function_exists('posix_geteuid') && posix_geteuid() === 0) $updateEnv['BBE_INSTALLED_ROOT'] = $shop;
         releaseUpgradeRun(['php', 'cli/update.php', 'baseline', "--version={$baseVersion}"], $shop, $updateEnv);
 
         $apply = ['php', 'cli/update.php', 'apply', "--package={$work}/package"];
@@ -136,11 +141,27 @@ foreach ($tags as $tag) {
             if ($record !== null) {
                 $recorded[$baseVersion] = $preloaded;
             } else {
-                $missing = array_diff(array_keys($preloaded['classes']), array_keys($fixtureReleases[$baseVersion]['classes'] ?? []));
-                if (!isset($fixtureReleases[$baseVersion]) || $missing !== []) {
+                $fixed = $fixtureReleases[$baseVersion] ?? null;
+                $missing = array_diff(array_keys($preloaded['classes']), array_keys($fixed['classes'] ?? []));
+                // R63 (review round 28, finding 9): the recorded API too, not only the class names (a member recorded that
+                // the release lacks hides every use of it), and the classes loaded after the swap.
+                $differs = array_keys(array_filter($preloaded['classes'], static fn(array $api, string $class): bool =>
+                    isset($fixed['classes'][$class]) && releaseUpgradeApi($fixed['classes'][$class]) !== releaseUpgradeApi($api), ARRAY_FILTER_USE_BOTH));
+                $after = [...array_diff($preloaded['loaded_after'], $fixed['loaded_after'] ?? [], array_keys($fixed['classes'] ?? [])),
+                    ...array_diff($preloaded['after_entries'], $fixed['after_entries'] ?? [])];
+                $fix = " php cli/test-release-upgrade.php --from={$tag} --driver={$driver} --record-preloaded={$fixturePath}";
+                if ($fixed === null || $missing !== []) {
                     throw new RuntimeException("{$fixturePath} does not record that the {$baseVersion} updater ({$driver}) had "
                         . implode(', ', $missing ?: ['its classes']) . ' loaded, so the regression suite cannot check the migrations'
-                        . " against them: php cli/test-release-upgrade.php --from={$tag} --driver={$driver} --record-preloaded={$fixturePath}");
+                        . " against them:{$fix}");
+                }
+                if ($differs !== []) {
+                    throw new RuntimeException("{$fixturePath} records another API of the {$baseVersion} updater's " . implode(', ', $differs)
+                        . " than that release has:{$fix}");
+                }
+                if ($after !== []) {
+                    throw new RuntimeException("{$fixturePath} does not record that the {$baseVersion} updater ({$driver}) loads "
+                        . implode(', ', $after) . " after the swap (classes, or members its own code calls in them), so the regression suite does not check the code it runs there:{$fix}");
                 }
             }
         }
@@ -163,11 +184,17 @@ foreach ($tags as $tag) {
 if ($record !== null && $failures === 0) {
     $fixture = is_file($record) ? (json_decode((string)file_get_contents($record), true) ?: []) : [];
     $fixture['_about'] = 'Application classes each release\'s updater has loaded before it swaps the files, with their API, and the'
-        . ' migrations that release has. Written by php cli/test-release-upgrade.php --record-preloaded; read by cli/tests/UpdaterCompat.php.';
+        . ' migrations that release has; the classes it loads after the swap (this release\'s code) and what its own code calls in'
+        . ' them (after_entries). Written by php cli/test-release-upgrade.php --record-preloaded; read by cli/tests/UpdaterCompat.php.';
     // Per release the union over drivers: the MySQL path loads classes the SQLite one does not.
     foreach ($recorded as $version => $release) {
         $release['classes'] += $fixture['releases'][$version]['classes'] ?? [];
         ksort($release['classes']);
+        // A class one driver loads before the swap and the other after stays in both: each path runs other code.
+        foreach (['loaded_after', 'after_entries'] as $list) {
+            $release[$list] = array_values(array_unique([...$release[$list], ...($fixture['releases'][$version][$list] ?? [])]));
+            sort($release[$list]);
+        }
         $fixture['releases'][$version] = $release;
     }
     ksort($fixture['releases']);
@@ -208,10 +235,13 @@ function releaseUpgradeTail(string $output, int $lines): string
     return implode("\n", array_slice(explode("\n", rtrim($output)), -$lines));
 }
 
-/** An LF export of $ref, as the release owner builds packages from (CRLF text is refused by build-update). */
+/**
+ * An LF export of $ref, as the release owner builds packages from (CRLF text is refused by build-update). R63 (finding 10):
+ * --no-same-permissions, or tar run as root keeps the archive's 0664 instead of applying the umask.
+ */
 function releaseUpgradeExport(string $repo, string $ref, string $into): void
 {
-    releaseUpgradeRun(['sh', '-c', 'git -c core.autocrlf=false archive --format=tar "$0" | tar -x -C "$1"', $ref, $into], $repo);
+    releaseUpgradeRun(['sh', '-c', 'git -c core.autocrlf=false archive --format=tar "$0" | tar -x --no-same-permissions -C "$1"', $ref, $into], $repo);
 }
 
 /** vendor/bbf as a recursive clone of $ref has it (git archive leaves submodules out; the installer needs it). */
@@ -220,7 +250,7 @@ function releaseUpgradeExportBbf(string $repo, string $ref, string $into): void
     [, $tree] = releaseUpgradeRun(['git', 'ls-tree', $ref, 'vendor/bbf'], $repo);
     if (!preg_match('/\bcommit ([0-9a-f]{40})\b/', $tree, $m)) throw new RuntimeException("{$ref} has no vendor/bbf submodule");
     if (!is_dir($into)) mkdir($into, 0700, true);
-    releaseUpgradeRun(['sh', '-c', 'git -C vendor/bbf archive --format=tar "$0" | tar -x -C "$1"', $m[1], $into], $repo);
+    releaseUpgradeRun(['sh', '-c', 'git -C vendor/bbf archive --format=tar "$0" | tar -x --no-same-permissions -C "$1"', $m[1], $into], $repo);
 }
 
 /** @param array<string, string> $settings */
@@ -270,17 +300,37 @@ function releaseUpgradeStorefront(string $shop): int
 /**
  * The classes the release's updater had loaded before the swap (the probe logged them, each with the file it found),
  * whose code there is the release's own, and their API as that release defines it.
- * @return array{migrations: list<string>, classes: array<string, array{methods: list<string>, constants: list<string>, props: list<string>}>}
+ * @return array{migrations: list<string>, classes: array<string, array{methods: list<string>, constants: list<string>, props: list<string>}>, loaded_after: list<string>, after_entries: list<string>}
  */
 function releaseUpgradePreloaded(string $work, string $shop): array
 {
     $classes = [];
+    $relativeOf = [];
+    $after = [];
     foreach (file($work . '/preloaded.log', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
         [$class, $relative, $before] = array_pad(explode("\t", $line), 3, '');
-        if ($before !== 'before' || !str_starts_with($relative, 'src/') || !is_file($work . '/old/' . $relative)) continue;
-        $classes[$class] = true;
+        if (!str_starts_with($relative, 'src/')) continue;
+        if ($before === 'before' && is_file($work . '/old/' . $relative)) [$classes[$class], $relativeOf[$class]] = [true, $relative];
+        elseif ($before === 'after' && is_file($work . '/new/' . $relative)) $after[$class] = true;
     }
     ksort($classes);
+    // R63 (review round 28, finding 9): and the classes it loads after the swap, this release's code run by the old updater,
+    // with what the old updater's own code (its preloaded classes, cli/update.php) calls in them: where the check starts.
+    $after = array_diff_key($after, $classes);
+    $entries = [];
+    require_once __DIR__ . '/tests/UpdaterCompat.php';
+    $oldFiles = array_map(static fn(string $relative): string => $work . '/old/' . $relative, array_values($relativeOf));
+    foreach ([...$oldFiles, $work . '/old/cli/update.php'] as $oldFile) {
+        foreach (UpdaterCompat::functionsOf($oldFile) as $info) {
+            foreach ($info['calls'] as [$target]) {
+                if (isset($after[explode('::', $target, 2)[0]])) $entries[$target] = true;
+            }
+        }
+    }
+    $after = array_keys($after);
+    sort($after);
+    $entries = array_keys($entries);
+    sort($entries);
     $script = 'require $argv[1] . "/src/autoload.php"; $out = [];'
         . ' foreach (array_slice($argv, 2) as $c) { $r = new ReflectionClass($c);'
         . ' $m = array_values(array_map(fn($x) => $x->getName(), array_filter($r->getMethods(), fn($x) => !$x->isPrivate())));'
@@ -290,7 +340,18 @@ function releaseUpgradePreloaded(string $work, string $shop): array
     [, $json] = releaseUpgradeRun(['php', '-r', $script, $work . '/old', ...array_keys($classes)], $shop);
     $api = json_decode($json, true);
     if (!is_array($api)) throw new RuntimeException("cannot read the API of the preloaded classes:\n" . releaseUpgradeTail($json, 5));
-    return ['migrations' => releaseUpgradeMigrations($work . '/old'), 'classes' => $api];
+    return ['migrations' => releaseUpgradeMigrations($work . '/old'), 'classes' => $api, 'loaded_after' => $after, 'after_entries' => $entries];
+}
+
+/** @param array<string, mixed> $api  @return array<string, list<string>> methods, constants and props, sorted */
+function releaseUpgradeApi(array $api): array
+{
+    $out = [];
+    foreach (['methods', 'constants', 'props'] as $kind) {
+        $out[$kind] = array_values(array_map('strval', (array)($api[$kind] ?? [])));
+        sort($out[$kind]);
+    }
+    return $out;
 }
 
 function releaseUpgradeRemove(string $path): void

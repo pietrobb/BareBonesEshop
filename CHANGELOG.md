@@ -512,6 +512,19 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   restore, which cannot list the restore's 0700 directories, still started a new salt: the restore now names the copy in
   `<gdpr_salt_file>.pending`, and a recovery directory the shop cannot list is not taken as empty.
 
+- **A restore no longer deletes another installation's files (review round 28, finding 8).** Configured paths went into
+  file patterns unescaped: with the SQLite database under a directory such as `/srv/shop[1]/`, the `[1]` matched
+  `/srv/shop1/`, whose restore copies the doctor listed and the restore's clean-up deleted; migrations, jobs, backups and
+  translations under such a path were not found. Every configured path is now matched literally.
+
+- **The update check sees what the 2.1.x updater runs after the swap (review round 28, findings 9 and 10).** The static
+  check missed `\Class::method()`, `new X()` and the methods called on the object it makes, and code the installed
+  updater loads only after the swap: `Migrator`, whose lock on a file system without `flock` called
+  `FileSystem::noFileLocks()`, which 2.1.x does not have ("Call to undefined method" instead of the reason; it now
+  checks first). The fixture now records which classes each 2.1.x updater loads after the swap and what its own code calls
+  in them, and `cli/test-release-upgrade.php` fails when the recorded API of a loaded class differs from the release's,
+  not only when a class name is missing. The gate also runs as root.
+
 - **The signed update from 2.1.0, 2.1.1 and 2.1.2 installs again (review round 27, finding 1).** `apply` runs this
   release's migrations inside the installed updater, whose `DataOverrides` is already loaded with its old code; six
   new migrations reach `Bootstrap::stores()`, which called `DataOverrides::readStores()` that 2.1.x does not have, so

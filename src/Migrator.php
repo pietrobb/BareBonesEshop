@@ -490,7 +490,10 @@ PHP;
             if ((int)$wouldBlock !== 1 && PHP_OS_FAMILY !== 'Windows') { // R28: no file locks, not another migrate
                 fclose($this->lockHandle);
                 $this->lockHandle = null;
-                throw new \RuntimeException(\FileSystem::noFileLocks($this->lockFile));
+                // R63 (review round 28, finding 9): the 2.1.x updater runs this file with its own FileSystem loaded, which
+                // has no noFileLocks(): "Call to undefined method" instead of the reason.
+                throw new \RuntimeException(method_exists('FileSystem', 'noFileLocks') ? \FileSystem::noFileLocks($this->lockFile)
+                    : "{$this->lockFile} cannot be locked: its file system has no file locks (flock). Keep the private directory on a local file system or on a share with working locks.");
             }
             if (microtime(true) >= $deadline) {
                 fclose($this->lockHandle);
