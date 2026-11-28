@@ -2466,6 +2466,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.stores.domains_unreachable' => 'Tyto domény zatím neodpovídají jako tento obchod (/healthz): {domains}. Zkontrolujte DNS a nastavení webového serveru. Po opravě uložte domény znovu a otestují se znovu.',
     'admin.stores.domains_private' => 'Tyto domény směřují na lokální nebo privátní adresu, proto se neotestovaly: {domains}. Doména obchodu potřebuje veřejnou adresu.',
     'admin.stores.domains_untested' => 'Na otestování těchto domén už nezbyl čas: {domains}. Uložte domény znovu a otestují se.',
+    'admin.stores.domains_no_dns' => 'Tento server neumí vyhledávat doménová jména ({reason}), proto tyto domény nebyly otestovány a opětovné uložení je neotestuje: {domains}. Otevřete sami https://<doména>/healthz: odpoví „bareboneseshop“, když doména vede na tento obchod.',
     'admin.stores.err.timezone' => 'Vyberte časové pásmo ze seznamu.',
     'admin.stores.err.languages' => 'Vyberte jazyky ze seznamu.',
     'admin.stores.field.public' => 'Veřejný obchod (storefront na jeho adrese a v sitemapě)',

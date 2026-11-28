@@ -2466,6 +2466,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.stores.domains_unreachable' => 'Te domeny jeszcze nie odpowiadają jako ten sklep (/healthz): {domains}. Sprawdź DNS i konfigurację serwera WWW. Następnie zapisz domeny ponownie, aby sprawdzić je jeszcze raz.',
     'admin.stores.domains_private' => 'Te domeny wskazują na adres lokalny lub prywatny, dlatego nie zostały sprawdzone: {domains}. Domena sklepu wymaga adresu publicznego.',
     'admin.stores.domains_untested' => 'Nie starczyło czasu na sprawdzenie tych domen: {domains}. Zapisz domeny ponownie, aby je sprawdzić.',
+    'admin.stores.domains_no_dns' => 'Ten serwer nie może wyszukiwać nazw domen ({reason}), więc te domeny nie zostały sprawdzone, a ponowne zapisanie ich nie sprawdzi: {domains}. Otwórz samodzielnie https://<domena>/healthz: odpowiada „bareboneseshop”, gdy domena prowadzi do tego sklepu.',
     'admin.stores.err.timezone' => 'Wybierz strefę czasową z listy.',
     'admin.stores.err.languages' => 'Wybierz języki z listy.',
     'admin.stores.field.public' => 'Sklep publiczny (witryna pod jego adresem i w mapie strony)',

@@ -2426,6 +2426,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.stores.domains_unreachable' => 'Estos dominios aún no responden como esta tienda (/healthz): {domains}. Compruebe el DNS y la configuración del servidor web. Después guarde los dominios de nuevo para volver a probarlos.',
     'admin.stores.domains_private' => 'Estos dominios apuntan a una dirección local o privada, por eso no se han probado: {domains}. El dominio de una tienda necesita una dirección pública.',
     'admin.stores.domains_untested' => 'No quedó tiempo para probar estos dominios: {domains}. Guarde los dominios de nuevo para probarlos.',
+    'admin.stores.domains_no_dns' => 'Este servidor no puede resolver nombres de dominio ({reason}), así que estos dominios no se probaron y guardar de nuevo no los probará: {domains}. Abra usted https://<dominio>/healthz: responde «bareboneseshop» cuando el dominio llega a esta tienda.',
     'admin.stores.err.timezone' => 'Elija una zona horaria de la lista.',
     'admin.stores.err.languages' => 'Elija los idiomas de la lista.',
     'admin.stores.field.public' => 'Tienda pública (escaparate en su dirección y en el sitemap)',

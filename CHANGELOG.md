@@ -525,6 +525,15 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   in them, and `cli/test-release-upgrade.php` fails when the recorded API of a loaded class differs from the release's,
   not only when a class name is missing. The gate also runs as root.
 
+- **Refunds by hand, shipping-import and domain checks tell the truth (review round 28, findings 4–7).** The order's
+  "refunded in full" row of returns paid back by hand showed only the last refund (176,76 € + 290,38 € → 290,38 €); it
+  shows their sum. `php cli/setup.php shipping-import` on a shop from the web installer, whose Standard and Express it
+  wrote switched off, no longer asks for `--force` (settings the merchant saved still need it). Delivery days such as
+  "2 workdays", "1-2 Tg." and "1-2 tyg." are read; a unit it cannot read ("1 month") is reported as not imported and
+  checkout shows no delivery time, not shipping.json's days. A server that cannot look names up (`open_basedir` hiding
+  `/etc/resolv.conf`, socket or DNS functions disabled) says so with the reason when stores are saved, instead of "no
+  time left, save again".
+
 - **The signed update from 2.1.0, 2.1.1 and 2.1.2 installs again (review round 27, finding 1).** `apply` runs this
   release's migrations inside the installed updater, whose `DataOverrides` is already loaded with its old code; six
   new migrations reach `Bootstrap::stores()`, which called `DataOverrides::readStores()` that 2.1.x does not have, so

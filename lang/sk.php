@@ -2496,6 +2496,7 @@ return [
     'admin.stores.domains_unreachable' => 'Tieto domény zatiaľ neodpovedajú ako tento obchod (/healthz): {domains}. Skontrolujte DNS a nastavenie webového servera. Po oprave uložte domény znova a otestujú sa znova.',
     'admin.stores.domains_private' => 'Tieto domény smerujú na lokálnu alebo privátnu adresu, preto sa neotestovali: {domains}. Doména obchodu potrebuje verejnú adresu.',
     'admin.stores.domains_untested' => 'Na otestovanie týchto domén už nezostal čas: {domains}. Uložte domény znova a otestujú sa.',
+    'admin.stores.domains_no_dns' => 'Tento server nevie vyhľadávať doménové mená ({reason}), preto tieto domény neboli otestované a opätovné uloženie ich neotestuje: {domains}. Otvorte sami https://<doména>/healthz: odpovie „bareboneseshop“, keď doména vedie na tento obchod.',
     'admin.stores.err.timezone' => 'Vyberte časové pásmo zo zoznamu.',
     'admin.stores.err.languages' => 'Vyberte jazyky zo zoznamu.',
     'admin.stores.field.public' => 'Verejný obchod (storefront na jeho adrese a v sitemape)',

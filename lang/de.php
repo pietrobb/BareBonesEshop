@@ -2466,6 +2466,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.stores.domains_unreachable' => 'Diese Domains antworten noch nicht als dieser Shop (/healthz): {domains}. Prüfen Sie DNS und die Webserver-Konfiguration. Speichern Sie die Domains danach erneut, um sie erneut zu testen.',
     'admin.stores.domains_private' => 'Diese Domains zeigen auf eine lokale oder private Adresse und wurden daher nicht getestet: {domains}. Eine Shop-Domain braucht eine öffentliche Adresse.',
     'admin.stores.domains_untested' => 'Für diese Domains blieb keine Zeit zum Testen: {domains}. Speichern Sie die Domains erneut, um sie zu testen.',
+    'admin.stores.domains_no_dns' => 'Dieser Server kann keine Domainnamen auflösen ({reason}), daher wurden diese Domains nicht getestet, und erneutes Speichern testet sie nicht: {domains}. Öffnen Sie selbst https://<Domain>/healthz: Es antwortet „bareboneseshop“, wenn die Domain diesen Shop erreicht.',
     'admin.stores.err.timezone' => 'Wählen Sie eine Zeitzone aus der Liste.',
     'admin.stores.err.languages' => 'Wählen Sie die Sprachen aus der Liste.',
     'admin.stores.field.public' => 'Öffentlicher Shop (Storefront unter seiner Adresse und in der Sitemap)',

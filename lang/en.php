@@ -2487,6 +2487,7 @@ return [
     'admin.stores.domains_unreachable' => 'These domains do not answer as this shop yet (/healthz): {domains}. Check the DNS and the web server\'s configuration. Save the domains again to test them again.',
     'admin.stores.domains_private' => 'These domains point to a local or private network address, so they were not tested: {domains}. A storefront domain needs a public address.',
     'admin.stores.domains_untested' => 'There was no time left to test these domains: {domains}. Save the domains again to test them.',
+    'admin.stores.domains_no_dns' => 'This server cannot look up domain names ({reason}), so these domains were not tested and saving again will not test them: {domains}. Open https://<domain>/healthz yourself: it answers "bareboneseshop" when the domain reaches this shop.',
     'admin.stores.err.timezone' => 'Choose a time zone from the list.',
     'admin.stores.err.languages' => 'Choose the languages from the list.',
     'admin.stores.field.public' => 'Public store (storefront on its address and in the sitemap)',

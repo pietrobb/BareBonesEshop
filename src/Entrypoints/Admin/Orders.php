@@ -696,7 +696,7 @@ function handleRmaStatus(): void {
             if (trim((string)(Orders::byId((int)$rma['order_id'])['payment_id'] ?? '')) === '' && Rma::completeRefund((int)$credit['refund_id'], 'manual-admin')) {
                 $byHand = (int)(Rma::refundById((int)$credit['refund_id'])['amount'] ?? 0);
                 PaymentService::mailManualItemRefund((int)$rma['order_id'], $byHand, (int)$credit['id']);
-                PaymentService::settleManualItemRefund((int)$rma['order_id'], $byHand, Security::adminUser());
+                PaymentService::settleManualItemRefund((int)$rma['order_id'], Security::adminUser());
             }
         } elseif ($status !== 'refunded' && !Rma::setStatus($id, $status)) {
             throw new LogicException(I18n::t('admin.rma.transition_refused'));

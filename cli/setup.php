@@ -183,11 +183,15 @@ if ($command === 'shipping-import') {
             . " (git checkout shipping.json, or take it from the release), then run php cli/setup.php shipping-import --from=../shipping.json.edited\n");
         exit(1);
     }
-    $config = require $root . '/config.php';
+    $config = require AppConfig::path($root);
     $edited = is_file($from) ? json_decode((string)file_get_contents($from), true) : null;
     if (!is_array($edited)) { fwrite(STDERR, "shipping-import: {$from} is not a readable shipping.json\n"); exit(1); }
-    $existing = DataOverrides::shippingMethods($config);
-    if (($existing['methods'] ?? []) !== [] && !in_array('--force', $argv, true)) {
+    // R63 (review round 28, finding 5): the web installer's "switched off" (WebInstaller::fileShippingMethodsOff()) is no
+    // setting of the merchant's: without this, the command the doctor names always asked for --force on such a shop.
+    // A file it cannot read is not the installer's: its "switched off" stands in for settings that may be the merchant's.
+    $saved = DataOverrides::shippingMethods($config);
+    $existing = isset($saved['invalid']) ? $saved['methods'] : array_filter($saved['methods'] ?? [], static fn($m): bool => $m !== ['active' => false]);
+    if ($existing !== [] && !in_array('--force', $argv, true)) {
         fwrite(STDERR, 'shipping-import: Admin → Shipping already has settings (' . DataOverrides::SHIPPING_METHODS . "); add --force to replace them\n");
         exit(1);
     }

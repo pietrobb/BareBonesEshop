@@ -2466,6 +2466,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.stores.domains_unreachable' => 'Ezek a domainek még nem ezként az üzletként válaszolnak (/healthz): {domains}. Ellenőrizze a DNS-t és a webszerver beállításait. Ezután mentse újra a domaineket az újabb teszteléshez.',
     'admin.stores.domains_private' => 'Ezek a domainek helyi vagy privát címre mutatnak, ezért nem lettek tesztelve: {domains}. Az üzlet domainjének nyilvános cím kell.',
     'admin.stores.domains_untested' => 'Ezeknek a domaineknek a tesztelésére nem maradt idő: {domains}. Mentse újra a domaineket a teszteléshez.',
+    'admin.stores.domains_no_dns' => 'Ez a szerver nem tud domainneveket feloldani ({reason}), ezért ezeket a domaineket nem teszteltük, és az újbóli mentés sem teszteli őket: {domains}. Nyissa meg Ön a https://<domain>/healthz címet: „bareboneseshop” a válasz, ha a domain ezt a boltot éri el.',
     'admin.stores.err.timezone' => 'Válasszon időzónát a listából.',
     'admin.stores.err.languages' => 'Válassza ki a nyelveket a listából.',
     'admin.stores.field.public' => 'Nyilvános üzlet (kirakat a saját címén és a sitemapben)',
