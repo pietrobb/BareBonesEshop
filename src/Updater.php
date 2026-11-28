@@ -523,7 +523,7 @@ final class Updater
             // dropped it, left one for good. Every step makes its copy under this lock, so only the copies .maintenance
             // names (the command that finishes a half-done step) are still needed.
             $marker = (string)@file_get_contents(MaintenanceMode::path($this->root));
-            foreach (glob($this->finishersDirectory() . DIRECTORY_SEPARATOR . '*', GLOB_ONLYDIR) ?: [] as $copy) {
+            foreach (glob(self::globQuote($this->finishersDirectory()) . DIRECTORY_SEPARATOR . '*', GLOB_ONLYDIR) ?: [] as $copy) {
                 $id = substr(basename($copy), 0, 27);
                 $stale = str_ends_with($copy, '.partial') || !is_dir($this->snapshotDirectory($id)) || !str_contains($marker, basename($copy));
                 if ($stale && !$this->isInside((string)realpath(dirname(__DIR__)), $copy)) $this->removeTree($copy);
@@ -609,7 +609,7 @@ final class Updater
             return [];
         }
         $rows = [];
-        foreach (glob($directory . DIRECTORY_SEPARATOR . '*', GLOB_ONLYDIR) ?: [] as $path) {
+        foreach (glob(self::globQuote($directory) . DIRECTORY_SEPARATOR . '*', GLOB_ONLYDIR) ?: [] as $path) {
             $meta = $this->readJson($path . DIRECTORY_SEPARATOR . 'snapshot.json');
             if ($meta) {
                 $rows[] = $meta;
@@ -1989,5 +1989,15 @@ final class Updater
     private function removeTree(string $path): void
     {
         FileSystem::removeTree($path);
+    }
+
+    /**
+     * R63 (review round 28, finding 8): a path quoted for glob(). Kept here rather than PathPattern: the 2.1.x updater
+     * may run this file after the swap and roll back to a tree without that class.
+     */
+    private static function globQuote(string $literal): string
+    {
+        if (DIRECTORY_SEPARATOR === '\\') return $literal;
+        return (string)preg_replace('/[\\\\*?\[\]{}]/', '\\\\$0', $literal);
     }
 }

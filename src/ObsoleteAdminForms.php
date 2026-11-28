@@ -12,7 +12,7 @@ final class ObsoleteAdminForms
     public static function find(string $root): array
     {
         $found = [];
-        foreach (glob($root . '/forms/admin-*.json') ?: [] as $file) {
+        foreach (glob(PathPattern::quote($root) . '/forms/admin-*.json') ?: [] as $file) {
             if (!is_file($file) || is_link($file)) {
                 continue;
             }

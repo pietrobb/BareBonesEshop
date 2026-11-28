@@ -51,7 +51,7 @@ class EmailTemplates {
     /** Template names that have a default HTML file in any locale. */
     public static function templates(): array {
         $names = [];
-        foreach (glob(self::dir() . '/*/*.html') ?: [] as $file) $names[basename($file, '.html')] = true;
+        foreach (glob(PathPattern::quote(self::dir()) . '/*/*.html') ?: [] as $file) $names[basename($file, '.html')] = true;
         $names = array_keys($names);
         sort($names);
         return $names;
@@ -68,7 +68,7 @@ class EmailTemplates {
     /** Variable names allowed in a template: every name its default files use, in any locale and part (incl. {{#each}} row fields). */
     public static function allowedVariables(string $template): array {
         $names = [];
-        foreach (glob(self::dir() . '/*/' . $template . '.{html,subject.txt,txt}', GLOB_BRACE) ?: [] as $file) {
+        foreach (glob(PathPattern::quote(self::dir()) . '/*/' . PathPattern::quote($template) . '.{html,subject.txt,txt}', GLOB_BRACE) ?: [] as $file) {
             foreach (self::tokens((string)file_get_contents($file)) as $token) {
                 if (preg_match('~^(?:#(?:if|each) )?(\w+)$~', $token, $m)) $names[$m[1]] = true;
             }
@@ -367,7 +367,7 @@ class EmailTemplates {
         $changed = [];
         $compared = $same = 0;
         $missing = [];
-        foreach (glob(rtrim($customDir, '/\\') . '/*/*') ?: [] as $file) {
+        foreach (glob(PathPattern::quote(rtrim($customDir, '/\\')) . '/*/*') ?: [] as $file) {
             $locale = basename(dirname($file));
             foreach ($suffixes as $part => $suffix) {
                 if (!str_ends_with(basename($file), $suffix)) continue;

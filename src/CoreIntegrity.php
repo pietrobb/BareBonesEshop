@@ -104,7 +104,7 @@ final class CoreIntegrity
                 }
                 continue;
             }
-            foreach (glob($this->root . '/' . $pattern, GLOB_NOSORT) ?: [] as $path) {
+            foreach (glob(PathPattern::quote($this->root) . '/' . $pattern, GLOB_NOSORT) ?: [] as $path) {
                 if (is_file($path) && !is_link($path)) $this->add($files, $path);
             }
         }

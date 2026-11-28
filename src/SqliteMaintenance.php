@@ -96,7 +96,7 @@ final class SqliteMaintenance
      */
     private static function recoverMovedAside(string $dbPath): bool
     {
-        $copies = glob($dbPath . '.pre-restore-*.rollback') ?: [];
+        $copies = glob(PathPattern::quote($dbPath) . '.pre-restore-*.rollback') ?: [];
         $copies = array_values(array_filter($copies, static fn(string $copy): bool => is_file($copy) && !is_link($copy)));
         if ($copies === []) return false;
         usort($copies, static fn(string $a, string $b): int => (int)@filemtime($b) <=> (int)@filemtime($a));

@@ -101,7 +101,7 @@ class LogMail implements MailAdapter {
         }
         if (@file_put_contents($path, $data, LOCK_EX) === false) return null;
         @chmod($path, 0640);
-        $files = glob($dir . '/*.eml') ?: [];
+        $files = glob(PathPattern::quote($dir) . '/*.eml') ?: [];
         if (count($files) > self::MAX_MESSAGES) {
             sort($files);
             foreach (array_slice($files, 0, count($files) - self::MAX_MESSAGES) as $old) @unlink($old);

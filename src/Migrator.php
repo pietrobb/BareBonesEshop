@@ -405,7 +405,7 @@ PHP;
      */
     public function allFiles(): array {
         if (!is_dir($this->migrationsDir)) return [];
-        $files = glob($this->migrationsDir . '/*.php') ?: [];
+        $files = glob(self::globQuote($this->migrationsDir) . '/*.php') ?: [];
         $out = [];
         foreach ($files as $f) {
             $name = $this->namePrefix . basename($f, '.php');
@@ -535,5 +535,15 @@ PHP;
             @fclose($this->lockHandle);
             $this->lockHandle = null;
         }
+    }
+
+    /**
+     * R63 (review round 28, finding 8): a path quoted for glob(). Kept here rather than PathPattern: the 2.1.x updater
+     * may run this file after the swap and roll back to a tree without that class.
+     */
+    private static function globQuote(string $literal): string
+    {
+        if (DIRECTORY_SEPARATOR === '\\') return $literal;
+        return (string)preg_replace('/[\\\\*?\[\]{}]/', '\\\\$0', $literal);
     }
 }

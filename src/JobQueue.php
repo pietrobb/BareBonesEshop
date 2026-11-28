@@ -151,7 +151,7 @@ class JobQueue {
         $dir = self::dir() . '/pending';
         if (!is_dir($dir)) return [];
 
-        $files = glob($dir . '/*.json') ?: [];
+        $files = glob(PathPattern::quote($dir) . '/*.json') ?: [];
         sort($files); // sorts by filename = priority + timestamp
 
         // Jobs still in backoff are skipped here, like the durable backends' available_at filter.
@@ -208,7 +208,7 @@ class JobQueue {
     private static function recoverStale(): void {
         $dir = self::dir() . '/processing';
         if (!is_dir($dir)) return;
-        foreach (glob($dir . '/*.json') ?: [] as $file) {
+        foreach (glob(PathPattern::quote($dir) . '/*.json') ?: [] as $file) {
             $mtime = @filemtime($file);
             if ($mtime === false || $mtime > time() - self::FILE_LEASE_SECONDS) continue;
             $raw = @file_get_contents($file);
@@ -431,7 +431,7 @@ class JobQueue {
         $rewritten = 0;
         for ($pass = 0; $pass < 2; $pass++) {
             foreach (self::FILE_STATES as $state) {
-                foreach (glob(self::dir() . '/' . $state . '/*.json') ?: [] as $file) {
+                foreach (glob(PathPattern::quote(self::dir() . '/' . $state) . '/*.json') ?: [] as $file) {
                     $job = self::readJobFile($file);
                     if ($job === null || $rewrite($job) === null) continue;
                     $hold = $file . '.gdpr-' . bin2hex(random_bytes(6));

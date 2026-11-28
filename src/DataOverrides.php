@@ -252,8 +252,8 @@ final class DataOverrides
     {
         if (preg_match('/^[a-z0-9][a-z0-9_-]{0,63}$/', $storeId) !== 1 || ($dir = self::dir()) === null) return;
         $root = "{$dir}/legal/stores/{$storeId}";
-        foreach (glob("{$root}/[a-z][a-z]/*.html") ?: [] as $file) @unlink($file);
-        foreach (glob("{$root}/[a-z][a-z]", GLOB_ONLYDIR) ?: [] as $locale) @rmdir($locale);
+        foreach (glob(PathPattern::quote($root) . '/[a-z][a-z]/*.html') ?: [] as $file) @unlink($file);
+        foreach (glob(PathPattern::quote($root) . '/[a-z][a-z]', GLOB_ONLYDIR) ?: [] as $locale) @rmdir($locale);
         @rmdir($root);
     }
 
@@ -266,7 +266,7 @@ final class DataOverrides
     public static function splitLegacyLegal(?array $stores = null, ?array $config = null): ?array
     {
         if (($dir = self::dir($config)) === null) return [];
-        $legacy = glob("{$dir}/legal/[a-z][a-z]/*.html") ?: [];
+        $legacy = glob(PathPattern::quote($dir) . '/legal/[a-z][a-z]/*.html') ?: [];
         if ($legacy === []) return [];
         $stores ??= (array)(StoreSettings::load()['stores'] ?? []);
         $written = [];
