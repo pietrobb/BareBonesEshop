@@ -498,6 +498,11 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
 
 ### Changes
 
+- **A failed checkout with a numeric postcode shows its error again (review round 28, finding 1).** Since the log
+  masking of 2.1.3, a checkout that failed (a database fault, a provider error) for an address with a purely numeric
+  postcode ("10115", "1051") or note line ended in a blank error 500 instead of "Checkout failed" with its reference:
+  the masking itself threw. It now masks the postcode like the other typed fields.
+
 - **The signed update from 2.1.0, 2.1.1 and 2.1.2 installs again (review round 27, finding 1).** `apply` runs this
   release's migrations inside the installed updater, whose `DataOverrides` is already loaded with its old code; six
   new migrations reach `Bootstrap::stores()`, which called `DataOverrides::readStores()` that 2.1.x does not have, so

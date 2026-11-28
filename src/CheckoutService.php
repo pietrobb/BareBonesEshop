@@ -505,7 +505,8 @@ class CheckoutService {
                 if (mb_strlen(trim($part)) >= 3) $typed[trim($part)] = true;
             }
         }
-        $typed = array_keys($typed);
+        // R63 (review round 28, medium): a numeric value ("10115") is an int key; str_ireplace() under strict_types threw in the catch block.
+        $typed = array_map('strval', array_keys($typed));
         usort($typed, static fn(string $a, string $b): int => strlen($b) <=> strlen($a));
         foreach ($typed as $value) $message = str_ireplace($value, '[input]', $message);
         // Provider ids (cs_test_…, pi_…) and long random keys or hashes.
