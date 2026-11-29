@@ -256,6 +256,8 @@ $architectureBudgets = [
     // +1 line R11: ?shipment= prints the delivery note of one parcel.
     // +1 coupling R48: the audit entry of a sent payment link stores the masked e-mail (AuditLogLabels::maskEmail).
     'src/Entrypoints/Admin/OrderOperations.php' => ['lines' => 91, 'functions' => 5, 'max_function_lines' => 32, 'coupling' => 11],
+    // R65: the order's downloads card and "Deliver e-book" by hand (moved out of Orders.php, which is at its budget).
+    'src/Entrypoints/Admin/OrderDigital.php' => ['lines' => 52, 'functions' => 2, 'max_function_lines' => 34, 'coupling' => 4],
     // +1 coupling R50: Promotions lists the pricing.json cart rules that apply in checkout (Pricing::activeCartRules).
     // +1 coupling R50 (setup): the promotion and price-list forms name and post their target store (AdminStoreScope::targetField).
     'src/Entrypoints/Admin/PricingRules.php' => ['lines' => 235, 'functions' => 7, 'max_function_lines' => 115, 'coupling' => 7],

@@ -227,7 +227,6 @@ function pageOrder(): void {
     $latestPaymentTx = $paymentTxs ? $paymentTxs[count($paymentTxs) - 1] : null;
     $logs = AuditLog::forEntity('order_status', $id, 20);
     $addr = json_decode($order['shipping_addr'] ?? '{}', true);
-    $digitalEntitlements = DigitalDelivery::forOrder($id);
     $orderConsents = ConsentService::forOrder($id);
     ?>
     <h1><?= esc(I18n::t('admin.order.label')) ?> <?= esc($order['order_number']) ?></h1>
@@ -380,24 +379,7 @@ function pageOrder(): void {
 
     <?php renderOrderShipments($order); ?>
 
-    <?php if ($digitalEntitlements): ?>
-    <div class="card">
-        <h3><?= esc(I18n::t('admin.order.entitlements')) ?></h3>
-        <table>
-            <tr><th><?= esc(I18n::t('admin.th.sku')) ?></th><th><?= esc(I18n::t('admin.order.file')) ?></th><th><?= esc(I18n::t('admin.th.status')) ?></th><th><?= esc(I18n::t('admin.order.downloads')) ?></th><th><?= esc(I18n::t('admin.order.expires')) ?></th><th><?= esc(I18n::t('admin.order.delivered')) ?></th></tr>
-            <?php foreach ($digitalEntitlements as $entitlement): ?>
-            <tr>
-                <td><?= esc($entitlement['sku']) ?></td>
-                <td><?= esc($entitlement['label'] ?: $entitlement['download_name']) ?></td>
-                <td><?php $entitlementStatus = $entitlement['download_blocked'] ? 'blocked' : (string)$entitlement['status']; ?><span class="badge badge-<?= esc($entitlement['download_blocked'] ? 'revoked' : $entitlementStatus) ?>"><?= esc(adminCodeLabel('admin.entitlement.status.', $entitlementStatus)) ?></span></td>
-                <td><?= (int)$entitlement['download_count'] ?> / <?= $entitlement['download_limit'] === null ? '∞' : (int)$entitlement['download_limit'] ?></td>
-                <td><?= $entitlement['expires_at'] === null ? '—' : esc(I18n::dateTime(gmdate('Y-m-d H:i:s', (int)$entitlement['expires_at']))) ?></td>
-                <td><?= esc(I18n::dateTime((string)($entitlement['delivered_at'] ?? '')) ?: '—') ?></td>
-            </tr>
-            <?php endforeach; ?>
-        </table>
-    </div>
-    <?php endif; ?>
+    <?php renderOrderDigitalDelivery($order); // R65: downloads + "Deliver e-book" (OrderDigital.php) ?>
 
     <?php if ($orderConsents): ?>
     <div class="card">

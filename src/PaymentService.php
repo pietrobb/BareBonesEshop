@@ -1410,6 +1410,10 @@ class PaymentService {
             $order = Orders::byId($orderId);
             if ($order && OrderWorkflow::canTransition((string)$order['status'], 'paid')) {
                 $jobs = OrderWorkflow::transitionWithin($orderId, 'paid', $note);
+            } elseif ($order && (string)($order['payment_status'] ?? '') === 'paid' && in_array((string)$order['status'], ['processing', 'shipped', 'delivered'], true)) {
+                // R65: an invoice (or cash on delivery) paid after the goods left — the order stays where it is,
+                // its e-book is delivered.
+                $jobs = FulfillmentDispatcher::dispatch('payment_settled', $order);
             } elseif ($order && (string)$order['status'] === 'cancelled') {
                 $manualBefore = self::transactionExists($manualKey);
                 $jobs = self::orderRefundJobsWithin($orderId, 'payment.captured_after_cancel');

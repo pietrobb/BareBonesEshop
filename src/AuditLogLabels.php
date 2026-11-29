@@ -28,7 +28,7 @@ final class AuditLogLabels {
         'order_backorder_allocated' => 'orders.view', 'payment_status' => 'orders.view', 'payment_link' => 'orders.view',
         'payment_link_sent' => 'orders.view', 'payment_webhook_ignored' => 'orders.view', 'payment_duplicate_capture' => 'orders.view',
         'payment_reference' => 'orders.view', 'shipment' => 'orders.view', 'invoice' => 'orders.view', 'invoice_cancelled' => 'orders.view',
-        'credit_note' => 'orders.view', 'withdrawal' => 'orders.view',
+        'credit_note' => 'orders.view', 'withdrawal' => 'orders.view', 'digital_delivery' => 'orders.view',
         'complaint' => 'rma.manage', 'rma_receipt' => 'rma.manage', 'rma_status' => 'rma.manage',
         'customer' => 'customers.view', 'company' => 'customers.view', 'customer_group' => 'customers.view',
         'admin_account' => 'admins.manage',
@@ -247,6 +247,7 @@ final class AuditLogLabels {
         'Credit note reversed: ' => 'credit_reversed', 'Capture under another provider reference: ' => 'other_reference',
         'Payment captured on a cancelled order: ' => 'captured_cancelled', 'API v1 client ' => 'api_client',
         'New payment session ' => 'payment_session', 'Payment link e-mailed by ' => 'payment_link_sent', 'Stripe dispute: ' => 'dispute',
+        'E-book delivery started by hand by ' => 'digital_delivery_manual', // R65
         // R34
         'Stripe webhook: ' => 'stripe_webhook', 'Bank transfer received: ' => 'transfer_received_detail', 'Platba prevodom prijatá: ' => 'transfer_received_detail',
         'Payment refund completed: ' => 'payment_refund_completed', 'Refund declined by the provider: ' => 'item_refund_declined_detail',
