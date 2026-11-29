@@ -30,6 +30,7 @@ final class StorefrontCrashGuard
             Logger::phpLog('Storefront crash: ' . get_debug_type($e) . ' at ' . $e->getFile() . ':' . $e->getLine() . "\n" . $e->getTraceAsString());
         } catch (Throwable) {
             // The incident above is recorded; the page below is still sent.
+            Logger::safeWrite('error', 'storefront.crash_log_failed', ['phase' => 'storefront']);
         }
         self::respond();
     }

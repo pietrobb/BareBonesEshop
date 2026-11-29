@@ -5,6 +5,7 @@
  * configured app_url only; the request Host header is attacker-controlled.
  */
 require_once __DIR__ . '/src/autoload.php';
+StagingGuard::enforce();
 
 $base = Security::currentStoreAppUrl();
 if ($base === null) {
