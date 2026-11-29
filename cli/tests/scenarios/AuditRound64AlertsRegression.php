@@ -154,6 +154,31 @@ try {
         'R64 crash: a critical incident with the exception type and location, without its message: ' . $r64aCrash[0]['context_json']);
     assert_equals('queued', $r64aState(hash('sha256', 'default|storefront.crashed|storefront'))['notification_status'], 'R64 crash: the merchant alert is queued at once');
     $r64aGuardReported->setValue(null, false);
+
+    // 7. Capability review run 706: cli/monitor.php --scenarios-failed reports only the channels that delivered THIS
+    //    failed run. Was: the stored status of the previous alert, so a second run inside the cooldown, or one whose
+    //    incident the upgrade could not record, said "delivered" and the runner skipped its own Telegram.
+    $r64aSent = static function () use ($r64aMail, &$r64aTelegram): array { return [count($r64aMail->messages), count($r64aTelegram['requests'])]; };
+    $r64aBefore = $r64aSent();
+    IncidentMonitor::report('deploy.scenarios_failed', 'deploy', 'critical', ['count' => 1]);
+    assert_equals(['mail', 'telegram'], IncidentMonitor::deliverNow('deploy.scenarios_failed', 'deploy'), 'R64 deliverNow: a failed run is delivered by e-mail and Telegram at once');
+    assert_equals([$r64aBefore[0] + 1, $r64aBefore[1] + 1], $r64aSent(), 'R64 deliverNow: one e-mail and one Telegram message');
+    IncidentMonitor::report('deploy.scenarios_failed', 'deploy', 'critical', ['count' => 2]);
+    assert_equals(['mail', 'telegram'], IncidentMonitor::deliverNow('deploy.scenarios_failed', 'deploy'), 'R64 deliverNow: a second failed run inside the cooldown is alerted again');
+    assert_equals([$r64aBefore[0] + 2, $r64aBefore[1] + 2], $r64aSent(), 'R64 deliverNow: and really sent again');
+    assert_equals([], IncidentMonitor::deliverNow('deploy.scenarios_failed', 'deploy'), 'R64 deliverNow: nothing new to deliver is not reported as delivered');
+    $r64aDb->exec('ALTER TABLE operational_incidents RENAME TO r64a_incidents_broken');
+    try {
+        IncidentMonitor::report('deploy.scenarios_failed', 'deploy', 'critical', ['count' => 3]);
+        assert_equals([], IncidentMonitor::deliverNow('deploy.scenarios_failed', 'deploy'), 'R64 deliverNow: a run the shop could not record is not reported as delivered by the earlier alert');
+    } finally {
+        $r64aDb->exec('ALTER TABLE r64a_incidents_broken RENAME TO operational_incidents');
+    }
+    assert_equals([$r64aBefore[0] + 2, $r64aBefore[1] + 2], $r64aSent(), 'R64 deliverNow: and nothing was sent for it');
+    $r64aTelegram['fail'] = true;
+    IncidentMonitor::report('deploy.scenarios_failed', 'deploy', 'critical', ['count' => 4]);
+    assert_equals(['mail'], IncidentMonitor::deliverNow('deploy.scenarios_failed', 'deploy'), 'R64 deliverNow: a Telegram failure leaves only the e-mail, so the runner sends Telegram itself');
+    $r64aTelegram['fail'] = false;
 } finally {
     JsonHttpClient::setFixtureTransport(null);
     Db::init($r64aPreviousDb, 'sqlite');

@@ -2,6 +2,8 @@
 /** Technical incidents only. Validation must never call this notifier. */
 class IncidentMonitor {
     private static ?array $config = null;
+    /** Channels the current notify() call itself got accepted ('mail', 'telegram'); read by deliverNow(). */
+    private static array $sentNow = [];
 
     public static function report(string $code, string $phase, string $severity = 'error', array $context = []): void {
         try {
@@ -82,25 +84,26 @@ class IncidentMonitor {
      * channels it really went out ('mail', 'telegram'; [] when it was not persisted, not queued, held back by the
      * cooldown, only simulated or a channel failed). cli/monitor.php --scenarios-failed: after an upgrade the database,
      * the queue or the cron may be exactly what broke, so the caller must not assume report() alerted anyone.
+     * Capability review run 706: only the channels THIS call sent count. Was: the stored status of the last alert of
+     * the code, so a second failed run inside the cooldown, or one whose incident was never recorded, was reported as
+     * delivered by the earlier alert. Every failed run is an alert of its own: an incident report() recorded and not
+     * notified yet is claimed here regardless of the cooldown.
      */
     public static function deliverNow(string $code, string $phase): array {
+        self::$sentNow = [];
         try {
-            $fingerprint = hash('sha256', StoreContext::current()->id() . '|' . $code . '|' . $phase);
+            $store = StoreContext::current()->id();
+            $fingerprint = hash('sha256', $store . '|' . $code . '|' . $phase);
+            $now = time();
+            Db::get()->prepare("UPDATE operational_alert_state SET notification_status = 'queued', last_queued_at = :now, processing_until = :lease, delivered_hashes = '[]'
+                WHERE fingerprint = :id AND store_id = :store AND occurrences > notified_count AND notification_status NOT IN ('queued', 'processing')")
+                ->execute([':now' => $now, ':lease' => $now + self::settings()['lease_seconds'], ':id' => $fingerprint, ':store' => $store]);
             self::notify($fingerprint);
-            $stmt = Db::get()->prepare('SELECT notification_status, delivered_hashes FROM operational_alert_state WHERE fingerprint = ? AND store_id = ?');
-            $stmt->execute([$fingerprint, StoreContext::current()->id()]);
-            $row = $stmt->fetch(PDO::FETCH_ASSOC);
-            if (!is_array($row) || $row['notification_status'] !== 'accepted') return [];
-            $channels = [];
-            foreach (json_decode((string)$row['delivered_hashes'], true, 512, JSON_THROW_ON_ERROR) as $hash) {
-                $channels[str_starts_with((string)$hash, 'telegram:') ? 'telegram' : 'mail'] = true;
-            }
-            if (MailService::adapter()->adapterId() === 'log') unset($channels['mail']);
-            return array_keys($channels);
         } catch (Throwable $e) {
+            // A channel that failed is not in the list; the ones that accepted before it are.
             Logger::safeWrite('error', 'monitoring.delivery_failed', ['phase' => 'notification']);
-            return [];
         }
+        return array_values(array_unique(self::$sentNow));
     }
 
     public static function sweep(): int {
@@ -142,6 +145,7 @@ class IncidentMonitor {
     public static function notify(string $fingerprint): int {
         if (!preg_match('/^[a-f0-9]{64}$/D', $fingerprint)) throw new RuntimeException('Invalid incident fingerprint');
         $cfg = self::settings();
+        self::$sentNow = [];
         if (!$cfg['enabled']) return 0;
         $db = Db::get();
         $now = time();
@@ -186,6 +190,7 @@ class IncidentMonitor {
                 }
                 $remember($recipientHash);
                 $sent++;
+                if (!$simulated) self::$sentNow[] = 'mail';
             }
             if ($recipients && !$failed) self::heartbeat('mail', $simulated ? 'simulated' : 'adapter_accepted');
             $chatHash = null;
@@ -196,6 +201,7 @@ class IncidentMonitor {
                         TelegramNotifier::send($telegram, TelegramNotifier::incidentText($incident, self::shopHost()));
                         $remember($chatHash);
                         $sent++;
+                        self::$sentNow[] = 'telegram';
                         self::heartbeat('telegram', 'accepted');
                     } catch (Throwable $e) {
                         $failed = true;
