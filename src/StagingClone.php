@@ -84,7 +84,8 @@ final class StagingClone
             if (!is_array($markerData) || self::normal((string)($markerData['source'] ?? '')) !== $root || self::normal((string)($markerData['private'] ?? '')) !== $private) {
                 throw new InvalidArgumentException('The staging copy was made from another shop or with another private directory');
             }
-            $existing = is_file($target . '/config.php') ? (static fn(string $f): mixed => require $f)($target . '/config.php') : null;
+            $existingFile = AppConfig::path($target);
+            $existing = is_file($existingFile) ? (static fn(string $f): mixed => require $f)($existingFile) : null;
         }
 
         $driver = (string)($live['db_driver'] ?? 'sqlite');

@@ -188,7 +188,7 @@ if ((Security::config()['db_driver'] ?? '') === 'sqlite' && PHP_OS_FAMILY !== 'W
         assert_equals(401, $r64gGet('/', 'staging:wrong')[0], 'R64 staging (served): a wrong password is refused');
         assert_equals(401, $r64gGet('/sitemap.xml')[0], 'R64 staging (served): so is the sitemap');
         [$r64gStatus, $r64gBody] = $r64gGet('/', 'staging:staging-password-1');
-        assert_true($r64gStatus === 200 && str_contains($r64gBody, 'window.BareBonesStorefront'), "R64 staging (served): with the password the staging storefront answers ({$r64gStatus})");
+        assert_true($r64gStatus === 200 && str_contains($r64gBody, 'window.BareBonesStorefront'), "R64 staging (served): with the password the staging storefront answers ({$r64gStatus})\n" . ($r64gStatus === 200 ? '' : substr((string)@file_get_contents($r64gBase . '/server.log'), -1500)));
     } finally {
         proc_terminate($r64gServer);
         proc_close($r64gServer);
