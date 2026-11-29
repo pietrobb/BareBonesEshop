@@ -607,7 +607,12 @@ class BackupService
             foreach (glob(PathPattern::quote(rtrim($recoveryDir, '/\\')) . DIRECTORY_SEPARATOR . 'scratch-*.marker') ?: [] as $marker) {
                 if (is_link($marker) || !is_file($marker)) continue;
                 $scratch = trim((string)@file_get_contents($marker, false, null, 0, 256));
-                if ($scratch !== '') $found[] = "MySQL database {$scratch} (marker {$marker})";
+                // R63 (review round 28, finding 13): a name restoreBackupDump() would not have written is shown escaped
+                // (was: printed as read, terminal control sequences included).
+                if (!preg_match('/^[A-Za-z0-9_]{1,64}$/', $scratch)) {
+                    $scratch = (string)json_encode(mb_scrub($scratch, 'UTF-8'), JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+                }
+                if ($scratch !== '' && $scratch !== '""') $found[] = "MySQL database {$scratch} (marker {$marker})";
             }
         }
         if ($sqlitePath !== '') {

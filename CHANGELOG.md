@@ -534,6 +534,15 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   `/etc/resolv.conf`, socket or DNS functions disabled) says so with the reason when stores are saved, instead of "no
   time left, save again".
 
+- **Feed syncs no longer make checkouts fail, and smaller fixes (review round 28, findings 12 and 13).** A warehouse feed
+  sync locked its stock rows in the order of the feed, so on MySQL checkouts of the same SKUs deadlocked with it (up to a
+  third of them failed after three tries against a feed listed in reverse); it now locks them as checkout does. An API v1
+  write that MySQL rolls back as a deadlock victim runs again, up to three times, instead of answering 409. "Refunded"
+  on a return whose order has no invoice yet (a form opened earlier, a direct POST) names the "Issue invoice" button.
+  The Hungarian message for an invalid shipping-methods file says "Normál", as Admin → Shipping does. The doctor shows
+  the content of a MySQL scratch marker that is not a database name escaped. The test harness checks the SQLite locks
+  of the suite database through `/proc/self/fdinfo`, which no longer reports a lost lock under load.
+
 - **The signed update from 2.1.0, 2.1.1 and 2.1.2 installs again (review round 27, finding 1).** `apply` runs this
   release's migrations inside the installed updater, whose `DataOverrides` is already loaded with its old code; six
   new migrations reach `Bootstrap::stores()`, which called `DataOverrides::readStores()` that 2.1.x does not have, so

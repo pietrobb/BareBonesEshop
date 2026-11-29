@@ -103,6 +103,12 @@ try {
     $r62rLeft = BackupService::restoreLeftovers($r62rRecovery, $r62rDbPath);
     assert_true(in_array($r62rRollback, $r62rLeft, true) && in_array('MySQL database shop_restore_scratch (marker ' . $r62rRecovery . '/scratch-shop_restore_scratch.marker)', $r62rLeft, true),
         'R62 doctor: the SQLite live database a killed restore moved aside and a MySQL scratch database are listed (was: not)');
+    // R63 (review round 28, finding 13): a marker holding something else is shown escaped, not as terminal control codes.
+    file_put_contents($r62rRecovery . '/scratch-odd.marker', "x\e[2J\e]0;owned\x07<b>\n");
+    $r62rOdd = array_values(array_filter(BackupService::restoreLeftovers($r62rRecovery, $r62rDbPath), static fn(string $left): bool => str_contains($left, 'scratch-odd.marker')));
+    assert_equals(['MySQL database "x\u001b[2J\u001b]0;owned\u0007\u003Cb\u003E" (marker ' . $r62rRecovery . '/scratch-odd.marker)'], $r62rOdd,
+        'R63 doctor: the content of a scratch marker that is not a database name is escaped (was: printed with its control codes)');
+    @unlink($r62rRecovery . '/scratch-odd.marker');
     $r62rDefault = $r62rData . '/restore-recovery';
     @mkdir($r62rDefault, 0700, true);
     $r62rDump = $r62rDefault . '/pre-restore-shop-20261128-120000-abcd1234.sql';

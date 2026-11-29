@@ -181,6 +181,29 @@ try {
     $r = $a071Run('direct', 'manager', 'rma', 'handleRmaStatus', $crm5Refund);
     assert_true(($r['flash']['type'] ?? '') !== 'ok' && $crm5Credits() === 2, $a071Label('CR-M5: a credit note beyond the refundable balance is refused', $r));
 
+    // R63 (review round 28, finding 13): "Refunded" posted for a return whose order has no invoice yet (a form opened
+    // earlier, or a direct POST) gets the message that names "Issue invoice" (was: "no source invoice").
+    Cart::clear();
+    Cart::add(9711, null, 1);
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_SESSION['csrf_token'] = 'r63-checkout';
+    $_POST = ['csrf_token' => 'r63-checkout', 'name' => 'R63 Buyer', 'email' => 'r63-rma@example.com', 'country' => 'SK',
+        'street' => 'Credit 2', 'city' => 'Bratislava', 'zip' => '81101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer'];
+    $r63mOrderId = (int)(apiCheckout()['order_id'] ?? 0);
+    $_POST = [];
+    Cart::clear();
+    $pdo->exec("UPDATE orders SET status='delivered', payment_status='paid', payment_id='' WHERE id={$r63mOrderId}");
+    [, $r63mRmaId] = Rma::create($r63mOrderId, null, 'R63 return', [(int)Orders::items($r63mOrderId)[0]['id'] => 1]);
+    Rma::setStatus($r63mRmaId, 'approved');
+    Rma::receive($r63mRmaId, [(int)Rma::items($r63mRmaId)[0]['id'] => ['quantity' => 1, 'disposition' => 'restock']], 'r63-receipt');
+    $r = $a071Run('direct', 'manager', 'rma', 'handleRmaStatus', ['__grants' => ['rma.manage', 'orders.refund'], 'rma_id' => (string)$r63mRmaId, 'status' => 'refunded']);
+    $r63mPending = array_map(static fn(string $lang): string => (string)((require dirname(TEST_CLI_DIR) . "/lang/{$lang}.php")['admin.rma.invoice_pending'] ?? '?'), ['en', 'sk']);
+    $r63mJson = static fn(mixed $value): string => (string)json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $r63mFlash = $r63mJson($r['flash']);
+    assert_true(($r['flash']['type'] ?? '') === 'err'
+        && (str_contains($r63mFlash, trim($r63mJson($r63mPending[0]), '"')) || str_contains($r63mFlash, trim($r63mJson($r63mPending[1]), '"'))),
+        $a071Label('R63: "Refunded" for an order without an invoice names the "Issue invoice" button (was: "no source invoice")', $r));
+
     // R49 (review round 19, finding 3, and its capability review): money refunded outside the return (order page,
     // provider dashboard) while the order could still refund more. "Refunded" paid the returned goods again in full; then
     // it could only close the return unpaid or pay it in full on top, and the same money closed the next return again.
