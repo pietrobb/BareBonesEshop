@@ -598,15 +598,18 @@ function pageRma(): void {
                         <input type="hidden" name="outside_refund" value="deduct">
                         <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.rma.refund_less_outside')) ?></button>
                     </form>
-                    <?php /* R60 (review round 25, low): that money (a discount for a late delivery) can stay with the customer. */ ?>
+                    <?php /* R60 (review round 25, low): that money (a discount for a late delivery) can stay with the customer.
+                        R65: offered only while it pays something (was: "Refunded in full: 0.00 €", refused). */ ?>
+                    <?php $keep = Rma::owedKeepingOutside((int)$r['id'], (int)$r['order_id']); /* R61: the amount it pays */ ?>
+                    <?php if ($keep > 0): ?>
                     <form method="post" action="admin.php?p=rma&action=status" style="display:inline" data-rma-refund-keep-outside>
                         <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
                         <input type="hidden" name="rma_id" value="<?= (int)$r['id'] ?>">
                         <input type="hidden" name="status" value="refunded">
                         <input type="hidden" name="outside_refund" value="keep">
-                        <?php $keep = Rma::owedKeepingOutside((int)$r['id'], (int)$r['order_id']); /* R61: the amount it pays */ ?>
                         <button class="btn btn-sm" type="submit" data-rma-keep-amount="<?= (int)$keep ?>"><?= esc(I18n::format('admin.rma.refund_keep_outside', ['amount' => I18n::price($keep, $currency)])) ?></button>
                     </form>
+                    <?php endif; ?>
                     <?php endif; ?>
                     <?php foreach ($outside > 0 ? [] : array_diff_key($next[$r['status']] ?? [], $invoicePending ? ['refunded' => true] : []) as $to => $label): ?>
                     <form method="post" action="admin.php?p=rma&action=status" style="display:inline">
@@ -668,6 +671,9 @@ function handleRmaStatus(): void {
             }
             $quantities = InvoiceService::creditableQuantities($id);
             if (!$quantities) throw new LogicException(I18n::t('admin.rma.nothing_to_credit'));
+            // R65 (review round 25, low): nothing left to pay in full either (the outside money took the invoice's rest):
+            // closed without payout like "count the refunded money". Was: "Refunded in full: 0.00 €" ended in a LogicException.
+            if ($keepOutside && InvoiceService::rmaCreditKeepingOutside((int)$source['id'], $id, $quantities) === 0) $keepOutside = false;
             if ($outside > 0 && !$keepOutside && InvoiceService::rmaCreditOwed((int)$source['id'], $id, $quantities, $outside)[1] === 0) {
                 if (!Rma::closeWithoutPayout($id)) throw new LogicException(I18n::t('admin.rma.transition_refused'));
                 setFlash('ok', I18n::format('admin.rma.closed_without_payout', ['id' => $id]));

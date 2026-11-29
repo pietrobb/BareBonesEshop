@@ -476,17 +476,25 @@ final class InvoiceService
             if ($left > 0) $room[$key] = $left;
         }
         arsort($room);
-        $base = $capped[0];
-        $number = 0;
-        foreach ($capped as $line) {
-            if ((int)$line['rma_item_id'] < 0 && (int)$line['order_item_id'] === (int)$base['order_item_id']) {
-                $number = max($number, -(int)$line['rma_item_id'] - (int)$base['rma_item_id'] * 16);
+        // R65 (review round 25, low): each line the caps cut takes back what it lost, at the other rates. Was: all of it on
+        // the first line, so that item was credited beyond its value and reports booked the refund on the wrong product.
+        $lineShort = $number = [];
+        foreach ($draft as $i => $line) {
+            if ((int)$line['rma_item_id'] <= 0 || !isset($capped[$i])) continue;
+            $cut = (int)$line['gross'] - (int)$capped[$i]['gross'];
+            if ($cut > 0) $lineShort[$i] = $cut;
+            $number[$i] = 0;
+            foreach ($capped as $other) {
+                if ((int)$other['rma_item_id'] < 0 && (int)$other['order_item_id'] === (int)$line['order_item_id']) {
+                    $number[$i] = max($number[$i], -(int)$other['rma_item_id'] - (int)$line['rma_item_id'] * 16);
+                }
             }
         }
+        if ($lineShort === []) $lineShort = [array_key_first($capped) => $short];
         $spilled = [];
         foreach ($room as $key => $left) {
             $key = (string)$key;
-            if ($short <= 0 || $number >= 15) break;
+            if ($short <= 0) break;
             $gross = min($left, $short);
             $netLeft = max(0, (int)$rates[$key]['net'] - (int)($used[$key]['net'] ?? 0));
             $net = min($netLeft, (int)round((int)$rates[$key]['net'] * $gross / max(1, (int)$rates[$key]['gross'])), $gross);
@@ -496,13 +504,25 @@ final class InvoiceService
             $vatLeft = (int)$rates[$key]['gross'] - (int)$rates[$key]['net'] - (int)($used[$key]['gross'] ?? 0) + (int)($used[$key]['net'] ?? 0);
             if ($gross - $net > max(0, $vatLeft)) $net = min($gross, $netLeft, $gross - max(0, $vatLeft));
             $supply = $rates[$key]['supply'] ?? [];
-            $spilled[] = [
-                'order_item_id' => (int)$base['order_item_id'], 'rma_item_id' => -((int)$base['rma_item_id'] * 16 + (++$number)),
-                'sku' => (string)$base['sku'], 'name' => (string)$base['name'], 'quantity' => 0, 'unit_gross' => 0,
-                'gross' => $gross, 'net' => $net, 'vat' => $gross - $net,
-                'rate_basis_points' => (int)round((float)explode(' ', $key)[0] * 100),
-            ] + (isset($supply['country']) ? ['country' => (string)$supply['country'], 'supply' => (string)($supply['supply'] ?? 'oss')] : []);
-            $short -= $gross;
+            [$grossLeft, $netLeft] = [$gross, $net];
+            foreach ($lineShort as $i => $cut) {
+                if ($grossLeft <= 0) break;
+                $take = min($cut, $grossLeft);
+                if ($take <= 0 || ($number[$i] ?? 0) >= 15) continue;
+                $takeNet = $take === $grossLeft ? $netLeft : min($netLeft, (int)round($net * $take / max(1, $gross)));
+                $base = $capped[$i];
+                $number[$i] = ($number[$i] ?? 0) + 1;
+                $spilled[] = [
+                    'order_item_id' => (int)$base['order_item_id'], 'rma_item_id' => -((int)$base['rma_item_id'] * 16 + $number[$i]),
+                    'sku' => (string)$base['sku'], 'name' => (string)$base['name'], 'quantity' => 0, 'unit_gross' => 0,
+                    'gross' => $take, 'net' => $takeNet, 'vat' => $take - $takeNet,
+                    'rate_basis_points' => (int)round((float)explode(' ', $key)[0] * 100),
+                ] + (isset($supply['country']) ? ['country' => (string)$supply['country'], 'supply' => (string)($supply['supply'] ?? 'oss')] : []);
+                $lineShort[$i] -= $take;
+                $grossLeft -= $take;
+                $netLeft -= $takeNet;
+                $short -= $take;
+            }
         }
         return $spilled;
     }
@@ -831,7 +851,33 @@ final class InvoiceService
         if (!$quantities) return 0;
         $db = Db::get();
         [$source, $order, , $lines] = self::rmaCreditDraft($db, $sourceInvoiceId, $rmaId, $quantities);
-        return max(0, (int)self::capCredit($db, $lines, $source, $order, true)[1]['gross']);
+        return max(0, (int)self::keepCredit($db, $lines, $source, $order, $order)[1]['gross']);
+    }
+
+    /**
+     * capCredit() with the outside money kept, R65 (review round 25, low): and no more than the order can still refund
+     * (refundableForCredit()). While the credit note of a refund booked outside the returns is still queued the invoice
+     * shows that money uncredited, so the goods' full value could exceed it: "Refunded in full" announced 30 € of 25 €
+     * left and was refused. The lines are scaled down together (gross in proportion, the last line takes the rest).
+     * @return array{0: list<array>, 1: array{gross: int, net: int, vat: int}, 2: array<string, array>}
+     */
+    private static function keepCredit(PDO $db, array $lines, array $source, array $order, array $current): array {
+        $credit = self::capCredit($db, $lines, $source, $order, true);
+        $limit = max(0, self::refundableForCredit($current));
+        $gross = (int)$credit[1]['gross'];
+        if ($gross <= $limit) return $credit;
+        $scaled = $credit[0];
+        $left = $limit;
+        $positive = array_keys(array_filter($scaled, static fn(array $line): bool => (int)$line['gross'] > 0));
+        foreach ($positive as $position => $i) {
+            $lineGross = (int)$scaled[$i]['gross'];
+            $new = $position === count($positive) - 1 ? $left : intdiv($lineGross * $limit, max(1, $gross));
+            $left -= $new;
+            $scaled[$i]['net'] = (int)round((int)$scaled[$i]['net'] * $new / max(1, $lineGross));
+            $scaled[$i]['gross'] = $new;
+            $scaled[$i]['vat'] = $new - $scaled[$i]['net'];
+        }
+        return self::creditTotals($scaled);
     }
 
     /**
@@ -864,7 +910,7 @@ final class InvoiceService
         $remaining = Rma::refundedOutsideReturns($orderId);
         if ($remaining <= 0) return [];
         $db = Db::get();
-        [$pools] = self::poolsAfterUnshippedSpill($db, $orderId, self::outsidePools($db, $orderId));
+        [$pools] = self::poolsAfterMoves($db, $orderId, self::outsidePools($db, $orderId));
         foreach (Rma::outsideCounted($orderId)['keys'] as $key => $counted) {
             if ($key !== '' && isset($pools[$key])) $pools[$key] = max(0, $pools[$key] - $counted);
         }
@@ -987,6 +1033,54 @@ final class InvoiceService
     }
 
     /**
+     * poolsAfterUnshippedSpill(), then R65 (review round 25, M4): a return refunded in full while money refunded outside
+     * the returns stays with the customer ("Refunded in full", R60) credited what that money's credit took at its goods'
+     * rates at the rates with room (legacySpill()): that much of the money counts at those rates now. Was: it stayed
+     * counted at the returned goods' rates, so the next return "less the refunded money" reversed it there and that rate
+     * kept it uncredited for good (A 20 € in full, then B 10 € less 5 €: 1.67 € instead of 5 €, 26.67 € of 30 €).
+     * @param array<string, int> $pools
+     * @return array{0: array<string, int>, 1: list<array{0: string, 1: string, 2: int, 3: int}>}
+     */
+    private static function poolsAfterMoves(PDO $db, int $orderId, array $pools): array {
+        [$pools, $moves] = self::poolsAfterUnshippedSpill($db, $orderId, $pools);
+        if ($pools === []) return [$pools, $moves];
+        foreach (self::spillMoves($db, $orderId) as [$from, $to, $gross, $net]) {
+            $move = min($gross, (int)($pools[$from] ?? 0));
+            if ($move <= 0 || $from === $to) continue;
+            $pools[$from] -= $move;
+            $pools[$to] = ($pools[$to] ?? 0) + $move;
+            $moves[] = [$from, $to, $move, $move === $gross ? $net : (int)round($net * $move / max(1, $gross))];
+        }
+        return [array_filter($pools, static fn(int $pool): bool => $pool > 0), $moves];
+    }
+
+    /**
+     * R65: per spill line (legacySpill()) of the order's item credit notes that took no outside money off their goods,
+     * [the key of the goods line it belongs to, its own key, gross, net].
+     * @return list<array{0: string, 1: string, 2: int, 3: int}>
+     */
+    private static function spillMoves(PDO $db, int $orderId): array {
+        $stmt = $db->prepare("SELECT credit_snapshot FROM invoices WHERE order_id = :order AND store_id = :store AND type = 'credit_note' AND status <> :cancelled
+            AND credit_snapshot LIKE :spill ORDER BY id");
+        $stmt->execute([':order' => $orderId, ':store' => StoreContext::current()->id(), ':cancelled' => self::STATUS_CANCELLED, ':spill' => '%"rma_item_id":-%']);
+        $moves = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $snapshot) {
+            $credit = json_decode((string)$snapshot, true);
+            if (!is_array($credit) || isset($credit['outside_applied']) || isset($credit['split'])) continue;
+            $goodsKey = [];
+            foreach ((array)($credit['lines'] ?? []) as $line) {
+                if (is_array($line) && (int)($line['rma_item_id'] ?? 0) > 0) $goodsKey[(int)$line['order_item_id']] = self::lineKey($line);
+            }
+            foreach ((array)($credit['lines'] ?? []) as $line) {
+                if (!is_array($line) || (int)($line['rma_item_id'] ?? 0) >= 0 || (int)($line['gross'] ?? 0) <= 0) continue;
+                $from = $goodsKey[(int)$line['order_item_id']] ?? null;
+                if ($from !== null) $moves[] = [$from, self::lineKey($line), (int)$line['gross'], max(0, (int)$line['net'])];
+            }
+        }
+        return $moves;
+    }
+
+    /**
      * R56 (M3): credit lines less $deduction (outsideDeduction()): each key's lines less that key's share, then all less
      * the money without a key in proportion to what is left per key; the lines of a key are scaled down together (gross
      * in proportion, the last line takes the remainder; net in proportion). [] when nothing is left.
@@ -1060,8 +1154,9 @@ final class InvoiceService
                 $credited[(string)$key]['net'] = ($credited[(string)$key]['net'] ?? 0) - (int)($info['net'] ?? 0);
             }
         }
-        // R62 (review round 27, finding 2): what poolsAfterUnshippedSpill() moved to the other keys, with its net there.
-        [, $moves] = self::poolsAfterUnshippedSpill(Db::get(), $orderId, self::outsidePools(Db::get(), $orderId));
+        // R62 (review round 27, finding 2): what poolsAfterUnshippedSpill() moved to the other keys, with its net there;
+        // R65: and the spill of returns refunded in full (poolsAfterMoves()).
+        [, $moves] = self::poolsAfterMoves(Db::get(), $orderId, self::outsidePools(Db::get(), $orderId));
         foreach ($moves as [$from, $to, $gross, $net]) {
             if (!isset($credited[$from]) || $credited[$from]['gross'] <= 0) continue;
             $gross = min($gross, $credited[$from]['gross']);
@@ -1214,7 +1309,8 @@ final class InvoiceService
         [$source, $order, $snapshot, $fullLines] = self::rmaCreditDraft($db, $sourceInvoiceId, $rmaId, $quantities);
         // R51 (R49 open): the outside money comes off the goods' full value, then the uncredited rest caps it (rmaCreditOwed()).
         $draftLines = $deductOutside ? self::lessOutside($fullLines, (int)$order['id'], $source)[0] : $fullLines;
-        [$lines, $totals, $breakdown] = self::capCredit($db, $draftLines, $source, $order, $keepOutside && !$deductOutside);
+        $keep = $keepOutside && !$deductOutside;
+        [$lines, $totals, $breakdown] = $keep ? self::keepCredit($db, $draftLines, $source, $order, $order) : self::capCredit($db, $draftLines, $source, $order);
         if ($totals['gross'] <= 0 || $totals['gross'] > (int)$source['total_gross']) throw new LogicException('Credit total is invalid');
         if ($totals['gross'] > self::refundableForCredit($order)) throw new LogicException('Credit exceeds the amount that can still be refunded');
 
@@ -1240,7 +1336,7 @@ final class InvoiceService
             $draftLines = $fullLines;
             $lessKeys = [];
             if ($deductOutside) [$draftLines, , , $less, $lessKeys] = self::lessOutside($fullLines, (int)$order['id'], $source);
-            [$lines, $totals, $breakdown] = self::capCredit($db, $draftLines, $source, $order, $keepOutside && !$deductOutside);
+            [$lines, $totals, $breakdown] = $keep ? self::keepCredit($db, $draftLines, $source, $order, $lockedOrder) : self::capCredit($db, $draftLines, $source, $order);
             if ($totals['gross'] <= 0) throw new LogicException('Credit exceeds what the invoice still has uncredited');
             if ($totals['gross'] > self::refundableForCredit($lockedOrder)) throw new LogicException('Credit exceeds the amount that can still be refunded');
             $creditData = [
@@ -2760,6 +2856,26 @@ final class InvoiceService
         return $label !== '' ? $label : '—';
     }
 
+    /** R65: the label key of a credit note's reason for the correction, from its kind (credit_snapshot). */
+    private static function creditReasonLabel(array $invoice): string
+    {
+        $credit = json_decode((string)($invoice['credit_snapshot'] ?? ''), true) ?: [];
+        return match ((string)($credit['kind'] ?? '')) {
+            'cancellation' => 'reason_cancellation',
+            'reversal' => 'reason_correction',
+            'refund' => 'reason_refund',
+            default => 'reason_return',
+        };
+    }
+
+    /** R65: whether the order's money goes back over its payment gateway (a payment id), else by bank transfer. */
+    private static function refundsToOriginal(array $invoice): bool
+    {
+        $stmt = Db::get()->prepare('SELECT payment_id FROM orders WHERE id = :id');
+        $stmt->execute([':id' => (int)($invoice['order_id'] ?? 0)]);
+        return trim((string)$stmt->fetchColumn()) !== '';
+    }
+
     /** True when the order's payment has arrived (also after a later refund or dispute): its invoice is not a request to pay. */
     private static function orderSettled(int $orderId): bool
     {
@@ -3149,6 +3265,8 @@ final class InvoiceService
             $pdf->text(20, $y + 9, $L['refers_to'] . ' ' . $source['number'], ['size' => 9]);
             // R20: the corrected invoice's date has its own label — two "Dátum vystavenia" read as two dates of one document.
             $pdf->text(20, $y + 14, $L['refers_to_issued_at'] . ': ' . $date($source['issued_at']), ['size' => 9]);
+            // R65 (review round 25, low): and why (CZ § 45 ZDPH, SK § 71 ods. 2 písm. g: the reason for the correction).
+            $pdf->text(20, $y + 19, $L['correction_reason'] . ': ' . $L[self::creditReasonLabel($invoice)], ['size' => 9]);
         }
 
         $y += 25;
@@ -3267,7 +3385,10 @@ final class InvoiceService
         // Payment info
         $ensureSpace($settled || $creditNote ? 15 : 40); // an invoice to pay may carry the 30 mm payment QR
         $qrBottom = null;
-        $pdf->text(20, $y, $L['payment_method'] . ': ' . self::paymentText($invoice, $locale), ['size' => 9]);
+        // R65 (review round 25, low): a credit note names how the money goes back, not how the order was paid (was:
+        // "Payment method: Cash on delivery" on the credit note of a cash-on-delivery order).
+        $pdf->text(20, $y, $creditNote ? $L['refund_method'] . ': ' . $L[self::refundsToOriginal($invoice) ? 'refund_original' : 'refund_transfer']
+            : $L['payment_method'] . ': ' . self::paymentText($invoice, $locale), ['size' => 9]);
         $y += 5;
         // A credit note is paid out by the seller: no seller IBAN to pay to. An invoice carries the variable
         // symbol of the order's payment instructions, so a transfer made from either matches the same order.
@@ -3380,7 +3501,7 @@ final class InvoiceService
                 'reverse_charge_note_eu' => 'Dodanie tovaru do iného členského štátu oslobodené od dane (čl. 138 smernice 2006/112/ES)', 'export_note_eu' => 'Vývoz tovaru oslobodený od dane (čl. 146 smernice 2006/112/ES)',
                 'reverse_charge_services_note' => 'Prenesenie daňovej povinnosti — daň odvádza príjemca služby (čl. 196 smernice 2006/112/ES)',
                 'credit_title' => 'Dobropis č.',
-                'refers_to' => 'Opravný doklad k faktúre č.', 'refers_to_issued_at' => 'Dátum vystavenia faktúry', 'credit_total' => 'Spolu dobropis', 'refund' => 'Vrátenie platby', 'cancellation' => 'Storno faktúry', 'credit_reversal' => 'Storno dobropisu č.', 'credit_correction' => 'Oprava dobropisu č.',
+                'refers_to' => 'Opravný doklad k faktúre č.', 'refers_to_issued_at' => 'Dátum vystavenia faktúry', 'credit_total' => 'Spolu dobropis', 'refund' => 'Vrátenie platby', 'cancellation' => 'Storno faktúry', 'credit_reversal' => 'Storno dobropisu č.', 'credit_correction' => 'Oprava dobropisu č.', 'correction_reason' => 'Dôvod opravy', 'reason_return' => 'Vrátenie tovaru', 'reason_refund' => 'Zníženie ceny (vrátenie platby)', 'reason_cancellation' => 'Zrušenie objednávky', 'reason_correction' => 'Oprava chybného dobropisu', 'refund_method' => 'Spôsob vrátenia', 'refund_original' => 'na pôvodný platobný prostriedok', 'refund_transfer' => 'bankovým prevodom',
                 'discount' => 'Zľava',
                 'payment_fee' => 'Poplatok za platbu',
                 'rounding' => 'Zaokrúhlenie',
@@ -3402,7 +3523,7 @@ final class InvoiceService
                 'reverse_charge_note_eu' => 'Dodání zboží do jiného členského státu osvobozené od daně (čl. 138 směrnice 2006/112/ES)', 'export_note_eu' => 'Vývoz zboží osvobozený od daně (čl. 146 směrnice 2006/112/ES)',
                 'reverse_charge_services_note' => 'Daň odvede zákazník — přenesení daňové povinnosti (čl. 196 směrnice 2006/112/ES)',
                 'credit_title' => 'Dobropis č.',
-                'refers_to' => 'Opravný daňový doklad k faktuře č.', 'refers_to_issued_at' => 'Datum vystavení faktury', 'credit_total' => 'Celkem dobropis', 'refund' => 'Vrácení platby', 'cancellation' => 'Storno faktury', 'credit_reversal' => 'Storno dobropisu č.', 'credit_correction' => 'Oprava dobropisu č.',
+                'refers_to' => 'Opravný daňový doklad k faktuře č.', 'refers_to_issued_at' => 'Datum vystavení faktury', 'credit_total' => 'Celkem dobropis', 'refund' => 'Vrácení platby', 'cancellation' => 'Storno faktury', 'credit_reversal' => 'Storno dobropisu č.', 'credit_correction' => 'Oprava dobropisu č.', 'correction_reason' => 'Důvod opravy', 'reason_return' => 'Vrácení zboží', 'reason_refund' => 'Snížení ceny (vrácení platby)', 'reason_cancellation' => 'Zrušení objednávky', 'reason_correction' => 'Oprava chybného dobropisu', 'refund_method' => 'Způsob vrácení', 'refund_original' => 'na původní platební prostředek', 'refund_transfer' => 'bankovním převodem',
                 'discount' => 'Sleva',
                 'payment_fee' => 'Poplatek za platbu',
                 'rounding' => 'Zaokrouhlení',
@@ -3424,7 +3545,7 @@ final class InvoiceService
                 'reverse_charge_note_eu' => 'Wewnątrzwspólnotowa dostawa towarów zwolniona z podatku (art. 138 dyrektywy 2006/112/WE)', 'export_note_eu' => 'Eksport towarów zwolniony z podatku (art. 146 dyrektywy 2006/112/WE)',
                 'reverse_charge_services_note' => 'Odwrotne obciążenie — podatek rozlicza nabywca (art. 196 dyrektywy 2006/112/WE)',
                 'credit_title' => 'Faktura korygująca nr',
-                'refers_to' => 'Korekta faktury nr', 'refers_to_issued_at' => 'Data wystawienia faktury', 'credit_total' => 'Razem korekta', 'refund' => 'Zwrot płatności', 'cancellation' => 'Anulowanie faktury', 'credit_reversal' => 'Anulowanie korekty nr', 'credit_correction' => 'Korekta do korekty nr',
+                'refers_to' => 'Korekta faktury nr', 'refers_to_issued_at' => 'Data wystawienia faktury', 'credit_total' => 'Razem korekta', 'refund' => 'Zwrot płatności', 'cancellation' => 'Anulowanie faktury', 'credit_reversal' => 'Anulowanie korekty nr', 'credit_correction' => 'Korekta do korekty nr', 'correction_reason' => 'Przyczyna korekty', 'reason_return' => 'Zwrot towaru', 'reason_refund' => 'Obniżenie ceny (zwrot płatności)', 'reason_cancellation' => 'Anulowanie zamówienia', 'reason_correction' => 'Korekta błędnej korekty', 'refund_method' => 'Sposób zwrotu', 'refund_original' => 'na pierwotny środek płatności', 'refund_transfer' => 'przelewem bankowym',
                 'discount' => 'Rabat',
                 'payment_fee' => 'Opłata za płatność',
                 'rounding' => 'Zaokrąglenie',
@@ -3446,7 +3567,7 @@ final class InvoiceService
                 'reverse_charge_note_eu' => 'Adómentes Közösségen belüli termékértékesítés (2006/112/EK irányelv 138. cikk)', 'export_note_eu' => 'Adómentes termékexport (2006/112/EK irányelv 146. cikk)',
                 'reverse_charge_services_note' => 'Fordított adózás — az adót a vevő fizeti (2006/112/EK irányelv 196. cikk)',
                 'credit_title' => 'Helyesbítő számla sz.',
-                'refers_to' => 'Az alábbi számla helyesbítése:', 'refers_to_issued_at' => 'A számla kiállítása', 'credit_total' => 'Helyesbítés összesen', 'refund' => 'Visszatérítés', 'cancellation' => 'Számla sztornó', 'credit_reversal' => 'Helyesbítő számla sztornója, sz.', 'credit_correction' => 'Helyesbítő számla javítása, sz.',
+                'refers_to' => 'Az alábbi számla helyesbítése:', 'refers_to_issued_at' => 'A számla kiállítása', 'credit_total' => 'Helyesbítés összesen', 'refund' => 'Visszatérítés', 'cancellation' => 'Számla sztornó', 'credit_reversal' => 'Helyesbítő számla sztornója, sz.', 'credit_correction' => 'Helyesbítő számla javítása, sz.', 'correction_reason' => 'A helyesbítés oka', 'reason_return' => 'Termék visszaküldése', 'reason_refund' => 'Árcsökkentés (visszatérítés)', 'reason_cancellation' => 'Rendelés lemondása', 'reason_correction' => 'Hibás helyesbítő számla javítása', 'refund_method' => 'Visszatérítés módja', 'refund_original' => 'az eredeti fizetési eszközre', 'refund_transfer' => 'banki átutalással',
                 'discount' => 'Kedvezmény',
                 'payment_fee' => 'Fizetési díj',
                 'rounding' => 'Kerekítés',
@@ -3468,7 +3589,7 @@ final class InvoiceService
                 'reverse_charge_note_eu' => 'Steuerfreie innergemeinschaftliche Lieferung (Art. 138 MwStSystRL)', 'export_note_eu' => 'Steuerfreie Ausfuhrlieferung (Art. 146 MwStSystRL)',
                 'reverse_charge_services_note' => 'Steuerschuldnerschaft des Leistungsempfängers — Reverse Charge (Art. 196 MwStSystRL)',
                 'credit_title' => 'Rechnungskorrektur Nr.',
-                'refers_to' => 'Korrektur zur Rechnung Nr.', 'refers_to_issued_at' => 'Datum der Rechnung', 'credit_total' => 'Korrekturbetrag', 'refund' => 'Rückerstattung', 'cancellation' => 'Rechnungsstorno', 'credit_reversal' => 'Storno der Rechnungskorrektur Nr.', 'credit_correction' => 'Berichtigung der Rechnungskorrektur Nr.',
+                'refers_to' => 'Korrektur zur Rechnung Nr.', 'refers_to_issued_at' => 'Datum der Rechnung', 'credit_total' => 'Korrekturbetrag', 'refund' => 'Rückerstattung', 'cancellation' => 'Rechnungsstorno', 'credit_reversal' => 'Storno der Rechnungskorrektur Nr.', 'credit_correction' => 'Berichtigung der Rechnungskorrektur Nr.', 'correction_reason' => 'Grund der Korrektur', 'reason_return' => 'Warenrücksendung', 'reason_refund' => 'Preisminderung (Rückerstattung)', 'reason_cancellation' => 'Stornierung der Bestellung', 'reason_correction' => 'Berichtigung einer fehlerhaften Rechnungskorrektur', 'refund_method' => 'Art der Rückerstattung', 'refund_original' => 'auf das ursprüngliche Zahlungsmittel', 'refund_transfer' => 'per Banküberweisung',
                 'discount' => 'Rabatt',
                 'payment_fee' => 'Zahlungsgebühr',
                 'rounding' => 'Rundung',
@@ -3489,7 +3610,7 @@ final class InvoiceService
                 'ico' => 'N.º de registro', 'dic' => 'NIF', 'ic_dph' => 'NIF-IVA', 'ic_dph_unverified' => 'no verificado en el sistema VIES',
                 'reverse_charge_note_eu' => 'Entrega intracomunitaria de bienes exenta (art. 138 Directiva 2006/112/CE)', 'export_note_eu' => 'Exportación de bienes exenta (art. 146 Directiva 2006/112/CE)',
                 'reverse_charge_services_note' => 'Inversión del sujeto pasivo (art. 196 Directiva 2006/112/CE)',
-                'credit_title' => 'Factura rectificativa n.º', 'refers_to' => 'Rectifica la factura n.º', 'refers_to_issued_at' => 'Fecha de la factura', 'credit_total' => 'Total rectificado', 'refund' => 'Reembolso', 'cancellation' => 'Anulación de factura', 'credit_reversal' => 'Anulación de la factura rectificativa n.º', 'credit_correction' => 'Corrección de la factura rectificativa n.º', 'discount' => 'Descuento',
+                'credit_title' => 'Factura rectificativa n.º', 'refers_to' => 'Rectifica la factura n.º', 'refers_to_issued_at' => 'Fecha de la factura', 'credit_total' => 'Total rectificado', 'refund' => 'Reembolso', 'cancellation' => 'Anulación de factura', 'credit_reversal' => 'Anulación de la factura rectificativa n.º', 'credit_correction' => 'Corrección de la factura rectificativa n.º', 'correction_reason' => 'Motivo de la rectificación', 'reason_return' => 'Devolución de mercancía', 'reason_refund' => 'Reducción del precio (reembolso)', 'reason_cancellation' => 'Cancelación del pedido', 'reason_correction' => 'Corrección de una factura rectificativa errónea', 'refund_method' => 'Forma de reembolso', 'refund_original' => 'al medio de pago original', 'refund_transfer' => 'por transferencia bancaria', 'discount' => 'Descuento',
                 'payment_fee' => 'Comisión de pago', 'rounding' => 'Redondeo', 'col_unit_net' => 'Precio unit. sin IVA', 'col_net_total' => 'Sin IVA',
             ],
             'en' => [
@@ -3506,7 +3627,7 @@ final class InvoiceService
                 'ico' => 'Company ID', 'dic' => 'Tax ID', 'ic_dph' => 'VAT ID', 'ic_dph_unverified' => 'not verified in VIES',
                 'reverse_charge_services_note' => 'Reverse charge — VAT to be accounted for by the recipient (Article 196 of Directive 2006/112/EC)',
                 'credit_title' => 'Credit note No.',
-                'refers_to' => 'Corrects invoice No.', 'refers_to_issued_at' => 'Invoice date', 'credit_total' => 'Total credited', 'refund' => 'Refund', 'cancellation' => 'Invoice cancellation', 'credit_reversal' => 'Reversal of credit note No.', 'credit_correction' => 'Correction of credit note No.',
+                'refers_to' => 'Corrects invoice No.', 'refers_to_issued_at' => 'Invoice date', 'credit_total' => 'Total credited', 'refund' => 'Refund', 'cancellation' => 'Invoice cancellation', 'credit_reversal' => 'Reversal of credit note No.', 'credit_correction' => 'Correction of credit note No.', 'correction_reason' => 'Reason for correction', 'reason_return' => 'Return of goods', 'reason_refund' => 'Price reduction (refund)', 'reason_cancellation' => 'Order cancelled', 'reason_correction' => 'Correction of an incorrect credit note', 'refund_method' => 'Refund method', 'refund_original' => 'to the original payment method', 'refund_transfer' => 'by bank transfer',
                 'discount' => 'Discount',
                 'payment_fee' => 'Payment fee',
                 'rounding' => 'Rounding',
