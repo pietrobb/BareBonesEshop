@@ -35,7 +35,7 @@ function shippingFileMethods(): void {
         <p class="muted"><?= esc(I18n::format('admin.shipping.file_help', ['currency' => $fileCurrency])) ?></p>
         <?php if (!($canEdit = AdminStoreScope::canEveryStore('shipping.manage', Bootstrap::stores(), $_SESSION))): ?><p class="muted" data-shipping-file-every-store><?= esc(I18n::t('admin.shipping.file_every_store')) ?></p><?php endif; ?>
         <?php foreach ($methods as $key => $zones): $first = $zones[0]; ?>
-        <form method="post" action="admin.php?p=shipping&amp;action=file_method_save" data-shipping-file-method="<?= esc($key) ?>"><fieldset style="border:0;padding:0;margin:0"<?= $canEdit ? '' : ' disabled' ?>>
+        <form method="post" action="admin.php?p=shipping&amp;action=file_method_save" data-shipping-file-method="<?= esc($key) ?>"><fieldset style="border:0;padding:0;margin:0;min-width:0"<?= $canEdit ? '' : ' disabled' ?>>
             <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
             <input type="hidden" name="method" value="<?= esc($key) ?>">
             <div class="table-scroll"><table>

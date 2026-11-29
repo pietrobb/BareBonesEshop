@@ -315,7 +315,8 @@ test('admin product export and bulk controls use one valid form', async ({ page 
   const [download] = await Promise.all([page.waitForEvent('download'), exportButton.click()]);
   expect(download.suggestedFilename()).toMatch(/products.*\.csv$/);
   const csv = fs.readFileSync(await download.path(), 'utf8');
-  expect(csv).toMatch(/^sku,name,slug,product_type,price,compare_price,stock,status,summary,weight_g,stock_low_threshold,stock_critical_threshold,vat_class\r?\n/);
+  // R65: a UTF-8 BOM so Excel reads the diacritics, then the category and variant columns (ProductExport).
+  expect(csv).toMatch(/^\uFEFFsku,name,slug,product_type,price,compare_price,stock,status,summary,weight_g,stock_low_threshold,stock_critical_threshold,vat_class,category,variant,variant_of\r?\n/);
   expect(csv).not.toContain('Deprecated');
 
   const firstProduct = page.locator('#bulk-form .product-check').first();
@@ -355,6 +356,14 @@ test('admin completes a partial RMA receipt, credit note, and refund', async ({ 
   await approvedRow.locator('form').filter({ has: page.locator('input[name="status"][value="received"]') }).locator('button').click();
   await expect(page.locator('tr').filter({ hasText: 'G12 partial browser return' }).locator('.badge-received')).toHaveText('Received');
   await page.locator('tr').filter({ hasText: 'G12 partial browser return' }).locator('form').filter({ has: page.locator('input[name="status"][value="refunded"]') }).locator('button').click();
+  // R65: a bank-transfer order is paid back by hand, so the refund waits on the order page until the admin confirms the payout.
+  await expect(page).toHaveURL(new RegExp(`p=order&id=${state.rma.order_id}(&|$)`));
+  const payout = page.locator('[data-refund-payouts] tr[data-refund-payout]');
+  await expect(payout).toHaveCount(1);
+  await payout.locator('input[name="note"]').fill('G12 bank transfer sent');
+  await payout.locator('button[type="submit"]').click();
+  await expect(page.locator('[data-refund-payouts]')).toHaveCount(0);
+  await page.goto('/admin.php?p=rma');
   await expect(page.locator('tr').filter({ hasText: 'G12 partial browser return' }).locator('.badge-refunded')).toHaveText('Refunded');
 });
 

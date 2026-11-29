@@ -461,8 +461,8 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
 - **Every Packeta order needs a pick-up point (review round 25).** Packeta delivers only to its points, so its parcel
   rate now requires one as its point rate does ("Choose a pick-up point"); before, an order without a point was taken
   to the address. Without the country's stored point feed (no `SHIP_PACKETA_API_KEY` or no
-  `cli/packeta-pickup-points.php` cron) Packeta orders are refused with "no pick-up points" and the doctor warns. Set
-  up the feed before upgrading; for home delivery use another carrier.
+  `cli/packeta-pickup-points.php` cron) checkout no longer offers Packeta at all, a manual order cannot choose it, and
+  the doctor warns. Set up the feed before upgrading; for home delivery use another carrier.
 - **CSV exports (review round 25):** both start with a UTF-8 BOM. The products export adds `category`, `variant` and
   `variant_of` (a variant row follows its product; the import skips variant rows, and an empty `category` cell keeps
   the product's category). The orders export gives `created_at` in the store's time zone (was UTC) and adds

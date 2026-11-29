@@ -984,8 +984,14 @@ assert_true(str_contains($checkoutNoHint, 'id="free-shipping-hint" role="status"
 $shippingMig->up($pdo, true);
 
 echo "\n--- Test: Shipping — calculateRates aggregation ---\n";
-ShippingService::setAdapters([new PersonalPickup(), new PacketaShipping(), new GlsShipping()]);
+$aggPacketa = new PacketaShipping();
+ShippingService::setAdapters([new PersonalPickup(), $aggPacketa, new GlsShipping()]);
+// R65 (#688): Packeta is offered only once its SK point feed is stored.
+$aggFeedHad = $aggPacketa->pickupPointsListed('SK');
+if (!$aggFeedHad) $aggPacketa->storePickupPoints('SK', [['id' => '640001', 'name' => 'Agg Bratislava', 'street' => 'Hlavná 1', 'city' => 'Bratislava',
+    'zip' => '811 01', 'country' => 'sk', 'status' => ['statusId' => '1'], 'displayFrontend' => '1']]);
 $allRates = ShippingService::calculateRates('SK', 2000, 2000);
+if (!$aggFeedHad) @unlink(rtrim((string)(new ReflectionProperty($aggPacketa, 'pointsDir'))->getValue($aggPacketa), '/\\') . '/branch-SK.json');
 assert_true(count($allRates) >= 3, 'Shipping: calculateRates returns rates from all 3 carriers for SK');
 
 $carriers = array_column($allRates, 'carrier');

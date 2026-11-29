@@ -37,7 +37,11 @@ try {
     $r65oParcel = ['carrier' => 'packeta', 'service_type' => 'parcel', 'supports_pickup' => 1];
     $r65oOrder = $r65oManual(['shipping_method' => 'packeta']);
     $r65oDoctor = method_exists(Setup::class, 'pickupFeedCheck') ? Setup::pickupFeedCheck($pdo) : null;
-    assert_equals([false, 'pickup_point_unavailable', 'pickup_point_unavailable', false, 'pickup_point_unavailable', 'warn', true], [
+    $r65oCarriers = array_column(ShippingService::calculateRates('SK', 400, 1500, true), 'carrier');
+    assert_equals([false, false, true], [in_array('packeta', $r65oCarriers, true), $r65oPacketa->pickupPointsListed('SK'), $r65oCarriers !== []],
+        'R65 Packeta: without its stored point feed checkout does not offer Packeta, the other carriers stay (was: the fresh bookshop offered it first and every order ended in "no pick-up points")');
+    // A manual order cannot pick the Packeta method that is no longer offered.
+    assert_equals([false, 'pickup_point_unavailable', 'pickup_point_unavailable', false, 'checkout.error.shipping_unavailable', 'warn', true], [
         $r65oPacketa->pickupPointsListed('SK'),
         ShippingService::choosePickupPoint($r65oPoint, 'SK', '81101', '')['error'],
         ShippingService::choosePickupPoint($r65oParcel, 'SK', '81101', '')['error'],
@@ -57,8 +61,8 @@ try {
     $r65oWithPoint = $r65oManual(['shipping_method' => 'packeta', 'pickup_point' => $r65oPointId]);
     $r65oSnap = json_decode((string)(Orders::byId((int)($r65oWithPoint['order_id'] ?? 0))['shipping_rate_snapshot'] ?? ''), true);
     $r65oDoctor = method_exists(Setup::class, 'pickupFeedCheck') ? Setup::pickupFeedCheck($pdo) : null;
-    assert_equals([true, true, 'pickup_point_required', 'pickup_point_required', false, 'pickup_point_required', true, $r65oPointId, false], [
-        is_file($r65oFeed), $r65oPointId !== '',
+    assert_equals([true, true, true, 'pickup_point_required', 'pickup_point_required', false, 'pickup_point_required', true, $r65oPointId, false], [
+        is_file($r65oFeed), $r65oPointId !== '', in_array('packeta', array_column(ShippingService::calculateRates('SK', 400, 1500, true), 'carrier'), true),
         ShippingService::choosePickupPoint(['carrier' => 'packeta', 'service_type' => 'parcel', 'supports_pickup' => 1], 'SK', '81101', '')['error'],
         ShippingService::choosePickupPoint(['carrier' => 'packeta', 'service_type' => 'parcel', 'supports_pickup' => 0], 'SK', '81101', '')['error'],
         $r65oNoPoint['ok'], $r65oNoPoint['error'],
