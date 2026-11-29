@@ -281,6 +281,17 @@ if ($withFiles) {
     $emit('  unchanged:    ' . $files['unchanged']);
     $emit('  overwritten:  ' . count($files['overwritten']));
     $emit('  set aside:    ' . (count($files['set_aside']) + count($files['quarantined'])));
+    $emit('  kept live:    ' . count($files['kept_live']));
+    // R65 (review round 25, medium 7): an issued invoice PDF or a sold download that differs from the backup stays, also with --force.
+    if ($files['kept_live'] !== []) {
+        fwrite(STDERR, 'WARNING: ' . count($files['kept_live']) . ' invoice PDF(s) or downloadable file(s) differ from the backup. The live ones were kept'
+            . ($force ? ' (also with --force)' : '') . ': customers and the tax office already have them. The backup\'s copies are in '
+            . $files['aside_dir'] . '; replace a live file by hand only if you know it is damaged:' . "\n");
+        foreach ($files['kept_live'] as $entry) {
+            $where = $files['destinations'][$entry] ?? null;
+            fwrite(STDERR, '  ' . ($where === null ? $entry : $where['aside'] . ' -> ' . $where['live']) . "\n");
+        }
+    }
     // R61 (review round 26, low): each copy with the place the shop reads it from (was: a count and the directory).
     if ($files['set_aside'] !== []) {
         fwrite(STDERR, 'WARNING: ' . count($files['set_aside']) . " file(s) of config.php, stores.json (stores, sellers, IBAN), the shipping settings"

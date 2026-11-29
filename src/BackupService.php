@@ -1537,10 +1537,11 @@ class BackupService
      * extracted into a private staging directory by a strict tar reader that accepts only regular
      * files and directories with relative paths (no absolute paths, '..', links or devices). A live
      * file whose content differs from the backup is never overwritten silently: nothing is written
-     * unless force => true (cli/restore.php --force). Files absent from the backup are kept. Scripts and dotfiles of
+     * unless force => true (cli/restore.php --force); a differing invoice PDF or download stays even then (KEEP_LIVE_SOURCES).
+     * Files absent from the backup are kept. Scripts and dotfiles of
      * themes/ and uploads/ go to the private recovery directory, never into the web root.
      *
-     * Returns ['archive', 'written', 'unchanged', 'overwritten', 'set_aside', 'quarantined' => entries, 'skipped_sources' => names,
+     * Returns ['archive', 'written', 'unchanged', 'overwritten', 'set_aside', 'quarantined', 'kept_live' => entries, 'skipped_sources' => names,
      * 'aside_dir' => this restore's directory of the copies set aside or quarantined (null: none),
      * 'destinations' => entry => ['aside' => the copy, 'live' => where the shop reads it] of each file set aside or quarantined].
      */
@@ -1587,6 +1588,7 @@ class BackupService
             $unchanged = 0;
             $setAside = [];
             $quarantined = [];
+            $keptLive = [];
             $destinations = [];
             foreach ($entries as $entry) {
                 [$name, $rest] = explode('/', $entry, 2) + [1 => ''];
@@ -1605,7 +1607,7 @@ class BackupService
                 }
                 $source = $stagingDir . '/' . $entry;
                 $liveTarget = $target;
-                $isAside = $isQuarantined = false;
+                $isAside = $isQuarantined = $isKept = false;
                 // R53: a script or a per-directory server config (.htaccess, .user.ini) never goes into a directory the web
                 // server serves, not even a missing one: a forged backup's themes/default/assets/shell.php ran after --files-only.
                 // R55 (review round 20, low): uploads hold images and documents; a script, page or SVG of a forged backup (a
@@ -1635,6 +1637,11 @@ class BackupService
                         $base = $asideDir;
                         $isAside = true;
                     }
+                } elseif (in_array($name, self::KEEP_LIVE_SOURCES, true) && is_file($target) && !is_link($target)
+                    && !hash_equals((string)hash_file('sha256', $source), (string)hash_file('sha256', $target))) {
+                    $asideDir = $asideRun ??= self::createAsideRun();
+                    [$target, $base] = [$asideDir . '/' . $name . '/' . $rest, $asideDir];
+                    $isAside = $isKept = true;
                 }
                 if (isset($targets[$target])) {
                     $refused[] = "{$entry} (same target as {$targets[$target]})";
@@ -1683,6 +1690,7 @@ class BackupService
                 if ($isAside) $destinations[$entry] = ['aside' => $target, 'live' => $liveTarget];
                 if ($isAside && $name === 'gdpr_salt' && !file_exists($liveTarget) && !is_link($liveTarget)) $saltPending = [$entry, $liveTarget, $target];
                 if ($isQuarantined) $quarantined[] = $entry;
+                elseif ($isKept) $keptLive[] = $entry;
                 elseif ($isAside) $setAside[] = $entry;
             }
             if ($refused !== []) {
@@ -1721,7 +1729,8 @@ class BackupService
             self::log("RESTORE FILES OK src={$archivePath} written=" . count($written) . " unchanged={$unchanged} overwritten=" . count($overwritten)
                 . ($skippedSources !== [] ? ' skipped_sources=' . implode(',', array_keys($skippedSources)) : '')
                 . ($setAside !== [] ? ' set_aside=' . count($setAside) : '')
-                . ($quarantined !== [] ? ' quarantined=' . count($quarantined) : ''));
+                . ($quarantined !== [] ? ' quarantined=' . count($quarantined) : '')
+                . ($keptLive !== [] ? ' kept_live=' . count($keptLive) : ''));
             return [
                 'archive'         => $archivePath,
                 'written'         => count($written),
@@ -1729,8 +1738,9 @@ class BackupService
                 'overwritten'     => $overwritten,
                 'set_aside'       => $setAside,
                 'quarantined'     => $quarantined,
+                'kept_live'       => $keptLive,
                 'skipped_sources' => array_keys($skippedSources),
-                'aside_dir'       => $setAside !== [] || $quarantined !== [] ? $asideRun : null,
+                'aside_dir'       => $setAside !== [] || $quarantined !== [] || $keptLive !== [] ? $asideRun : null,
                 'destinations'    => $destinations,
             ];
         } finally {
@@ -1992,6 +2002,13 @@ class BackupService
      * differing or missing; R62: the legal texts, differing or missing).
      */
     private const ASIDE_SOURCES = ['config', 'themes', 'jobs', 'mail', 'stores', 'shipping', 'gdpr_salt', 'legal'];
+
+    /**
+     * R65 (review round 25, medium 7): sources whose live file is the record a customer or the tax office already got:
+     * a differing one stays, also with --force, and the backup's goes aside; a missing one is restored (a lost PDF).
+     * Was: --force wrote a forged backup's e-book over the paid download and its PDFs over the issued invoices.
+     */
+    private const KEEP_LIVE_SOURCES = ['invoices', 'downloads'];
 
     /** The default sources that are one file (defaultFileSources()); the others are directories. */
     private const FILE_SOURCES = ['gdpr_salt', 'stores', 'mail', 'shipping', 'config'];
