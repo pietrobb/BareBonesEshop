@@ -290,19 +290,28 @@ class Warehouse {
         $allocations = [];
         $remaining = $qty;
 
+        // R65 (review round 25, M3): the stock rows by a locking read on MySQL/MariaDB, so they are today's committed stock
+        // (the checkout holds their locks already, lockCartSkus()). Was: a plain read, which a REPEATABLE READ transaction
+        // answers from the snapshot its first read fixed, before it waited for the lock: a receipt committed meanwhile was
+        // missing and the checkout reported "sold out" with goods in stock. Only warehouse_stock is locked (a JOIN would
+        // lock the warehouses rows too); the warehouses' priority and code come from a plain read.
         $rows = $db->prepare("
-            SELECT ws.id, ws.warehouse_id, ws.qty, ws.reserved, w.priority, w.code
+            SELECT ws.id, ws.warehouse_id, ws.qty, ws.reserved
             FROM warehouse_stock ws
-            JOIN warehouses w ON w.id = ws.warehouse_id
-            WHERE ws.sku = :sku AND ws.store_id = :store AND w.store_id = :warehouse_store
-              AND (ws.qty - ws.reserved) > 0
-            ORDER BY w.priority DESC
-        ");
-        $rows->execute([
-            ':sku' => $sku,
-            ':store' => StoreContext::current()->catalogId(),
-            ':warehouse_store' => StoreContext::current()->catalogId(),
-        ]);
+            WHERE ws.sku = :sku AND ws.store_id = :store
+            ORDER BY ws.id" . (Db::isMysql() ? ' FOR UPDATE' : ''));
+        $rows->execute([':sku' => $sku, ':store' => StoreContext::current()->catalogId()]);
+        $stockRows = $rows->fetchAll(PDO::FETCH_ASSOC);
+        $warehouses = $db->prepare('SELECT id, priority, code FROM warehouses WHERE store_id = :store');
+        $warehouses->execute([':store' => StoreContext::current()->catalogId()]);
+        $warehouseById = array_column($warehouses->fetchAll(PDO::FETCH_ASSOC), null, 'id');
+        $candidates = [];
+        foreach ($stockRows as $row) {
+            $warehouse = $warehouseById[(int)$row['warehouse_id']] ?? null;
+            if ($warehouse === null || (int)$row['qty'] - (int)$row['reserved'] <= 0) continue;
+            $candidates[] = $row + ['priority' => (int)$warehouse['priority'], 'code' => $warehouse['code']];
+        }
+        usort($candidates, static fn(array $a, array $b): int => [$b['priority'], (int)$a['id']] <=> [$a['priority'], (int)$b['id']]);
 
         // NOTE: :take2 MUST be bound as PARAM_INT — execute(array) binds TEXT,
         // and SQLite never coerces a TEXT param when compared against the
@@ -312,9 +321,9 @@ class Warehouse {
             UPDATE warehouse_stock SET reserved = reserved + :take
             WHERE id = :id AND (qty - reserved) >= :take2
         ");
-        $cur = $db->prepare("SELECT qty - reserved FROM warehouse_stock WHERE id = :id");
+        $cur = $db->prepare("SELECT qty - reserved FROM warehouse_stock WHERE id = :id" . (Db::isMysql() ? ' FOR UPDATE' : ''));
 
-        foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        foreach ($candidates as $row) {
             if ($remaining <= 0) break;
             $take = min($remaining, max(0, (int)$row['qty'] - (int)$row['reserved']));
 

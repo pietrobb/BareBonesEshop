@@ -585,7 +585,8 @@ class Inventory {
             ];
         }
 
-        $stockStmt = $db->prepare('SELECT stock FROM variants WHERE id = :id');
+        // R65 (review round 25, M3): a locking read, so the stock is today's (lockSkus() holds the row), not the snapshot.
+        $stockStmt = $db->prepare('SELECT stock FROM variants WHERE id = :id' . (Db::isMysql() ? ' FOR UPDATE' : ''));
         $stockStmt->execute([':id' => $variantId]);
         $available = max(0, (int)$stockStmt->fetchColumn());
         if ($available < $quantity && $policy === self::DENY) throw new RuntimeException("Nedostatok na sklade pre SKU: {$sku}");
