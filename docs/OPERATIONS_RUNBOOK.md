@@ -82,6 +82,20 @@ Whatever later touches a synthetic order (a late gateway webhook, an admin actio
 
 Synthetic orders are deleted by the daily cleanup job once they are a day old. `php cli/synthetic-orders.php` lists the synthetic orders older than an hour (`--older-than=MINUTES`) with what would happen to each; `--delete` deletes them now. A synthetic order still pending (the smoke died before closing it) is closed first, its stock released. Only an order flagged `is_synthetic`, cancelled, that took no money and has no invoice, refund, shipment, return, withdrawal or complaint is deleted, with its items, payment attempts, checkout sessions, consents and mail log; the audit log keeps an entry, and the stock ledger keeps its reservation and release (they net to zero). Any other synthetic order is listed with the reason and kept (exit `1`): one that took money was paid at the gateway by someone — refund it there, then cancel it.
 
+## Post-upgrade browser scenarios
+
+The checkout smoke speaks HTTP; a theme that no longer fits the core scripts (a cart count that refreshes only after a reload, a checkout button the script does not find) answers every request with `200`. After every upgrade, first on the staging copy and then on the live shop, run the customer paths in real browsers against the shop **with its own theme and data**:
+
+```sh
+npm ci && npx playwright install chromium webkit          # once, on the machine that runs the scenarios
+BAREBONES_SYNTHETIC_TOKEN=... php cli/live-scenarios.php --url=https://shop.example/test \
+    --alert-shop=/srv/shop --alert-ssh=deploy@shop.example
+```
+
+Desktop Chromium and WebKit on an iPhone go through: home page and the product's category, the product page, add-to-cart (no reload, and **every** cart link of the theme shows the new count), the cart and its link to the checkout, the checkout form, the checkout up to the payment gateway (only with the synthetic token — see the smoke above: the order stays inside the shop and is deleted the next day; without the token this step is skipped, never submitted), search, the account sign-in page (`LIVE_ACCOUNT_EMAIL` / `LIVE_ACCOUNT_PASSWORD` also sign in), every language version, the sitemap and robots. A JavaScript error, a console error, a CSP violation or a `5xx` on the shop fails the scenario. The theme contract — the `data-` attributes and classes the core `storefront.js` and checkout need — is checked on the way: a missing required one fails, a missing optional one is listed as a warning. The product is found by the core's Product JSON-LD on a page linked from the home page; `--product=/kniha/slug`, `--category=` and `--search=` override. A password-protected staging takes `LIVE_BASIC_AUTH=user:password`.
+
+The report (`live-report/<time>/report.md`, screenshots and Playwright traces of each failure next to it) names what failed. Exit `0` = pass, `1` = a scenario failed, `2` = usage/configuration error. Nothing is rolled back: on a failure `--alert-shop` runs `php <shop>/cli/monitor.php --scenarios-failed=N` there (over `ssh` with `--alert-ssh`), a critical `deploy.scenarios_failed` incident the shop alerts by e-mail and Telegram at once (see the merchant alerts above). When the shop cannot record it (it is down) or no shop is given, `BBE_ALERT_TELEGRAM_BOT_TOKEN` and `BBE_ALERT_TELEGRAM_CHAT_ID` send the failed scenarios to Telegram directly. Fix, deploy again, run again.
+
 
 ## Stripe webhook
 
