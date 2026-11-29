@@ -11,6 +11,30 @@
     return url.href;
   };
 
+  // R64: an error in one of the shop's own scripts is reported (file and line only — no message, no page URL), so
+  // the merchant learns of a page the theme broke after an upgrade. Browser add-ons and foreign scripts are skipped.
+  let clientErrorsLeft = 3;
+  const reportClientError = (source, line) => {
+    if (clientErrorsLeft <= 0 || typeof source !== 'string' || !Number.isInteger(line) || line < 1) return;
+    let script;
+    try { script = new URL(source, window.location.href); } catch { return; }
+    if (script.origin !== window.location.origin || !/\.m?js$/.test(script.pathname)) return;
+    clientErrorsLeft -= 1;
+    const body = JSON.stringify({source: script.origin + script.pathname, line});
+    try {
+      const sent = navigator.sendBeacon && navigator.sendBeacon(apiUrl('client_error'), new Blob([body], {type: 'text/plain'}));
+      if (!sent) fetch(apiUrl('client_error'), {method: 'POST', body, keepalive: true}).catch(() => {});
+    } catch { /* reporting must never raise an error of its own */ }
+  };
+  window.addEventListener('error', (event) => {
+    if (event instanceof ErrorEvent) reportClientError(event.filename, event.lineno);
+  });
+  window.addEventListener('unhandledrejection', (event) => {
+    const stack = event.reason && typeof event.reason.stack === 'string' ? event.reason.stack : '';
+    const frame = stack.match(/(https?:\/\/[^\s)]+?):(\d+):\d+/);
+    if (frame) reportClientError(frame[1], Number(frame[2]));
+  });
+
   function setTab(id) {
     document.querySelectorAll('[data-product-tab]').forEach((tab) => {
       const active = tab.dataset.productTab === id;

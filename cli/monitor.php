@@ -3,7 +3,8 @@ require_once __DIR__ . '/cli-only.php';
 require_once __DIR__ . '/../src/autoload.php';
 
 try {
-    if (in_array('--probe-mail', $argv ?? [], true)) IncidentMonitor::report('monitoring.delivery_probe', 'monitoring', 'critical');
+    // A critical test incident, delivered on every configured channel (alert e-mail and, when set, Telegram).
+    if (array_intersect(['--probe-mail', '--probe-alerts'], $argv ?? []) !== []) IncidentMonitor::report('monitoring.delivery_probe', 'monitoring', 'critical');
     IncidentMonitor::probeLog();
     IncidentMonitor::sweep();
     IncidentMonitor::heartbeat('monitor');

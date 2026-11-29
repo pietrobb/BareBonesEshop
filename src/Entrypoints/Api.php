@@ -56,6 +56,7 @@ if (!defined('BB_TEST_LOAD_API_ONLY')) {
             'webhook_shipping' => apiWebhookShipping(),
             'cookie_consent' => apiCookieConsent(),
             'csp_report' => apiCspReport(),
+            'client_error' => apiClientError(),
             'parametric_search' => apiParametricSearch(),
             'product_specs' => apiProductSpecs(),
             'page' => apiPage(),
@@ -71,5 +72,7 @@ if (!defined('BB_TEST_LOAD_API_ONLY')) {
         http_response_code(500);
         echo json_encode(['error' => 'Internal error']);
         Logger::phpLog("API error [{$action}]: " . $e->getMessage() . "\n" . $e->getTraceAsString());
+        // R64: a dying cart/checkout/webhook call is a broken shop: the merchant is alerted, not only the PHP log.
+        IncidentMonitor::report('api.failed', 'api', 'critical', ['exception' => $e, 'http_status' => 500]);
     }
 }

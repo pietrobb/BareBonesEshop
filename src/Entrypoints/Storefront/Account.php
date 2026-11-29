@@ -7,6 +7,7 @@
  * orders, addresses, profile, change-password, logout.
  */
 require_once dirname(__DIR__, 3) . '/src/autoload.php';
+StorefrontCrashGuard::install();
 
 Security::sessionStart();
 Security::headers();

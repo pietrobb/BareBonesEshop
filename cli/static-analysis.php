@@ -303,7 +303,8 @@ $architectureBudgets = [
     'src/Entrypoints/Admin/Taxonomy.php' => ['lines' => 140, 'functions' => 7, 'max_function_lines' => 65, 'coupling' => 4],
     // +1 coupling: ApiRoute maps the /api/v1 route groups (storefront, options, webhooks, csp-report) to actions.
     // +1 coupling R8: Logger::phpLog masks e-mail addresses and secrets before the PHP error log.
-    'src/Entrypoints/Api.php' => ['lines' => 75, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 7],
+    // +3 lines, +1 coupling R64: a failing API call raises a critical api.failed incident (IncidentMonitor); the client_error route.
+    'src/Entrypoints/Api.php' => ['lines' => 78, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 8],
     // Bookshop #239: the first-visit web installer page (install.php); the steps live in WebInstaller.
     'src/Entrypoints/Install.php' => ['lines' => 110, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 2],
     // External key-authenticated API v1 (was api/v1/index.php), loaded by Api.php for non-browser routes.
@@ -312,12 +313,12 @@ $architectureBudgets = [
     // +1 coupling: Search::filtersFromQuery turns the search route's sort/price/category parameters into search options (A14.2).
     // +6 lines: the ?page=withdrawal route (R8 electronic withdrawal function, Directive 2011/83/EU art. 11a).
     // +6 lines: the ?page=complaint route (R8 complaints, Directive (EU) 2019/771).
-    /* R9: Impressum page; R10 UX3: ?page=pay; R10 UX8: ?page=order-status and ?page=stock-notify (+11); R11 H1: ?page=account-claim (+6); R21: cart currency notice on a store change (+1) */ 'src/Entrypoints/Storefront.php' => ['lines' => 188, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 11],
+    /* R9: Impressum page; R10 UX3: ?page=pay; R10 UX8: ?page=order-status and ?page=stock-notify (+11); R11 H1: ?page=account-claim (+6); R21: cart currency notice on a store change (+1); R64: a crashing page is a merchant incident and a plain 500 (StorefrontCrashGuard, +1, +1 coupling) */ 'src/Entrypoints/Storefront.php' => ['lines' => 189, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 12],
     // Customer account portal behind the thin /account.php (registration, login, reset, GDPR, addresses, orders).
     // +1 coupling: Str::normalizeEmail is the one e-mail normalisation shared with Customers and Pricing.
     // +2 coupling: DigitalDelivery issues the downloads page's links; StoreContext limits the profile languages to the store's.
     // +8 lines, +1 coupling R10 UX3: the order detail's "Pay" button starts a payment for the unpaid order (PaymentLink).
-    /* R14 #1: the verification link verifies only with the account's sign-in (+6); R17: registering a taken address reads like a new account (+7); R18: no sign-in before the e-mail is verified, even timing (+10, +1 coupling); R54: a verification mail only logged says so (+1) */ 'src/Entrypoints/Storefront/Account.php' => ['lines' => 482, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 18],
+    /* R14 #1: the verification link verifies only with the account's sign-in (+6); R17: registering a taken address reads like a new account (+7); R18: no sign-in before the e-mail is verified, even timing (+10, +1 coupling); R54: a verification mail only logged says so (+1); R64: StorefrontCrashGuard (+1) */ 'src/Entrypoints/Storefront/Account.php' => ['lines' => 483, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 18],
     // +2 lines: round-4 merge (canonical category links + trailing-slash/past-last-page 404).
     'src/Entrypoints/Storefront/CatalogPages.php' => ['lines' => 137, 'functions' => 10, 'max_function_lines' => 60, /* category page: bounded spec/subcat filter parsing; +1 coupling R8: legal pages render through ConsumerNotice, shared with the confirmation attachment */ 'coupling' => 9],
     // +2 functions: pending-payment page and the gateway cancel page (P0 2026-10-13 checkout redirect).

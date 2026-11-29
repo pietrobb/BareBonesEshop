@@ -174,9 +174,13 @@ return [
         'locale' => '',
         'window_seconds' => 900,
         'checkout_failures' => 3,
+        'browser_errors' => 5, // shop-script errors in customers' browsers per window before an alert
         'cooldown_seconds' => 900,
         'lease_seconds' => 300,
         'heartbeat_max_age_seconds' => 300,
+        // Same alerts to a Telegram chat as well (create a bot with @BotFather; chat_id of the chat/group/@channel).
+        // Keep the token in deployment secrets. `php cli/monitor.php --probe-alerts` sends a test alert on every channel.
+        'telegram' => ['bot_token' => '', 'chat_id' => ''],
     ],
     'monitoring' => [
         'backup_rpo_seconds' => 86400,

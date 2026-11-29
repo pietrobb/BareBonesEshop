@@ -326,6 +326,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.nav.audit'        => 'Auditní záznam',
     'admin.nav.gdpr'         => 'GDPR',
     'admin.error.page_failed' => 'Stránku se nepodařilo zobrazit. Chyba byla zaznamenána v logu serveru.',
+    'storefront.error.page_failed' => 'Stránku se nepodařilo zobrazit. Zkuste to prosím za chvíli znovu.',
     'admin.title.dashboard'       => 'Dashboard',
     'admin.title.products'        => 'Produkty',
     'admin.title.product_new'     => 'Nový produkt',

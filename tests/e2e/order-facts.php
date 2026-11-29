@@ -22,6 +22,13 @@ if (str_starts_with($arg, '--email=')) {
     echo json_encode(['count' => (int)$stmt->fetchColumn()], JSON_THROW_ON_ERROR);
     exit;
 }
+// R64: the recorded incidents of one code (client-errors.spec.js), newest first.
+if (str_starts_with($arg, '--incidents=')) {
+    $stmt = Db::get()->prepare('SELECT context_json FROM operational_incidents WHERE code = :code ORDER BY occurred_at DESC LIMIT 500');
+    $stmt->execute([':code' => substr($arg, 12)]);
+    echo json_encode(array_map(static fn(string $row): array => json_decode($row, true) ?: [], $stmt->fetchAll(PDO::FETCH_COLUMN)), JSON_THROW_ON_ERROR);
+    exit;
+}
 if (!preg_match('/^ORD-[A-Z0-9-]+$/', $arg)) {
     throw new InvalidArgumentException('A valid order number or --email= is required');
 }

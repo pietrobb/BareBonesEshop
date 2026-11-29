@@ -494,6 +494,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.nav.audit' => 'Registro de auditoría',
     'admin.nav.gdpr' => 'RGPD',
     'admin.error.page_failed' => 'No se ha podido mostrar la página. El error se ha registrado en el registro del servidor.',
+    'storefront.error.page_failed' => 'No se ha podido mostrar la página. Inténtelo de nuevo en unos momentos.',
     'admin.title.dashboard' => 'Panel',
     'admin.title.sales' => 'Resumen de ventas',
     'admin.title.products' => 'Productos',

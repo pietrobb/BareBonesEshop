@@ -7,6 +7,7 @@
  * (JSON clients use api wishlist_toggle), so the page works without scripting.
  */
 require_once __DIR__ . '/src/autoload.php';
+StorefrontCrashGuard::install();
 
 Security::headers();
 Security::sessionStart();

@@ -331,6 +331,7 @@ return [
     'admin.nav.gdpr'         => 'GDPR',
     // Page titles
     'admin.error.page_failed' => 'Stránku sa nepodarilo zobraziť. Chyba bola zaznamenaná v logu servera.',
+    'storefront.error.page_failed' => 'Stránku sa nepodarilo zobraziť. Skúste to prosím o chvíľu znova.',
     'admin.title.dashboard'       => 'Dashboard',
     'admin.title.sales'           => 'Prehľad predaja',
     'admin.title.products'        => 'Produkty',
