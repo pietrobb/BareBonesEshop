@@ -492,6 +492,7 @@ PHP;
                 $this->lockHandle = null;
                 // R63 (review round 28, finding 9): the 2.1.x updater runs this file with its own FileSystem loaded, which
                 // has no noFileLocks(): "Call to undefined method" instead of the reason.
+                /** @phpstan-ignore-next-line PHPStan sees only this release's FileSystem. */
                 throw new \RuntimeException(method_exists('FileSystem', 'noFileLocks') ? \FileSystem::noFileLocks($this->lockFile)
                     : "{$this->lockFile} cannot be locked: its file system has no file locks (flock). Keep the private directory on a local file system or on a share with working locks.");
             }

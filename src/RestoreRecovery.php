@@ -54,7 +54,7 @@ final class RestoreRecovery
      * The one-file sources the live shop lacks while a restore set the backup's copy aside (a restore onto a new server):
      * name => ['copy' => the newest copy, 'live' => where the shop reads it].
      * @param array<string, string> $sources BackupService::defaultFileSources()
-     * @return array<string, array{copy: string, live: string}>
+     * @return array<string, array{copy: string, live: string, files?: int}>
      */
     public static function missingLive(string $recoveryDir, array $sources): array
     {
