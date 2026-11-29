@@ -2,6 +2,7 @@
 /** Sales, orders, invoices, refunds and RMA administration. */
 require_once __DIR__ . '/Shipments.php';
 require_once __DIR__ . '/ManualOrders.php';
+require_once __DIR__ . '/OrderDigital.php';
 
 function pageSalesOverview(): void {
     Security::adminRequire('orders.view');

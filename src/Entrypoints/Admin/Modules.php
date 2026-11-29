@@ -9,7 +9,7 @@
  */
 $catalog = ['Catalog'];
 $operations = ['Reports', 'Operations'];
-$orders = ['Reports', 'Shipments', 'OrderDigital', 'Orders'];
+$orders = ['Reports', 'Shipments', 'Orders'];
 $customers = ['Taxonomy', 'B2b', 'Customers'];
 return [
     'dashboard'  => $operations,
