@@ -339,7 +339,7 @@ try {
         ['E-Mail, Name oder ID', 'Filter zurücksetzen', 'Registriert', 'A156 Kunde', 'Details']);
     $a154Run(['p' => 'customer', 'id' => $a156Customer, 'action' => 'status'], ['customer_id' => $a156Customer, 'status' => 'blocked']);
     $a156Check('A15.6 de: customer detail and its status flash are German', $a154Run(['p' => 'customer', 'id' => $a156Customer]),
-        ["Kunde #{$a156Customer} → blocked", 'Profil', 'Letzte Anmeldung', 'Telefon', 'Konto entsperren', 'DSGVO-Löschung…', 'Adressen (0)', 'Keine Adressen.',
+        ["Kunde #{$a156Customer} → Gesperrt", 'Profil', 'Letzte Anmeldung', 'Telefon', 'Konto entsperren', 'DSGVO-Löschung…', 'Adressen (0)', 'Keine Adressen.',
             'Bestellungen (2)', 'Rücksendungen (', '← Liste'], ['Uložiť']);
     $a156Check('A15.6 de: unknown customer is German', $a154Run(['p' => 'customer', 'id' => '999999']), ['Kunde nicht gefunden.', 'Zurück zur Liste']);
     $a156Check('A15.6 de: awaiting payment page is German', $a154Run(['p' => 'awaiting_payment']),
@@ -512,6 +512,45 @@ try {
         $r7aMissing = $r['code'] === 200 ? $r7aUnlabelled((string)$r['out']) : ['code ' . var_export($r['code'], true)];
         assert_equals([], $r7aMissing, 'R7 admin a11y: every form field of ' . http_build_query($r7aGet) . ' has an accessible name');
     }
+
+    // R65 (review round 25, low UX): the Slovak and Czech admin showed stored codes as they are ("delivered", "approved",
+    // "active"). No text of these pages is a bare status code (a <code> element shows a code on purpose).
+    $r65uCodes = ['pending', 'paid', 'processing', 'shipped', 'delivered', 'cancelled', 'refunded', 'partially_refunded', 'approved', 'rejected',
+        'requested', 'received', 'active', 'inactive', 'draft', 'archived', 'disabled', 'blocked', 'revoked', 'expired', 'failed', 'completed',
+        'authorized', 'captured', 'voided', 'open', 'closed', 'resolved', 'planned', 'ordered', 'issued', 'sent', 'queued', 'unpaid', 'on_hold'];
+    $r65uRaw = static function (string $html) use ($r65uCodes): array {
+        $doc = new DOMDocument();
+        libxml_use_internal_errors(true);
+        $doc->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NONET);
+        libxml_clear_errors();
+        $found = [];
+        foreach ((new DOMXPath($doc))->query('//main//text()[not(ancestor::code) and not(ancestor::script) and not(ancestor::style)]') as $node) {
+            $text = trim($node->textContent);
+            if (in_array($text, $r65uCodes, true)) $found[] = $node->parentNode->nodeName . ':' . $text;
+        }
+        return array_values(array_unique($found));
+    };
+    foreach (['sk', 'cs'] as $r65uLang) {
+        $a154Run(['p' => 'dashboard', 'lang' => $r65uLang]);
+        foreach ([['p' => 'dashboard'], ['p' => 'orders'], ['p' => 'sales'], $a156Order, ['p' => 'rma'], ['p' => 'customers'], ['p' => 'customer', 'id' => $a156Customer],
+            ['p' => 'awaiting_payment'], ['p' => 'companies'], ['p' => 'promotions'], ['p' => 'purchase_orders'], ['p' => 'purchase_orders', 'id' => $a157Po],
+            ['p' => 'shipping'], ['p' => 'payments'], ['p' => 'warehouses'], ['p' => 'feeds'], ['p' => 'products'], ['p' => 'product', 'id' => (string)$a155Product],
+            ['p' => 'pages'], ['p' => 'content'], ['p' => 'digital_assets'], ['p' => 'reviews'], ['p' => 'shipments'], ['p' => 'complaints'], ['p' => 'users'],
+            ['p' => 'invoices'], ['p' => 'b2b'], ['p' => 'audit']] as $r65uGet) {
+            $r = $a154Run($r65uGet);
+            assert_equals([], $r['code'] === 200 ? $r65uRaw((string)$r['out']) : ['code ' . var_export($r['code'], true)],
+                "R65 admin {$r65uLang}: no bare status code on " . http_build_query($r65uGet));
+        }
+    }
+    $a154Run(['p' => 'dashboard', 'lang' => 'en']);
+    // R65 (review round 25, low UX): the promotion's category condition listed slug paths instead of category names.
+    $r65cOut = (string)$a154Run(['p' => 'promotions'])['out'];
+    assert_true(str_contains($r65cOut, '>A155 Basis</option>') && !str_contains($r65cOut, '>a155-basis</option>'),
+        'R65 admin promotions: the category condition lists categories by name, not by slug');
+    // R65 (review round 25, low UX): the Dashboard's cron row printed nothing after the label when no cron was set.
+    $r65cDash = (string)$a154Run(['p' => 'dashboard'])['out'];
+    assert_true(preg_match('#<p class="muted small" data-cron-row>(.*?)<br>#s', $r65cDash, $r65cRow) === 1
+        && preg_match('#:\s*(·|$)#', trim($r65cRow[1])) === 0, 'R65 admin dashboard: both cron entries show a schedule or "not set": ' . ($r65cRow[1] ?? 'no row'));
 } finally {
     putenv('BBE_ADMIN_IDENTITY_KEY');
     $a154Pdo = null;

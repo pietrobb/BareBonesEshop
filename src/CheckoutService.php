@@ -503,16 +503,35 @@ class CheckoutService {
      */
     private static function logSafeMessage(string $message, array $input): string {
         $typed = [];
+        $phones = [];
         foreach ($input as $key => $value) {
             if (!is_string($value) || !preg_match('/name|street|city|zip|address|phone|company|notes?$|vat_id|tax_id|(?:^|_)(?:ico|dic|ic_dph)$|token|key|nonce|secret|password/i', (string)$key)) continue;
             foreach (preg_split('/\R/u', trim($value)) ?: [] as $part) {
                 if (mb_strlen(trim($part)) >= 3) $typed[trim($part)] = true;
+                // R65 (review round 25, low): each word of a name or address on its own too: "Novák" alone was logged.
+                if (preg_match('/name|street|city|address|company/i', (string)$key)) {
+                    foreach (preg_split('/[\s,]+/u', trim($part)) ?: [] as $word) if (mb_strlen($word) >= 3) $typed[$word] = true;
+                }
+            }
+            if (preg_match('/phone/i', (string)$key)) {
+                $digits = ltrim((string)preg_replace('/\D/', '', $value), '0');
+                if (strlen($digits) >= 7) $phones[] = $digits;
             }
         }
         // R63 (review round 28, medium): a numeric value ("10115") is an int key; str_ireplace() under strict_types threw in the catch block.
         $typed = array_map('strval', array_keys($typed));
         usort($typed, static fn(string $a, string $b): int => strlen($b) <=> strlen($a));
-        foreach ($typed as $value) $message = str_ireplace($value, '[input]', $message);
+        // R65: case-insensitive for every letter (str_ireplace() folds ASCII only: "JÁN NOVÁK" passed for "Ján Novák").
+        foreach ($typed as $value) $message = (string)(preg_replace('/' . preg_quote($value, '/') . '/iu', '[input]', $message) ?? str_ireplace($value, '[input]', $message));
+        // R65: the phone in another format: national (0905 123 456) for an international one typed (+421 905 123 456), or back.
+        if ($phones !== []) {
+            $message = (string)preg_replace_callback('/(?<![\w+])\+?\d[\d \-\/.()]{5,}\d(?!\w)/', static function (array $m) use ($phones): string {
+                $core = ltrim((string)preg_replace('/\D/', '', $m[0]), '0');
+                if (strlen($core) < 7) return $m[0];
+                foreach ($phones as $phone) if (str_ends_with($phone, $core) || str_ends_with($core, $phone)) return '[input]';
+                return $m[0];
+            }, $message);
+        }
         // Provider ids (cs_test_…, pi_…) and long random keys or hashes.
         return (string)preg_replace('/\b(?:(?:cs|pi|ch|re|seti|pm|tok|src)_(?:(?:live|test)_)?[A-Za-z0-9]{10,}|(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,})\b/', '[token]', $message);
     }
@@ -724,7 +743,8 @@ class CheckoutService {
         }
         $billingCountries = ShippingService::billingCountries();
         if (!isset($billingCountries[$billingCountry])) $billingCountry = $country;
-        $label = static fn(array $a): string => implode(', ', array_filter([(string)$a['name'], (string)$a['street'], trim($a['zip'] . ' ' . $a['city']), strtoupper((string)$a['country'])], static fn(string $p): bool => $p !== ''));
+        $label = static fn(array $a): string => implode(', ', array_filter([(string)$a['name'], (string)$a['street'], trim(OrderAddress::displayPostcode((string)$a['zip'], (string)$a['country']) . ' ' . $a['city']), strtoupper((string)$a['country'])], static fn(string $p): bool => $p !== ''));
+        [$countries, $billingCountries] = [ShippingService::sortedByName($countries), ShippingService::sortedByName($billingCountries)];
         return ['values' => $values, 'country' => $country, 'countries' => $countries, 'addresses' => array_map(static fn(array $a): array => [
             'id' => (int)$a['id'], 'selected' => $picked !== null && (int)$a['id'] === (int)$picked['id'], 'label' => $label($a),
         ], $addresses), 'billing_different' => $billingDifferent, 'billing_country' => $billingCountry, 'billing_countries' => $billingCountries,

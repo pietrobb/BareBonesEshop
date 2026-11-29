@@ -467,6 +467,12 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   `variant_of` (a variant row follows its product; the import skips variant rows, and an empty `category` cell keeps
   the product's category). The orders export gives `created_at` in the store's time zone (was UTC) and adds
   `invoice_number` and `vat_breakdown`. Scripts that read these files by column position should be checked.
+- **A store sharing a seller also shares its address and register entry (review round 25, low).** `street`, `zip`,
+  `city` and `register_note` in the `legal` block of a store with `legal.seller` are now ignored like its tax IDs, and
+  its documents print the seller's; `setup.php doctor` lists such fields. If that store is another company, give it a
+  `legal` block of its own. The doctor also fails a `country` or `legal.country` that is no ISO 3166-1 code (`UK`: use
+  `GB`). `setup.php shipping-import` refuses a file with a price that is not whole cents (3.99, -5, "fifty") or an
+  `active` that is not true or false, and imports nothing; before, such values were saved as 0, 3 cents or "not served".
 - **Check the orders of stores added in Admin → Stores (review round 23, high V1).** Up to this release a store added
   there (`"legal": {"seller": "default"}`) charged VAT, chose the `shipping.json` home zone and pre-selected the buyer's
   country as a Slovak seller. Its invoices named your real seller, but at the Slovak rate (a Czech or German shop's
@@ -521,6 +527,19 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   warehouse, with a ledger entry each way. An IČ DPH of the seller's own state that VIES answers is invalid stays on a
   domestic order (it changes no VAT there), marked as not verified in VIES, and the checkout says so; before, it was
   dropped without a word. A foreign VAT ID VIES calls invalid is still left out.
+- **Smaller fixes (round 65, review round 25 lows).** Restore and GDPR: the doctor no longer fails `backup.set_aside`
+  for a GDPR salt set aside while `gdpr_hash_salt` is configured, nor for a set-aside job that the live queue holds in
+  any state; pruning old restore runs keeps the run holding a copy the shop still lacks (such as the only GDPR salt); the
+  default MySQL restore-scratch and update-probe database names keep a hash of a long database name (two shops sharing
+  its first 48 characters shared one); `[` in a Windows path is matched literally; a rollback discards the jobs the
+  update's migrations queued that no worker took yet. An order-number collision on SQLite is retried (it failed the
+  order). "Issue invoice" counts its three tries an hour per store. A failed checkout's log masks each word of a name
+  or address, names in capitals (`JÁN NOVÁK`) and the phone in its national or international form. Admin: customer
+  statuses translated, promotion categories by name with their parents, an unset worker or monitor cron says so on the
+  Dashboard. Slovak and Czech postcodes print as `811 06`; country pickers sort by name; the shipped e-mail links the
+  Packeta or GLS tracking page when the label saved only the number; a Czech IBAN also shows its domestic account
+  number (`19-2000145399/0800`) in the payment instructions; `cli/backup.php --help` prints its usage. The test suite
+  removes its `barebones-suite-data-*` directory also after a crash or a stop signal, and removes those of killed runs.
 - **Safe upgrades: staging copy, browser scenarios on the shop's own theme, Telegram alerts (round 64).** After
   add-to-cart `storefront.js` refreshes every cart link of the theme (was: only the first `.cart-badge`, so a theme
   with a desktop and a mobile cart link showed the new count only after a reload). Incident alerts go to Telegram as

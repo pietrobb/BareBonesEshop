@@ -964,8 +964,12 @@ function handleOrderInvoiceIssue(): void {
     Security::adminRequire('orders.edit');
     $orderId = Security::int($_GET['id'] ?? 0);
     // Same rule as the button: no invoice for an order that is not paid (InvoiceService::issue() refuses it too).
-    $unpaid = $orderId > 0 && ($order = Orders::byId($orderId)) && !InvoiceService::byOrderId($orderId) && !InvoiceService::canIssue($order);
-    if ($orderId <= 0 || $unpaid || !Security::rateLimit('admin_invoice_issue_' . $orderId, 3, 3600, false)) {
+    $order = $orderId > 0 ? Orders::byId($orderId) : null;
+    $unpaid = $order !== null && !InvoiceService::byOrderId($orderId) && !InvoiceService::canIssue($order);
+    // R65 (review round 25, low): the limit counts this store's order only. Was: keyed by the order id alone and counted
+    // before the order was looked up, so a manager of another store used up the order's three tries in an hour.
+    if ($order === null || $unpaid
+        || !Security::rateLimit('admin_invoice_issue_' . StoreContext::current()->id() . '_' . $orderId, 3, 3600, false)) {
         setFlash('err', I18n::t($unpaid ? 'admin.order.msg.invoice_unpaid' : 'admin.order.msg.invoice_issue_refused'));
         header("Location: admin.php?p=order&id={$orderId}");
         exit;

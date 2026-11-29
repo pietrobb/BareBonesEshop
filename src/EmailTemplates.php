@@ -68,7 +68,12 @@ class EmailTemplates {
     /** Variable names allowed in a template: every name its default files use, in any locale and part (incl. {{#each}} row fields). */
     public static function allowedVariables(string $template): array {
         $names = [];
-        foreach (glob(PathPattern::quote(self::dir()) . '/*/' . PathPattern::quote($template) . '.{html,subject.txt,txt}', GLOB_BRACE) ?: [] as $file) {
+        // R65 (review round 25, low): one pattern per part, not GLOB_BRACE, which on Windows expands braces in the quoted path.
+        $files = [];
+        foreach (['html', 'subject.txt', 'txt'] as $part) {
+            foreach (glob(PathPattern::quote(self::dir()) . '/*/' . PathPattern::quote($template) . '.' . $part) ?: [] as $file) $files[] = $file;
+        }
+        foreach ($files as $file) {
             foreach (self::tokens((string)file_get_contents($file)) as $token) {
                 if (preg_match('~^(?:#(?:if|each) )?(\w+)$~', $token, $m)) $names[$m[1]] = true;
             }

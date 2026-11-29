@@ -71,7 +71,7 @@ function pageCustomerDetail(): void {
             <tr><th><?= esc(I18n::t('admin.customers.name')) ?></th><td><?= esc($c['name'] ?? '') ?></td></tr>
             <tr><th><?= esc(I18n::t('admin.common.email')) ?></th><td><?= esc($c['email']) ?></td></tr>
             <tr><th><?= esc(I18n::t('admin.customers.phone')) ?></th><td><?= esc($c['phone'] ?? '') ?></td></tr>
-            <tr><th><?= esc(I18n::t('admin.th.status')) ?></th><td><span class="badge badge-<?= $status==='active'?'active':'draft' ?>"><?= esc($status) ?></span></td></tr>
+            <tr><th><?= esc(I18n::t('admin.th.status')) ?></th><td><span class="badge badge-<?= $status==='active'?'active':'draft' ?>"><?= esc(adminCodeLabel('admin.customer.status.', $status)) ?></span></td></tr>
             <tr><th><?= esc(I18n::t('admin.customers.registered')) ?></th><td class="muted"><?= esc(I18n::dateTime((string)($c['created_at'] ?? ''))) ?></td></tr>
             <tr><th><?= esc(I18n::t('admin.customers.last_login')) ?></th><td class="muted"><?= esc(I18n::dateTime((string)($c['last_login_at'] ?? ''))) ?: '—' ?></td></tr>
         </table>
@@ -114,7 +114,7 @@ function pageCustomerDetail(): void {
                 <td><?= esc($a['type'] ?? '') ?><?= !empty($a['is_default']) ? ' <span class="muted">' . esc(I18n::t('admin.customers.default')) . '</span>' : '' ?></td>
                 <td><?= esc($a['name'] ?? '') ?></td>
                 <td><?= esc($a['street'] ?? '') ?></td>
-                <td><?= esc(trim(($a['zip'] ?? '') . ' ' . ($a['city'] ?? ''))) ?></td>
+                <td><?= esc(trim(OrderAddress::displayPostcode((string)($a['zip'] ?? ''), (string)($a['country'] ?? '')) . ' ' . ($a['city'] ?? ''))) ?></td>
                 <td><?= esc($a['country'] ?? '') ?></td>
             </tr>
             <?php endforeach; ?>
@@ -303,7 +303,7 @@ function handleCustomerStatus(): void {
     $before = $id > 0 ? Customers::byId($id) : null;
     if ($id > 0 && Customers::setStatus($id, $status)) {
         AuditLog::log('customer', $id, ['status' => $before['status'] ?? null], ['status' => $status], 'Admin customer status');
-        setFlash('ok', I18n::format('admin.customers.status_changed', ['id' => $id, 'status' => $status]));
+        setFlash('ok', I18n::format('admin.customers.status_changed', ['id' => $id, 'status' => adminCodeLabel('admin.customer.status.', $status)]));
     } else {
         setFlash('err', I18n::t('admin.customers.status_failed'));
     }

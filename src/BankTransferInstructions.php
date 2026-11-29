@@ -42,6 +42,7 @@ final class BankTransferInstructions {
             'bank' => (string)($legal['bank'] ?? ''),
             'iban' => $iban,
             'iban_display' => trim(chunk_split($iban, 4, ' ')),
+            'account_number' => self::czechAccountNumber($iban),
             'bic' => $bic,
             'amount' => $amount,
             'amount_display' => I18n::price($amount, $currency),
@@ -78,7 +79,7 @@ final class BankTransferInstructions {
         $instructions = self::forOrder($order);
         if ($instructions === null) return '';
         $labels = [];
-        foreach (['title', 'intro', 'beneficiary', 'iban', 'bic', 'amount', 'variable_symbol', 'message', 'due_date', 'qr_hint'] as $key) {
+        foreach (['title', 'intro', 'beneficiary', 'iban', 'account_number', 'bic', 'amount', 'variable_symbol', 'message', 'due_date', 'qr_hint'] as $key) {
             $labels[$key] = I18n::t('bank_transfer.' . $key);
         }
         if ($instructions['qr_hint'] !== '') $labels['qr_hint'] = $instructions['qr_hint'];
@@ -97,7 +98,7 @@ final class BankTransferInstructions {
     public static function mailVars(array $order): array {
         $bank = self::forApi($order);
         $vars = ['bank_transfer' => $bank !== null];
-        $fields = ['beneficiary' => 'beneficiary', 'iban' => 'iban_display', 'bic' => 'bic', 'amount' => 'amount_display',
+        $fields = ['beneficiary' => 'beneficiary', 'iban' => 'iban_display', 'account' => 'account_number', 'bic' => 'bic', 'amount' => 'amount_display',
             'vs' => 'variable_symbol', 'message' => 'message', 'due_date' => 'due_date'];
         foreach ($fields as $name => $field) $vars['bank_' . $name] = (string)($bank[$field] ?? '');
         // The e-mail is written in the order's language, whichever locale renders the job.
@@ -109,6 +110,17 @@ final class BankTransferInstructions {
             ? $tr('bank_transfer.qr_attached') . ' ' . $tr('bank_transfer.qr_hint' . PaymentQr::labelSuffix((string)$bank['qr_format']))
             : '';
         return $vars;
+    }
+
+    /**
+     * R65 (review round 25, low UX): a Czech IBAN's domestic account number, "prefix-number/bank code" without leading
+     * zeros ("19-2000145399/0800", "2000145399/0800" without a prefix), which Czech payers type into their bank;
+     * '' for any other IBAN.
+     */
+    public static function czechAccountNumber(string $iban): string {
+        if (preg_match('/^CZ[0-9]{2}([0-9]{4})([0-9]{6})([0-9]{10})$/', $iban, $m) !== 1) return '';
+        $prefix = ltrim($m[2], '0');
+        return ($prefix !== '' ? $prefix . '-' : '') . (ltrim($m[3], '0') ?: '0') . '/' . $m[1];
     }
 
     /** Up to 10 digits the merchant finds the transfer by; the order ID is unique across stores. */

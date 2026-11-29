@@ -85,6 +85,26 @@ class ShippingService
         return $countries;
     }
 
+    /**
+     * R65 (review round 25, low UX): code => name sorted by name for a country picker (the checkout listed them by ISO
+     * code: Österreich first, Česko between CH and DE). Accents sort with their letter (Č after C, Ö with O).
+     * @param array<string,string> $countries
+     * @return array<string,string>
+     */
+    public static function sortedByName(array $countries, ?string $locale = null): array
+    {
+        $collator = class_exists(\Collator::class) ? new \Collator($locale ?? I18n::locale()) : null;
+        $key = static function (string $name): string {
+            $plain = class_exists(\Normalizer::class) ? (string)preg_replace('/\p{Mn}+/u', '', (string)\Normalizer::normalize($name, \Normalizer::FORM_D)) : $name;
+            return mb_strtolower($plain, 'UTF-8');
+        };
+        uksort($countries, static function (string $a, string $b) use ($countries, $collator, $key): int {
+            $order = $collator !== null ? (int)$collator->compare($countries[$a], $countries[$b]) : strcmp($key($countries[$a]), $key($countries[$b]));
+            return $order !== 0 ? $order : strcmp($a, $b);
+        });
+        return $countries;
+    }
+
     /** A country's name in its own language ("Slovensko"); an unlisted code stays the code. */
     public static function countryName(string $code): string
     {

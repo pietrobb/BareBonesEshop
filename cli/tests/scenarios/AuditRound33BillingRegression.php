@@ -101,7 +101,7 @@ try {
         'currency' => 'eur', 'subtotal' => 2000, 'total' => 2000, 'payment_method' => 'cod', 'shipping_rate_snapshot' => json_encode(['carrier' => 'gls', 'method_code' => 'gls'])];
     $r33bRecipient = OrderAddress::recipientAddress($r33bOrder);
     $r33bNote = DeliveryNote::recipientLines(['order' => $r33bOrder, 'address' => $r33bRecipient]);
-    assert_equals(['R33B Buyer', 'R33B Firma s.r.o.', 'Doručovacia 1', '01001 Žilina', 'Slovensko', '+421900000433'], $r33bNote,
+    assert_equals(['R33B Buyer', 'R33B Firma s.r.o.', 'Doručovacia 1', '010 01 Žilina', 'Slovensko', '+421900000433'], $r33bNote,
         'R33 billing: billed elsewhere, the label and delivery note name the company the parcel goes to (was dropped)');
     assert_equals(array_slice($r33bNote, 0, 5), AccountViewModel::orderSummary(['shipping_addr' => json_encode($r33bRecipient)] + $r33bOrder, [])['address'],
         'R33 billing: the account order detail formats the address like the delivery note, e-mails and admin (country by name)');

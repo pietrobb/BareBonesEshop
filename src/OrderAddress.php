@@ -78,7 +78,7 @@ final class OrderAddress
         $lines = [trim((string)($address['name'] ?? ''))];
         foreach (CheckoutService::companyLines($address, $locale) as $line) $lines[] = $line;
         $lines[] = trim((string)($address['street'] ?? $address['address'] ?? ''));
-        $lines[] = trim(trim((string)($address['zip'] ?? '')) . ' ' . trim((string)($address['city'] ?? '')));
+        $lines[] = trim(self::displayPostcode((string)($address['zip'] ?? ''), (string)($address['country'] ?? '')) . ' ' . trim((string)($address['city'] ?? '')));
         $country = strtoupper(trim((string)($address['country'] ?? '')));
         if ($country !== '') $lines[] = $locale !== null ? ShippingService::countryNameIn($country, $locale) : ShippingService::countryName($country);
         return array_values(array_filter($lines, static fn(string $line): bool => $line !== ''));
@@ -147,6 +147,17 @@ final class OrderAddress
         if (!in_array(strtoupper(trim($country)), self::FIVE_DIGIT_POSTCODES, true)) return $zip;
         // R59 (review round 24, low): ASCII digits only; with /u PHP's \d also took full-width and Arabic-Indic digits.
         return preg_match('/^([0-9]{3})[ \x{00A0}]?([0-9]{2})$/u', trim($zip), $m) === 1 ? $m[1] . $m[2] : null;
+    }
+
+    /**
+     * R65 (review round 25, low UX): a postcode as printed: a stored Slovak or Czech one reads "811 06" (it printed "81106");
+     * anything else as stored.
+     */
+    public static function displayPostcode(string $zip, string $country): string
+    {
+        $zip = trim($zip);
+        if (!in_array(strtoupper(trim($country)), self::FIVE_DIGIT_POSTCODES, true)) return $zip;
+        return preg_match('/^([0-9]{3})([0-9]{2})$/', $zip, $m) === 1 ? $m[1] . ' ' . $m[2] : $zip;
     }
 
     /** A JSON billing_address object becomes the flat billing_* keys the form posts; flat keys win. */

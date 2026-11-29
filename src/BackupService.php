@@ -89,12 +89,12 @@ class BackupService
                     (string)($appCfg['db_password'] ?? ''),
                     (string)($appCfg['db_charset'] ?? 'utf8mb4'),
                     // dumpTo()/restoreBackupDump() never touch the probe schema; the constructor only validates its name.
-                    trim((string)($appCfg['update_mysql_probe_database'] ?? '')) ?: substr((string)($appCfg['db_name'] ?? ''), 0, 51) . '_update_probe',
+                    trim((string)($appCfg['update_mysql_probe_database'] ?? '')) ?: self::derivedDatabaseName((string)($appCfg['db_name'] ?? ''), '_update_probe'),
                     self::mysqlBinary((string)($appCfg['update_mysql_dump_binary'] ?? 'mysqldump'), 'mysqldump', 'mariadb-dump'),
                     self::mysqlBinary((string)($appCfg['update_mysql_client_binary'] ?? 'mysql'), 'mysql', 'mariadb')
                 );
                 self::$mysqlScratchDatabase = trim((string)($appCfg['backup_mysql_restore_scratch_database'] ?? ''))
-                    ?: substr((string)($appCfg['db_name'] ?? ''), 0, 48) . '_restore_scratch';
+                    ?: self::derivedDatabaseName((string)($appCfg['db_name'] ?? ''), '_restore_scratch');
                 self::$mysqlDumper = static fn(string $dumpPath): array => self::mysqlDatabase()->dumpTo($dumpPath);
             }
         }
@@ -156,6 +156,17 @@ class BackupService
     public static function useMysqlDumper(?Closure $dumper): void
     {
         self::$mysqlDumper = $dumper;
+    }
+
+    /**
+     * The default name of a database kept next to $database (its restore scratch, its update probe): $database.$suffix,
+     * within MySQL's 64 characters. R65 (review round 25, low): a name too long keeps a hash of the whole name. Was: cut to
+     * its first 48 (51) characters, so two shops whose databases shared them restored through the same scratch database.
+     */
+    public static function derivedDatabaseName(string $database, string $suffix): string
+    {
+        if (strlen($database) + strlen($suffix) <= 64) return $database . $suffix;
+        return substr($database, 0, 64 - strlen($suffix) - 9) . '_' . substr(hash('sha256', $database), 0, 8) . $suffix;
     }
 
     /** MySQL dump + verified restore through $database; restores go through $scratchDatabase first. */
@@ -2128,9 +2139,23 @@ class BackupService
             if ($stat !== false && ($stat['mode'] & 0170000) === 0040000) $runs[] = $entry;
         }
         rsort($runs, SORT_STRING);
+        // R65 (review round 25, low): never the run holding the copy the live shop still lacks (the newest one of a missing
+        // GDPR salt, stores.json, ..., or the one named in <gdpr_salt>.pending). Was: once old enough it went with the
+        // others, though it could be the only copy of the salt the pseudonymised data depends on.
+        $needed = [];
+        foreach (RestoreRecovery::missingLive(dirname($root), self::$fileSources) as $missing) $needed[] = basename(dirname($missing['copy']));
+        $saltLive = (string)(self::$fileSources['gdpr_salt'] ?? '');
+        $saltCopy = $saltLive !== '' ? RestoreRecovery::pendingCopy($saltLive) : null;
+        if ($saltCopy !== null && dirname(dirname(str_replace('\\', '/', $saltCopy))) === str_replace('\\', '/', $root)) {
+            $needed[] = basename(dirname($saltCopy));
+        }
         foreach (array_slice(array_values(array_diff($runs, [basename($current)])), self::ASIDE_RUNS_KEPT - 1) as $old) {
             $made = DateTimeImmutable::createFromFormat('!Ymd-His', substr($old, 0, 15), new DateTimeZone('UTC'));
             if ($made !== false && $made->getTimestamp() > time() - self::ASIDE_RUNS_MIN_AGE) continue;
+            if (in_array($old, $needed, true)) {
+                self::log("Restore: kept {$root}/{$old}, older than the restores kept: it holds a copy the shop still lacks");
+                continue;
+            }
             self::removeTree($root . '/' . $old);
             self::log("Restore: removed the copies set aside by an older restore, {$root}/{$old}");
         }

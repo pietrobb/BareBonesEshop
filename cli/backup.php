@@ -29,13 +29,29 @@ $opts = [
     'gc_only'  => false,
     'quiet'    => false,
 ];
+// R65 (review round 25, low UX): --help answered "Unknown arg: --help" with exit 3.
+$usage = <<<'TXT'
+Usage: php cli/backup.php [--label=<text>] [--gz] [--gc | --gc-only] [--quiet]
+  (no option)        backup labelled "scheduled" (removed by retention GC in time)
+  --label=manual     backup kept by GC (manual, pre-migration and pre-restore-snapshot backups are not rotated out)
+  --label=<text>     backup with another label (subject to retention GC)
+  --gz               also write a gzipped copy
+  --gc               also run retention GC (config/backup.json "retention")
+  --gc-only          only run retention GC, no backup
+  --quiet            print only essential lines (cron)
+  --help, -h         this help
+Restore: php cli/restore.php --list, then php cli/restore.php <backup>|--latest (README, "Backups")
+Exit codes: 0 success, 1 backup failed, 2 GC failed, 3 config invalid / backups disabled / unknown option
+
+TXT;
 foreach (array_slice($argvLocal, 1) as $a) {
+    if ($a === '--help' || $a === '-h') { echo $usage; exit(0); }
     if ($a === '--gz') { $opts['gz'] = true; continue; }
     if ($a === '--gc') { $opts['gc'] = true; continue; }
     if ($a === '--gc-only') { $opts['gc_only'] = true; continue; }
     if ($a === '--quiet') { $opts['quiet'] = true; continue; }
     if (str_starts_with($a, '--label=')) { $opts['label'] = substr($a, 8); continue; }
-    fwrite(STDERR, "Unknown arg: {$a}\n");
+    fwrite(STDERR, "Unknown arg: {$a}\n" . $usage);
     exit(3);
 }
 

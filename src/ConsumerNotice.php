@@ -116,7 +116,7 @@ final class ConsumerNotice {
         $adr = self::adr($legal);
         [$ico, $dic, $icDph] = [trim((string)($legal['ico'] ?? '')), trim((string)($legal['dic'] ?? '')), trim((string)($legal['ic_dph'] ?? ''))];
         $address = trim(implode(', ', array_filter([
-            (string)($legal['street'] ?? ''), trim((string)($legal['zip'] ?? '') . ' ' . (string)($legal['city'] ?? '')), (string)($legal['country'] ?? ''),
+            (string)($legal['street'] ?? ''), trim(OrderAddress::displayPostcode((string)($legal['zip'] ?? ''), (string)($legal['country'] ?? '')) . ' ' . (string)($legal['city'] ?? '')), (string)($legal['country'] ?? ''),
         ])));
         return [
             'seller_name' => (string)($legal['name'] ?? ''), 'seller_address' => $address,

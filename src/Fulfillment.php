@@ -362,6 +362,27 @@ class Fulfillment {
      * showed only orders.tracking_number, which a parcel shipped from Admin → Shipments never sets.
      * @return list<array{label: string, url: string}>
      */
+    /** R65: public tracking pages of the bundled carriers ({number} URL-encoded, {lang} a language the page offers). */
+    private const TRACKING_PAGES = [
+        'packeta' => 'https://tracking.packeta.com/{lang}/{number}',
+        'gls' => 'https://gls-group.eu/EU/en/parcel-tracking?match={number}',
+    ];
+
+    /**
+     * R65 (review round 25, low UX): the link to a parcel's tracking page. The stored https URL, else, for a parcel of a
+     * bundled carrier with a number, that carrier's public tracking page: the shipped e-mail had no link when only the
+     * number was saved (Packeta and GLS labels save no URL). '' when there is nothing to link to.
+     */
+    public static function trackingUrl(?string $carrier, ?string $number, ?string $url, string $locale = 'en'): string {
+        $url = trim((string)$url);
+        if (str_starts_with(strtolower($url), 'https://')) return $url;
+        $number = trim((string)$number);
+        $page = self::TRACKING_PAGES[strtolower(trim((string)$carrier))] ?? null;
+        if ($page === null || $number === '') return '';
+        $lang = in_array($locale, ['cs', 'sk', 'hu', 'pl', 'de', 'ro', 'uk'], true) ? $locale : 'en';
+        return strtr($page, ['{lang}' => $lang, '{number}' => rawurlencode($number)]);
+    }
+
     public static function customerTracking(array $order): array {
         $stmt = Db::get()->prepare("SELECT carrier, tracking_number, tracking_url FROM shipments
             WHERE store_id = :store AND order_id = :order AND status = 'shipped' AND COALESCE(tracking_number, '') <> '' ORDER BY shipped_at, id");
@@ -372,9 +393,8 @@ class Fulfillment {
         }
         $parcels = [];
         foreach ($rows as $row) {
-            $url = trim((string)($row['tracking_url'] ?? ''));
             $parcels[] = ['label' => trim(MethodLabels::carrier((string)($row['carrier'] ?? '')) . ' ' . trim((string)$row['tracking_number'])),
-                'url' => str_starts_with(strtolower($url), 'https://') ? $url : ''];
+                'url' => self::trackingUrl((string)($row['carrier'] ?? ''), (string)$row['tracking_number'], (string)($row['tracking_url'] ?? ''), I18n::locale())];
         }
         return $parcels;
     }

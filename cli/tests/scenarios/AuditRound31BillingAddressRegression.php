@@ -274,7 +274,7 @@ try {
         $r31bB = $r31bSurf['billed'] ?? [];
         $r31bS = $r31bSurf['same'] ?? [];
         $r31bHas = static fn(array $lines, string ...$parts): bool => array_diff($parts, $lines) === [];
-        assert_true($r31bHas($r31bB['address'] ?? [], 'R31B Billed', 'Doručovacia 1', '81101 Bratislava') && $r31bHas($r31bB['billing'] ?? [], 'R31B Firma s.r.o. účtáreň', 'Fakturačná 9', '11000 Praha')
+        assert_true($r31bHas($r31bB['address'] ?? [], 'R31B Billed', 'Doručovacia 1', '811 01 Bratislava') && $r31bHas($r31bB['billing'] ?? [], 'R31B Firma s.r.o. účtáreň', 'Fakturačná 9', '110 00 Praha')
             && ($r31bS['billing'] ?? null) === [], "{$l}: the account order detail shows the billing address only when it differs (" . json_encode([$r31bB['billing'] ?? null, $r31bS['billing'] ?? null]) . ')');
         assert_true(str_contains((string)($r31bB['mail'] ?? ''), '<h3>Doručovacia adresa</h3>') && str_contains((string)($r31bB['mail'] ?? ''), '<h3>Fakturačná adresa</h3>')
             && str_contains((string)($r31bB['mail'] ?? ''), 'Fakturačná 9<br>') && str_contains((string)($r31bS['mail'] ?? ''), 'Doručovacia 1<br>')

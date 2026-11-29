@@ -191,7 +191,7 @@ final class StoreSettings {
                 $errors[] = I18n::format('admin.stores.err.required', ['fields' => implode(', ', array_map(static fn(string $f): string => I18n::t('admin.stores.field.' . $f), $missing))]);
             }
             if ($legal['email'] !== '' && !filter_var($legal['email'], FILTER_VALIDATE_EMAIL)) $errors[] = I18n::t('admin.stores.err.email');
-            if ($legal['country'] !== '' && !preg_match('/^[A-Z]{2}$/', $legal['country'])) $errors[] = I18n::t('admin.stores.err.country');
+            if ($legal['country'] !== '' && !CountryCodes::isAssigned($legal['country'])) $errors[] = I18n::t('admin.stores.err.country');
             $iban = strtoupper((string)preg_replace('/\s+/', '', $legal['iban']));
             if ($iban !== '' && !BankTransferInstructions::validIban($iban)) $errors[] = I18n::t('admin.stores.err.iban');
             $legal['bic'] = strtoupper((string)preg_replace('/\s+/', '', $legal['bic']));
@@ -211,7 +211,7 @@ final class StoreSettings {
         // switcher, hreflang de-AT next to the German store's de-DE); empty: its language's, else the seller's. A form
         // without the field keeps it (was: stores.json only).
         $marketCountry = array_key_exists('market_country', $input) ? strtoupper($text('market_country')) : null;
-        if ($marketCountry !== null && $marketCountry !== '' && !preg_match('/^[A-Z]{2}$/', $marketCountry)) $errors[] = I18n::t('admin.stores.err.country');
+        if ($marketCountry !== null && $marketCountry !== '' && !CountryCodes::isAssigned($marketCountry)) $errors[] = I18n::t('admin.stores.err.country');
         // The default store is always public. A hidden store goes public only once its own seller identity is entered.
         $isDefault = $storeId === (string)($data['default_store'] ?? '');
         $public = $isDefault || (isset($input['public']) ? $input['public'] === '1' : StoreContext::isPublicConfig($store));

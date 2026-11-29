@@ -453,6 +453,30 @@ class JobQueue {
         return $rewritten;
     }
 
+    /**
+     * File backend only (null for the database and Redis backends, whose jobs live where their rollback reaches them):
+     * the names of the jobs waiting in pending/. R65 (review round 25, low): Updater tells the jobs its migrations queued.
+     * @return list<string>|null
+     */
+    public static function pendingFileNames(): ?array {
+        if (self::backend() !== null) return null;
+        $names = [];
+        self::eachJobFileName(self::dir() . '/pending', static function (string $name) use (&$names): void { $names[] = $name; });
+        return $names;
+    }
+
+    /** File backend only: removes the named jobs still waiting in pending/ (not one a worker took since); how many. */
+    public static function discardPending(array $names): int {
+        if (self::backend() !== null) return 0;
+        $removed = 0;
+        foreach ($names as $name) {
+            if (!is_string($name) || $name === '' || $name[0] === '.' || $name !== basename($name) || !str_ends_with($name, '.json')) continue;
+            $file = self::dir() . '/pending/' . $name;
+            if (!is_link($file) && is_file($file) && @unlink($file)) $removed++;
+        }
+        return $removed;
+    }
+
     private static function readJobFile(string $file): ?array {
         if (is_link($file) || !is_file($file)) return null;
         $raw = @file_get_contents($file);

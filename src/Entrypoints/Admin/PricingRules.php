@@ -6,7 +6,6 @@ function pagePromotions(): void {
     $id = Security::int($_GET['id'] ?? 0);
     $edit = $id ? PricingAdmin::promotion($id) : null;
     $f = PricingAdmin::promotionForm($edit);
-    $categories = CatalogScope::categories();
     $brands = CatalogTaxonomy::brands();
     $groups = PricingAdmin::customerGroups();
     $multi = static function(string $name, string $label, array $options, array $selected): void { ?>
@@ -65,7 +64,7 @@ function pagePromotions(): void {
             <div class="grid grid-4">
                 <?php $input('cond_min_qty', I18n::t('admin.promo.cond_min_qty'), $f['cond_min_qty'], 'type="number" min="1"'); ?>
                 <?php $input('cond_product_skus', I18n::t('admin.promo.cond_product_skus'), $f['cond_product_skus']); ?>
-                <?php $multi('cond_category_ids', I18n::t('admin.promo.cond_category_ids'), array_column($categories, 'path', 'id'), $f['cond_category_ids']); ?>
+                <?php $multi('cond_category_ids', I18n::t('admin.promo.cond_category_ids'), CatalogScope::categoryLabels(), $f['cond_category_ids']); ?>
                 <?php $multi('cond_brand_ids', I18n::t('admin.promo.cond_brand_ids'), array_column($brands, 'name', 'id'), $f['cond_brand_ids']); ?>
                 <?php $input('cond_min_subtotal', I18n::t('admin.promo.cond_min_subtotal'), $f['cond_min_subtotal'], 'inputmode="decimal"'); ?>
                 <?php $input('cond_buy_sku', I18n::t('admin.promo.cond_buy_sku'), $f['cond_buy_sku'], 'maxlength="191"'); ?>

@@ -3470,7 +3470,7 @@ final class InvoiceService
         if (!empty($p['company'])) $out[] = $p['company'];
         if (!empty($p['street']))  $out[] = $p['street'];
         if (!empty($p['city']) || !empty($p['zip'])) {
-            $out[] = trim(($p['zip'] ?? '') . ' ' . ($p['city'] ?? ''));
+            $out[] = trim(OrderAddress::displayPostcode((string)($p['zip'] ?? ''), (string)($p['country'] ?? '')) . ' ' . ($p['city'] ?? ''));
         }
         // R34: the country by name in the document's language, as the address reads everywhere else (OrderAddress::lines).
         if (!empty($p['country'])) $out[] = ShippingService::countryNameIn((string)$p['country'], $locale);

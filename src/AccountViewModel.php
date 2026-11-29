@@ -50,6 +50,7 @@ final class AccountViewModel
             $model['email_unverified'] = empty($customer['email_verified_at']);
             $model['order_count'] = Customers::orderCount($id);
             $model['default_address'] = Customers::defaultAddress($id, 'shipping');
+            if (is_array($model['default_address'])) $model['default_address']['zip'] = OrderAddress::displayPostcode((string)($model['default_address']['zip'] ?? ''), (string)($model['default_address']['country'] ?? ''));
         } elseif ($page === 'orders' && $customer) {
             $model['orders'] = self::orders((int)$customer['id']);
         } elseif ($page === 'order' && $customer && $order) {
@@ -246,11 +247,12 @@ final class AccountViewModel
         $type = (string)($values['type'] ?? 'shipping');
         // R33: a billing address may be in any country checkout bills to (also outside the EU), not only where it delivers;
         // Customers::addressErrors() still limits a delivery address to the delivery countries.
-        $countries = ShippingService::billingCountries();
+        $countries = ShippingService::sortedByName(ShippingService::billingCountries());
         return [
-            'addresses' => array_map(static fn(array $address): array => $address + [
+            'addresses' => array_map(static fn(array $address): array => [
                 'type_label' => I18n::t('account.addr_type_' . ($address['type'] === 'billing' ? 'billing' : 'shipping')),
-            ], Customers::addresses($customerId)),
+                'zip' => OrderAddress::displayPostcode((string)($address['zip'] ?? ''), (string)($address['country'] ?? '')),
+            ] + $address, Customers::addresses($customerId)),
             'address_saved' => !empty($_GET['ok']),
             'address_fields' => [
                 $field('name', 'account.addr_name', 'name', true),
