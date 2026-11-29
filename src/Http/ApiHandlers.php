@@ -1747,6 +1747,23 @@ function apiCspReport(): array {
     return ['ok' => true];
 }
 
+/** R64: a shop-script error in the customer's browser (storefront.js), see ClientErrorReports. */
+function apiClientError(): array {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        http_response_code(405);
+        return ['error' => 'POST required'];
+    }
+    if (!Security::rateLimit('client_error', 10) || !Security::rateLimit('client_error_global', 300, 60, false)) {
+        http_response_code(429);
+        return ['error' => 'Too many requests'];
+    }
+    $body = (string)file_get_contents('php://input', false, null, 0, ClientErrorReports::MAX_BODY_BYTES + 1);
+    $host = (string)(parse_url('http://' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST) ?: '');
+    ClientErrorReports::ingest($body, $host);
+    http_response_code(202);
+    return ['ok' => true];
+}
+
 function apiCookieConsent(): array {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
         http_response_code(405);

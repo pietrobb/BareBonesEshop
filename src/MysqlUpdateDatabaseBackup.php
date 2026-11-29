@@ -143,6 +143,32 @@ final class MysqlUpdateDatabaseBackup implements UpdateDatabaseBackup
     }
 
     /**
+     * R64: a staging copy of the live database in a second database on the same server (cli/staging-clone.php): a
+     * single-transaction dump of live, imported into $database with live's character set. An existing $database is
+     * replaced only with $replace (a refresh of the same staging); it is never the live database.
+     */
+    public function copyInto(string $database, string $workingDirectory, bool $replace): void
+    {
+        if (!preg_match('/^[A-Za-z0-9_]{1,64}$/D', $database) || strcasecmp($database, $this->database) === 0 || strcasecmp($database, $this->probeDatabase) === 0) {
+            throw new InvalidArgumentException('The staging database must be a plain name other than the live database');
+        }
+        $dumpPath = $workingDirectory . DIRECTORY_SEPARATOR . 'staging-clone-' . bin2hex(random_bytes(6)) . '.sql';
+        try {
+            $schema = $this->dumpTo($dumpPath);
+            $server = $this->serverConnection();
+            if ($this->schemaExists($server, $database)) {
+                if (!$replace) throw new RuntimeException("MySQL database {$database} already exists (refresh an existing staging with --refresh)");
+                $server->exec('DROP DATABASE ' . $this->quoteIdentifier($database));
+            }
+            $this->createSchema($server, $database, $schema);
+            $server = null;
+            $this->import($dumpPath, $database);
+        } finally {
+            @unlink($dumpPath);
+        }
+    }
+
+    /**
      * Update rollback: replaces the live database with the verified snapshot dump. Like
      * restoreBackupDump() it is refused while any other session uses the live database (web
      * traffic, workers, cron — only $ignoredSessionIds, the caller's own, are allowed), and it first

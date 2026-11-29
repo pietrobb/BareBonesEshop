@@ -1,6 +1,7 @@
 <?php
 /** Store-scoped CMS page rendered from a canonical model inside the theme's storefront shell. */
 require_once __DIR__ . '/src/autoload.php';
+StorefrontCrashGuard::install();
 
 UrlAliases::redirectInternal();
 Security::headers();

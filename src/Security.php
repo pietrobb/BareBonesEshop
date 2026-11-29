@@ -64,6 +64,8 @@ class Security {
     // HTTP headers — call once at the beginning of every request
     // ============================================================
     public static function headers(): void {
+        // R64: a staging copy answers only with its password (before any worker or page work).
+        StagingGuard::enforce();
         // Every web entrypoint passes here: on hosting without cron each of them may run the background worker.
         WebWorker::afterResponse();
         header("X-Content-Type-Options: nosniff");

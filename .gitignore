@@ -76,6 +76,7 @@ config/.gdpr_salt
 node_modules/
 playwright-report/
 test-results/
+live-report/
 .lighthouseci/
 tests/e2e/.state.json
 tests/e2e/.state.json.totp-step

@@ -56,6 +56,15 @@ Do not expose the JSONL file over HTTP. Public `/healthz` and `/readyz` remain d
 
 CSP reports need a valid absolute `app_url`; the endpoint stores only directive, blocked origin (no path or query), document path and time, keeps 7 days, and is rate limited. A violation repeated within one report batch is stored once, and at most 100 reports per reporting IP and 2000 per store are stored an hour, so a report flood cannot grow the table without bound. Browser-extension noise is dropped. Each report also keeps a salted hash of the reporting IP: `csp_form_action_violations` counts distinct reporters (`csp_form_action_critical`, default 2), so that signal cannot be raised by one client posting forged reports. The endpoint is unauthenticated, though, and a second signal exists for shops behind a proxy/CDN that is not listed in `trusted_proxies` (every report then carries the proxy IP and counts as one reporter): while `trusted_proxies` is empty, `csp_form_action_violation` also fires when the raw number of blocked form-action reports reaches `csp_form_action_reports_critical` (default 5) and they arrived in at least two separate requests (`csp_form_action_report_requests`). **One client can raise that fallback** by posting a few forged reports, so treat the alert as "verify checkout now", not proof of a broken CSP. Configure `trusted_proxies` when a proxy sits in front of the shop: the raw-count fallback is then disabled and only distinct reporters alarm; setting `csp_form_action_reports_critical` to `0` disables the fallback too. The daily `cleanup` worker job also purges reports older than 7 days, so retention holds on sites that stop receiving reports.
 
+## Merchant alerts: e-mail and Telegram
+
+`incident_alerts` (enabled, recipients) e-mails technical incidents to the merchant; `php cli/monitor.php` sends them every five minutes. Set `incident_alerts.telegram` (`bot_token` from @BotFather, `chat_id` of the chat, group or `@channel`) to get the same alerts in Telegram too, for a failure on the live shop that needs a fast reaction. Keep the token in deployment secrets; it is never logged. Each channel is delivered on its own: a Telegram outage does not hold back the e-mail and the other way round, and the retry sends only to the channel that failed. The message carries the shop host, severity, code, store, count, time and correlation ID, no customer data. Run `php cli/monitor.php --probe-alerts` after setting it up: a critical test incident must arrive on every channel.
+
+What is reported besides the server-side incidents:
+
+- **A storefront page that dies** (uncaught exception or fatal error): critical `storefront.crashed` with the exception type and file:line (not its message); the customer gets a plain 500 page. A failing API call (cart, shipping rates, checkout, webhooks) is critical `api.failed`.
+- **JavaScript errors in customers' browsers** in the shop's own scripts (a theme that no longer fits the core after an upgrade breaks the cart without any server error): `storefront.js_error` with the script name and line only, at most three per page view, rate limited per IP and per shop. Browser add-ons and foreign scripts are dropped. An alert is sent when `incident_alerts.browser_errors` (default 5) arrive within `window_seconds`.
+
 ## Post-deploy checkout smoke
 
 Run after **every** deploy and update, before announcing the release, and after any rollback:
@@ -68,6 +77,46 @@ BAREBONES_SYNTHETIC_TOKEN=... php cli/smoke-checkout.php --base-url=https://shop
 The script adds the product to a cart, opens the checkout page, submits the HTML form with an online payment method and requires a `302` to the gateway origin **allowed by the checkout page's own CSP `form-action`** — the check a browser applies silently. It also requires `/?page=checkout-cancel` and `/checkout/cancel` to exist and opens the gateway URL (`--no-fetch-gateway` skips that). Exit `0` = pass, `1` = a check failed (deploy is not done: roll back or fix forward), `2` = usage/configuration error.
 
 The request carries `X-BareBones-Synthetic` with `monitoring.synthetic_token`. The shop then flags the order `is_synthetic`, sends no customer or merchant mail, emits no ERP/webhook events, refuses offline payment methods, and cancels the order with its stock reservation released as soon as the gateway session exists. Without a configured token (≥ 32 characters) every checkout is a normal order, so never run the smoke against production without it.
+
+Whatever later touches a synthetic order (a late gateway webhook, an admin action) cannot make it leave the shop: it records no domain event (no webhook, ERP or stock event), the worker drops its mail, merchant notice, invoice, download, ERP and payment-link jobs, the ERP API neither lists nor finds it, and the CSV order export, dashboard and sales reports skip it. The gateway session itself is real but unpaid; it expires at the gateway.
+
+Synthetic orders are deleted by the daily cleanup job once they are a day old. `php cli/synthetic-orders.php` lists the synthetic orders older than an hour (`--older-than=MINUTES`) with what would happen to each; `--delete` deletes them now. A synthetic order still pending (the smoke died before closing it) is closed first, its stock released. Only an order flagged `is_synthetic`, cancelled, that took no money and has no invoice, refund, shipment, return, withdrawal or complaint is deleted, with its items, payment attempts, checkout sessions, consents and mail log; the audit log keeps an entry, and the stock ledger keeps its reservation and release (they net to zero). Any other synthetic order is listed with the reason and kept (exit `1`): one that took money was paid at the gateway by someone — refund it there, then cancel it.
+
+## Staging copy and the upgrade path
+
+An upgrade is tried on a staging copy of the live shop first: the same server, the same code, theme, extensions, store settings and uploads, the live data — in **its own database** (a SQLite copy, or a second MySQL database on the same server) and its own private directory. Nothing the staging writes reaches the live shop; experiment there freely.
+
+```sh
+# in the LIVE shop's root, as the shop's owner; --dry-run prints the plan and writes nothing
+STAGING_PASSWORD='at-least-12-chars' php cli/staging-clone.php --target=/srv/www/shop/test --url=https://shop.example/test \
+    [--private-dir=/srv/shop-private-staging] [--mysql-database=shop_staging] [--refresh]
+```
+
+- **Isolation:** the private directory defaults to `<private_runtime_dir>-staging` and may not overlap the live one or the web root; the target must be empty or an earlier copy of the same shop (`.bbe-staging.json`, refreshed only with `--refresh`), never a code directory of live. `config.php` and `.env` are never copied; the staging `config.php` is written fresh. Live's backups, updates, jobs, logs and cache stay behind. The SQLite database is copied with `VACUUM INTO` (one consistent snapshot while live keeps selling); MySQL with a single-transaction dump imported into `--mysql-database`, which must not be the live database (an existing one is replaced only with `--refresh`).
+- **What the copy does not do:** every page asks for the staging password (HTTP Basic, user `staging`, the password kept only as a hash) and is `noindex`; `robots.txt` disallows everything. Mail goes to the log sink; outbound webhooks, ERP, carrier and mail providers, merchant alerts and stock/cart e-mails are reset to the defaults of `config.example.php`; supplier feeds are disabled; live's queued jobs, undelivered events, webhook deliveries, admin sessions and incidents are cleared. Live payment credentials are dropped — test-mode ones (`sk_test_…`, sandbox/demo/test gateways) are kept, and test credentials put into the staging `config.php` survive a refresh. Environment variables with live credentials (`PAY_*`, `STRIPE_*`, `SMTP_*`, …) are warned about: the copy reads them too. Do not add a cron for the copy.
+- **Refresh** before every upgrade (`--refresh`): the code and data are taken from live again; files live no longer has are dropped; the password and the staging's test credentials stay.
+
+The upgrade path (no rollback on staging — only an alert, a fix and a new try):
+
+1. `php cli/staging-clone.php … --refresh` — staging is live as it is now.
+2. On the staging copy: `php cli/update.php check --package=<release>` and `php cli/update.php apply --package=<release>`.
+3. `LIVE_BASIC_AUTH=staging:<password> BAREBONES_SYNTHETIC_TOKEN=… php cli/live-scenarios.php --url=https://shop.example/test --alert-shop=<live root>` (the scenarios below). A failure alerts and stops here: fix, build a new package, start again at 1.
+4. When everything passes: `php cli/update.php apply --package=<the same release>` on **live** — the package verified on staging, never the staging tree or its database. Live's own database runs the migrations (the updater backs it up first and swaps atomically).
+5. The short check on live right away: `php cli/smoke-checkout.php` and `php cli/live-scenarios.php --url=https://shop.example --alert-shop=<live root>` with the synthetic token. The synthetic order stays inside the shop (no e-mail, event, export or stock effect) and is deleted by the daily cleanup (`php cli/synthetic-orders.php --delete --older-than=0` removes them now). A failure on live alerts by e-mail and Telegram at once; it is **not** rolled back automatically — decide (fix forward or `php cli/update.php rollback --snapshot=…`).
+
+## Post-upgrade browser scenarios
+
+The checkout smoke speaks HTTP; a theme that no longer fits the core scripts (a cart count that refreshes only after a reload, a checkout button the script does not find) answers every request with `200`. After every upgrade, first on the staging copy and then on the live shop, run the customer paths in real browsers against the shop **with its own theme and data**:
+
+```sh
+npm ci && npx playwright install chromium webkit          # once, on the machine that runs the scenarios
+BAREBONES_SYNTHETIC_TOKEN=... php cli/live-scenarios.php --url=https://shop.example/test \
+    --alert-shop=/srv/shop --alert-ssh=deploy@shop.example
+```
+
+Desktop Chromium and WebKit on an iPhone go through: home page and the product's category, the product page, add-to-cart (no reload, and **every** cart link of the theme shows the new count), the cart and its link to the checkout, the checkout form, the checkout up to the payment gateway (only with the synthetic token — see the smoke above: the order stays inside the shop and is deleted the next day; without the token this step is skipped, never submitted), search, the account sign-in page (`LIVE_ACCOUNT_EMAIL` / `LIVE_ACCOUNT_PASSWORD` also sign in), every language version, the sitemap and robots. A JavaScript error, a console error, a CSP violation or a `5xx` on the shop fails the scenario. The theme contract — the `data-` attributes and classes the core `storefront.js` and checkout need — is checked on the way: a missing required one fails, a missing optional one is listed as a warning. The product is found by the core's Product JSON-LD on a page linked from the home page; `--product=/kniha/slug`, `--category=` and `--search=` override. A password-protected staging takes `LIVE_BASIC_AUTH=user:password`.
+
+The report (`live-report/<time>/report.md`, screenshots and Playwright traces of each failure next to it) names what failed. Exit `0` = pass, `1` = a scenario failed, `2` = usage/configuration error. Nothing is rolled back: on a failure `--alert-shop` runs `php <shop>/cli/monitor.php --scenarios-failed=N` there (over `ssh` with `--alert-ssh`). The shop records a critical `deploy.scenarios_failed` incident and sends it at once on its own channels (see the merchant alerts above), without waiting for the worker, and prints `deploy.scenarios_failed delivered=mail,telegram` (or `none`). The runner trusts only that line, not the monitor's exit code: an upgrade may have broken exactly the database, the queue or the mail the shop alerts with. Unless the shop confirmed Telegram, `BBE_ALERT_TELEGRAM_BOT_TOKEN` and `BBE_ALERT_TELEGRAM_CHAT_ID` send the failed scenarios to Telegram directly; when no channel took the alert the runner prints `NO ALERT WAS DELIVERED` on stderr. Fix, deploy again, run again.
 
 
 ## Stripe webhook

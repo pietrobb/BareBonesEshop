@@ -307,7 +307,7 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   `Mgr. art.` whole. A Stripe `charge.refunded` whose refunds cannot be listed is explained by an admin refund only once
   its job has reached Stripe; one still queued no longer hides a dashboard refund of the same money.
 - **Admin layout and audit (review round 37):** desktop pages shrink around their scrollable tables instead of widening the window. Checkout radio controls keep their own width. Item-refund audit states describe refunds, not incoming payments, and the checkout-session event has a translated label.
-- **Theme assets:** the default theme is version 2.3.18 (bookshop 1.0.2), so browsers fetch the changed `storefront.css` and
+- **Theme assets:** the default theme is version 2.3.19 (bookshop 1.0.2), so browsers fetch the changed `storefront.css` and
   `storefront.js` (served with a year of cache under `?v=<theme version>`). A theme copied from the default one that
   takes over these changes bumps its own `version`.
 - **Customer sign-in needs a confirmed e-mail address.** A customer who never confirmed the address is sent the
@@ -498,6 +498,15 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
 
 ### Changes
 
+- **Safe upgrades: staging copy, browser scenarios on the shop's own theme, Telegram alerts (round 64).** After
+  add-to-cart `storefront.js` refreshes every cart link of the theme (was: only the first `.cart-badge`, so a theme
+  with a desktop and a mobile cart link showed the new count only after a reload). Incident alerts go to Telegram as
+  well as by e-mail (`incident_alerts.telegram`), also for a storefront page that crashes and a customer's browser
+  script error (`client_error` action, rate-limited). Synthetic test orders on the live database send no e-mail,
+  event, webhook or export and are deleted safely (`cli/synthetic-orders.php`, the daily cleanup).
+  `cli/staging-clone.php` makes a password-protected, noindex staging copy on the same server with its own database;
+  `cli/live-scenarios.php` runs the customer paths in Chromium and WebKit against staging or live and alerts on a
+  failure (no rollback). See "Staging copy and the upgrade path" in `docs/OPERATIONS_RUNBOOK.md`.
 - **A failed checkout with a numeric postcode shows its error again (review round 28, finding 1).** Since the log
   masking of 2.1.3, a checkout that failed (a database fault, a provider error) for an address with a purely numeric
   postcode ("10115", "1051") or note line ended in a blank error 500 instead of "Checkout failed" with its reference:

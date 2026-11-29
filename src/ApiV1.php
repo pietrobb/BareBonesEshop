@@ -43,14 +43,15 @@ class ApiV1 {
         }
         if ($method === 'GET' && $path === '/orders') {
             ApiAuth::requireScope($client, 'orders:read');
-            $page = self::page('orders', '*', $store->id(), $query, static fn(array $row): array => $row, true);
+            // R64: a synthetic (post-deploy smoke) order is not the ERP's business: not listed, not found.
+            $page = self::page('orders', '*', $store->id(), $query, static fn(array $row): array => $row, true, ['updated_at'], 'is_synthetic = 0');
             $items = self::orderItems(array_map(static fn(array $row): int => (int)$row['id'], $page['data']));
             $page['data'] = array_map(static fn(array $row): array => self::orderResource($row, $items[(int)$row['id']] ?? [], self::personalData($client)), $page['data']);
             return self::ok($page);
         }
         if ($method === 'GET' && preg_match('#^/orders/(\d+)$#', $path, $m)) {
             ApiAuth::requireScope($client, 'orders:read');
-            $order = Orders::byId((int)$m[1]);
+            $order = self::externalOrder((int)$m[1]);
             return $order ? self::ok(['data' => self::orderResource($order, self::orderItems([(int)$order['id']])[(int)$order['id']] ?? [], self::personalData($client))])
                 : self::notFound('Order not found');
         }
@@ -60,7 +61,7 @@ class ApiV1 {
         }
         if ($method === 'GET' && preg_match('#^/orders/(\d+)/shipments$#', $path, $m)) {
             ApiAuth::requireScope($client, 'orders:read');
-            if (!Orders::byId((int)$m[1])) return self::notFound('Order not found');
+            if (!self::externalOrder((int)$m[1])) return self::notFound('Order not found');
             $shipments = Fulfillment::shipments((int)$m[1]);
             $items = Fulfillment::shipmentItems(array_column($shipments, 'id'));
             return self::ok(['data' => array_map(
@@ -118,20 +119,26 @@ class ApiV1 {
     }
 
     /**
-     * Cursor page over a store-owned table in stable id order; $table and $columns are code constants. With
+     * Cursor page over a store-owned table in stable id order; $table, $columns and $where are code constants. With
      * $changeFilter the page takes updated_after (rows with updated_at at or after it) and meta.server_time is the
      * database clock read before the rows: an incremental sync passes meta.next_updated_after of its first page (server_time
      * less SYNC_OVERLAP_SECONDS) as the next run's updated_after, so a change made while it was paging, or committed
      * late by a transaction that began earlier, is fetched again rather than missed.
      */
+    /** The order an API client may see: a synthetic (smoke) order is not found (R64). */
+    private static function externalOrder(int $orderId): ?array {
+        $order = Orders::byId($orderId);
+        return $order && empty($order['is_synthetic']) ? $order : null;
+    }
+
     private static function page(string $table, string $columns, string $storeId, array $query, callable $dto, bool $changeFilter = false,
-        array $changeColumns = ['updated_at']): array {
+        array $changeColumns = ['updated_at'], string $where = ''): array {
         $limit = self::limit($query['limit'] ?? 25);
         $afterId = self::decodeCursor((string)($query['cursor'] ?? ''));
         $updatedAfter = self::updatedAfter($query['updated_after'] ?? null, $changeFilter);
         $db = Db::get();
         $serverTime = $changeFilter ? (string)$db->query('SELECT ' . Db::now())->fetchColumn() : null;
-        $stmt = $db->prepare("SELECT {$columns} FROM {$table} WHERE store_id=:store AND id>:after"
+        $stmt = $db->prepare("SELECT {$columns} FROM {$table} WHERE store_id=:store AND id>:after" . ($where !== '' ? " AND {$where}" : '')
             . ($updatedAfter !== null ? ' AND (' . implode(' OR ', array_map(static fn(int $i, string $column): string => "{$column}>=:updated{$i}",
                 array_keys($changeColumns), $changeColumns)) . ')' : '') . ' ORDER BY id LIMIT :limit');
         $stmt->bindValue(':store', $storeId);
@@ -479,11 +486,11 @@ class ApiV1 {
             throw new InvalidArgumentException('note must be null or a string of at most 500 bytes');
         }
         // Cancelling captured money refunds it: like 'refunded' it needs refunds:write, not just orders:write.
-        $current = Orders::byId($orderId);
+        $current = self::externalOrder($orderId);
         if ($to === 'refunded' || ($current && OrderWorkflow::returnsMoney($current, $to))) ApiAuth::requireScope($client, 'refunds:write');
 
         return self::idempotentWrite($client, $key, 'POST', $path, $body, static function() use ($orderId, $to, $note, $client, $acknowledged): array {
-            $order = Orders::byId($orderId);
+            $order = self::externalOrder($orderId);
             $mayRefund = (bool)array_intersect(['refunds:write', '*'], $client['scopes'] ?? []);
             $reason = OrderWorkflow::adminRejection($order, $to, $mayRefund, $acknowledged);
             if ($reason === 'not_found') return self::notFound('Order not found');

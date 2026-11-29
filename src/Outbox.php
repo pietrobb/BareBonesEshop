@@ -30,6 +30,8 @@ class Outbox {
         if (!preg_match('/^[a-f0-9]{32}$/', $eventId)) {
             throw new InvalidArgumentException('Invalid outbox event ID');
         }
+        // R64: a synthetic (smoke) order never leaves the shop: no webhook, ERP or stock event, whichever path changes it.
+        if ($aggregateType === 'order' && SyntheticCheckout::isOrder((int)$aggregateId)) return $eventId;
         $context = StoreContext::current();
         $payloadJson = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         $now = gmdate('Y-m-d H:i:s');

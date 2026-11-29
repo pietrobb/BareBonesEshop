@@ -1,0 +1,313 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * R64: a staging copy of a live shop on the same server (cli/staging-clone.php). The same code, themes, extensions,
+ * store settings and uploads, and the live data in its OWN database (a SQLite copy or a second MySQL database) and its
+ * own private directory: nothing the staging writes ever reaches the live shop. Its config takes out everything that
+ * leaves the server (mail goes to the log sink, no outbound webhooks, ERP, carrier or custom mail providers, no live
+ * payment credentials — test-mode ones are kept), needs a password and is noindex (StagingGuard). An upgrade is tried
+ * there first; the same verified package then goes to live, whose own database migrates itself.
+ */
+final class StagingClone
+{
+    /** Top-level directories of a shop that are copied; anything else in the root (other sites, tools) is not. */
+    public const CODE_DIRS = ['adapters', 'api', 'assets', 'blocks', 'cli', 'config', 'deploy', 'demo', 'docs', 'extensions', 'forms',
+        'import', 'lang', 'migrations', 'src', 'storage', 'templates', 'themes', 'uploads', 'vendor'];
+    /** Top-level files: scripts, data and web-server files (never config.php or .env, which hold live secrets). */
+    private const CODE_FILE = '/^(?:[A-Za-z0-9._-]+\.(?:php|json|txt|md|html?|xml|ico|png|svg|webmanifest)|\.htaccess|\.user\.ini|LICENSE)$/D';
+    private const NEVER_COPIED = ['config.php', '.env', '.maintenance', '.maintenance.lock', '.maintenance.lock.held'];
+    /** Private runtime data rebuilt or not wanted on staging (its own database, queue, logs, backups and updates). */
+    private const PRIVATE_SKIPPED = ['db', 'backups', 'updates', 'jobs', 'logs', 'cache', 'restore-recovery'];
+    public const MARKER = '.bbe-staging.json';
+
+    /**
+     * Gateway settings kept only when they are test-mode ones (staging never charges real money).
+     * @return array<string, array{keys: list<string>, test: callable(array): bool}>
+     */
+    private static function paymentGroups(): array
+    {
+        return [
+            'stripe' => ['keys' => ['stripe_secret_key', 'stripe_publishable_key', 'stripe_webhook_secret'],
+                'test' => static fn(array $c): bool => str_starts_with((string)($c['stripe_secret_key'] ?? ''), 'sk_test_')],
+            'gopay' => ['keys' => ['gopay_goid', 'gopay_client_id', 'gopay_client_secret', 'gopay_env'],
+                'test' => static fn(array $c): bool => ($c['gopay_env'] ?? 'sandbox') !== 'production'],
+            'comgate' => ['keys' => ['comgate_merchant', 'comgate_secret', 'comgate_test'],
+                'test' => static fn(array $c): bool => ($c['comgate_test'] ?? false) === true],
+            'thepay' => ['keys' => ['thepay_merchant_id', 'thepay_project_id', 'thepay_password', 'thepay_env'],
+                'test' => static fn(array $c): bool => ($c['thepay_env'] ?? 'demo') !== 'production'],
+            'payu' => ['keys' => ['payu_client_id', 'payu_client_secret', 'payu_second_key', 'payu_pos_id', 'payu_env', 'payu_signature_algorithm'],
+                'test' => static fn(array $c): bool => ($c['payu_env'] ?? 'sandbox') !== 'production'],
+        ];
+    }
+
+    /** Outbound settings reset to config.example.php (as the test suite's config, but the extensions stay: they are the shop). */
+    private const RESET = ['outbound_webhooks', 'providers', 'integrations', 'merchant_notifications', 'incident_alerts', 'drift_guard',
+        'stock_alerts', 'cart_reminder', 'shipping_webhook_secrets', 'allow_mock_webhook', 'mock_webhook_secret'];
+
+    /**
+     * Validates the request and works out every path and the staging config. Nothing is written.
+     * @param array{target: string, url: string, private_dir?: string, mysql_database?: string, password?: string, refresh?: bool} $opts
+     * @return array{root: string, target: string, private: string, live_private: string, url: string, driver: string,
+     *     live_sqlite: string, mysql_database: string, config: array, warnings: list<string>, refresh: bool}
+     */
+    public static function plan(string $root, array $live, array $example, array $opts): array
+    {
+        $root = self::normal((string)(realpath($root) ?: $root));
+        $target = self::absolute($opts['target'], 'target');
+        $url = rtrim($opts['url'], '/');
+        if (!preg_match('#^https?://[^/?\#\s]+(/[^?\#\s]*)?$#i', $url)) throw new InvalidArgumentException('--url must be the absolute staging URL (https://shop.example/test)');
+        if (strcasecmp(rtrim((string)($live['app_url'] ?? ''), '/'), $url) === 0) throw new InvalidArgumentException('--url is the live shop\'s app_url');
+        if ($target === $root || str_starts_with($root . '/', $target . '/')) throw new InvalidArgumentException('The target is the live shop or one of its parent directories');
+        if (str_starts_with($target, $root . '/')) {
+            $first = explode('/', substr($target, strlen($root) + 1))[0];
+            if (in_array($first, self::CODE_DIRS, true) || preg_match(self::CODE_FILE, $first)) throw new InvalidArgumentException("The target is inside the live shop's {$first}");
+        }
+        $livePrivate = self::normal((string)($live['private_runtime_dir'] ?? ''));
+        if ($livePrivate === '') throw new InvalidArgumentException('The live config has no private_runtime_dir');
+        $private = isset($opts['private_dir']) && $opts['private_dir'] !== '' ? self::absolute((string)$opts['private_dir'], '--private-dir')
+            : dirname($livePrivate) . '/' . basename($livePrivate) . '-staging';
+        foreach ([$livePrivate, $root] as $taken) {
+            if ($private === $taken || str_starts_with($private . '/', $taken . '/') || str_starts_with($taken . '/', $private . '/')) {
+                throw new InvalidArgumentException("The staging private directory {$private} overlaps the live {$taken}");
+            }
+        }
+        if ($private === $target || str_starts_with($private . '/', $target . '/')) throw new InvalidArgumentException('The staging private directory must be outside the staging web root');
+
+        $refresh = ($opts['refresh'] ?? false) === true;
+        $marker = $target . '/' . self::MARKER;
+        $existing = null;
+        if (is_dir($target) && (array_diff((array)scandir($target), ['.', '..']) !== [])) {
+            if (!is_file($marker)) throw new InvalidArgumentException("The target {$target} is not empty and is no staging copy: refused (a live shop may be there)");
+            if (!$refresh) throw new InvalidArgumentException("The target {$target} is a staging copy already: refresh it with --refresh");
+            $markerData = json_decode((string)file_get_contents($marker), true);
+            if (!is_array($markerData) || self::normal((string)($markerData['source'] ?? '')) !== $root || self::normal((string)($markerData['private'] ?? '')) !== $private) {
+                throw new InvalidArgumentException('The staging copy was made from another shop or with another private directory');
+            }
+            $existingFile = AppConfig::path($target);
+            $existing = is_file($existingFile) ? (static fn(string $f): mixed => require $f)($existingFile) : null;
+        }
+
+        $driver = (string)($live['db_driver'] ?? 'sqlite');
+        $mysqlDatabase = (string)($opts['mysql_database'] ?? '');
+        if ($driver === 'mysql') {
+            if (!preg_match('/^[A-Za-z0-9_]{1,64}$/D', $mysqlDatabase)) throw new InvalidArgumentException('A MySQL shop needs --mysql-database=<the second database for staging>');
+            if (strcasecmp($mysqlDatabase, (string)($live['db_name'] ?? '')) === 0) throw new InvalidArgumentException('--mysql-database is the live database');
+        } elseif ($driver !== 'sqlite') {
+            throw new InvalidArgumentException("Unknown db_driver {$driver}");
+        }
+
+        $password = (string)($opts['password'] ?? '');
+        $hash = $password !== '' ? password_hash($password, PASSWORD_DEFAULT) : (string)($existing['staging']['password_hash'] ?? '');
+        if ($password !== '' && strlen($password) < 12) throw new InvalidArgumentException('The staging password must have at least 12 characters');
+        if ($hash === '') throw new InvalidArgumentException('Set the staging password in STAGING_PASSWORD (at least 12 characters)');
+
+        $warnings = [];
+        $config = self::config($root, $target, $livePrivate, $private, $url, $live, $example, is_array($existing) ? $existing : null, $warnings);
+        if ($driver === 'mysql') $config['db_name'] = $mysqlDatabase;
+        $config['staging'] = ['enabled' => true, 'user' => (string)($existing['staging']['user'] ?? 'staging'), 'password_hash' => $hash,
+            'source' => $root, 'cloned_at' => gmdate('c')];
+        foreach (array_keys(getenv()) as $name) {
+            if (preg_match('/^(?:PAY_|STRIPE_|SHIP_|SMTP_|SES_|MAIL_|ERP_)/', (string)$name)) {
+                $warnings[] = "Environment variable {$name} is set on this server: the staging copy reads it too (live credentials?)";
+            }
+        }
+        return ['root' => $root, 'target' => $target, 'private' => $private, 'live_private' => $livePrivate, 'url' => $url, 'driver' => $driver,
+            'live_sqlite' => self::normal((string)($live['db_sqlite_path'] ?? '')), 'mysql_database' => $mysqlDatabase,
+            'config' => $config, 'warnings' => $warnings, 'refresh' => $refresh,
+            'live_db' => array_intersect_key($live, array_flip(['db_host', 'db_port', 'db_name', 'db_user', 'db_password', 'db_charset', 'update_mysql_dump_binary', 'update_mysql_client_binary']))];
+    }
+
+    /** The staging config: live paths moved to the staging tree, outbound settings reset, test payments only. */
+    private static function config(string $root, string $target, string $livePrivate, string $private, string $url, array $live, array $example, ?array $existing, array &$warnings): array
+    {
+        $map = static function (mixed $value) use (&$map, $root, $target, $livePrivate, $private): mixed {
+            if (is_array($value)) return array_map($map, $value);
+            if (!is_string($value)) return $value;
+            $path = str_replace('\\', '/', $value);
+            foreach ([$livePrivate => $private, $root => $target] as $from => $to) {
+                if ($path === $from || str_starts_with($path, $from . '/')) return $to . substr($path, strlen($from));
+            }
+            return $value;
+        };
+        $config = AppConfig::suiteConfigForTesting($map($live), $example, $private);
+        // suiteConfigForTesting() resets the extensions with the rest; a staging copy runs the shop's own.
+        $config['extensions'] = $live['extensions'] ?? [];
+        foreach (self::RESET as $key) {
+            if (array_key_exists($key, $example)) $config[$key] = $example[$key];
+            else unset($config[$key]);
+        }
+        $config['provider_defaults']['mail'] = 'log';
+        $config['app_url'] = $url;
+        // Root-relative public URLs move under the staging path (/uploads -> /test/uploads).
+        $livePath = rtrim((string)parse_url((string)($live['app_url'] ?? ''), PHP_URL_PATH), '/');
+        $stagingPath = rtrim((string)parse_url($url, PHP_URL_PATH), '/');
+        foreach (['uploads_url'] as $key) {
+            $value = (string)($config[$key] ?? '');
+            if ($value !== '' && str_starts_with($value, '/') && ($livePath === '' || str_starts_with($value, $livePath . '/'))) {
+                $config[$key] = $stagingPath . substr($value, strlen($livePath));
+            }
+        }
+        foreach (self::paymentGroups() as $provider => $group) {
+            $source = $existing !== null && ($group['test'])($existing) ? $existing : (($group['test'])($live) ? $live : null);
+            foreach ($group['keys'] as $key) {
+                if ($source !== null && array_key_exists($key, $source)) $config[$key] = $source[$key];
+            }
+            $configured = array_filter($group['keys'], static fn(string $k): bool => !in_array($live[$k] ?? '', ['', false, null, 'sandbox', 'demo', 'production'], true));
+            if ($source === null && $configured !== []) $warnings[] = "Live {$provider} credentials are production ones: not copied (put {$provider} test credentials into the staging config.php to pay there)";
+        }
+        return $config;
+    }
+
+    /**
+     * Makes (or refreshes) the copy. $log gets one line per step.
+     * @param callable(string): void $log
+     */
+    public static function run(array $plan, callable $log): void
+    {
+        ['root' => $root, 'target' => $target, 'private' => $private] = $plan;
+        if (!is_dir($target) && !mkdir($target, 0755, true)) throw new RuntimeException("Cannot create {$target}");
+        if (!is_dir($private) && !mkdir($private, 0700, true)) throw new RuntimeException("Cannot create {$private}");
+        @chmod($private, 0700);
+        // A refresh starts from the live tree again: files live no longer has do not linger on staging.
+        if ($plan['refresh']) foreach (self::CODE_DIRS as $dir) self::removeTree($target . '/' . $dir);
+        $copied = 0;
+        foreach ((array)scandir($root) as $entry) {
+            $entry = (string)$entry;
+            if ($entry === '.' || $entry === '..' || in_array($entry, self::NEVER_COPIED, true)) continue;
+            $source = $root . '/' . $entry;
+            if (is_link($source)) continue;
+            if (is_dir($source) ? !in_array($entry, self::CODE_DIRS, true) : !preg_match(self::CODE_FILE, $entry)) continue;
+            if ($source === $target || str_starts_with($target . '/', $source . '/')) continue;
+            $copied += self::mirror($source, $target . '/' . $entry, [$target, $private, $plan['live_private']]);
+        }
+        foreach (['cache'] as $dir) if (!is_dir($target . '/' . $dir)) mkdir($target . '/' . $dir, 0755, true);
+        $log("code, themes, extensions and uploads: {$copied} files");
+
+        $privateCopied = 0;
+        if (is_dir($plan['live_private'])) {
+            foreach ((array)scandir($plan['live_private']) as $entry) {
+                $entry = (string)$entry;
+                if ($entry === '.' || $entry === '..' || in_array($entry, self::PRIVATE_SKIPPED, true)) continue;
+                $source = $plan['live_private'] . '/' . $entry;
+                if (is_link($source) || $source === $private) continue;
+                $privateCopied += self::mirror($source, $private . '/' . $entry, [$target, $private]);
+            }
+        }
+        foreach (['db', 'jobs', 'logs', 'cache', 'backups', 'updates', 'invoices', 'downloads', 'secrets'] as $dir) {
+            if (!is_dir($private . '/' . $dir)) mkdir($private . '/' . $dir, 0700, true);
+        }
+        $log("store settings, legal texts, invoices, downloads and secrets: {$privateCopied} files");
+
+        $config = $plan['config'];
+        if ($plan['driver'] === 'sqlite') {
+            $db = (string)$config['db_sqlite_path'];
+            if (!str_starts_with(self::normal($db), $private . '/')) throw new RuntimeException('The staging SQLite database is not inside the staging private directory');
+            foreach (['', '-wal', '-shm', '-journal'] as $suffix) if (is_file($db . $suffix)) unlink($db . $suffix);
+            $liveDb = new PDO('sqlite:' . $plan['live_sqlite'], null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            // One consistent snapshot of the live database while the shop keeps running.
+            $liveDb->exec('VACUUM INTO ' . $liveDb->quote($db));
+            $liveDb = null;
+            @chmod($db, 0600);
+            $staging = new PDO('sqlite:' . $db, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        } else {
+            $live = $plan['live_db'];
+            $mysql = new MysqlUpdateDatabaseBackup((string)$live['db_host'], (int)($live['db_port'] ?? 3306), (string)$live['db_name'], (string)$live['db_user'],
+                (string)($live['db_password'] ?? ''), (string)($live['db_charset'] ?? 'utf8mb4'), $plan['mysql_database'] . '_update_probe',
+                BackupService::mysqlBinary((string)($live['update_mysql_dump_binary'] ?? 'mysqldump'), 'mysqldump', 'mariadb-dump'),
+                BackupService::mysqlBinary((string)($live['update_mysql_client_binary'] ?? 'mysql'), 'mysql', 'mariadb'));
+            $mysql->copyInto($plan['mysql_database'], $private, $plan['refresh']);
+            $staging = new PDO(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=%s', $live['db_host'], (int)($live['db_port'] ?? 3306), $plan['mysql_database'], $live['db_charset'] ?? 'utf8mb4'),
+                (string)$live['db_user'], (string)($live['db_password'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        }
+        $log('database: ' . ($plan['driver'] === 'sqlite' ? 'SQLite copy ' . $config['db_sqlite_path'] : "MySQL database {$plan['mysql_database']}"));
+        $log('cleared on staging: ' . implode(', ', self::detach($staging)));
+        $staging = null;
+
+        $configFile = $target . '/config.php';
+        $tmp = $configFile . '.tmp';
+        file_put_contents($tmp, "<?php\n// Staging copy of {$root} (cli/staging-clone.php, " . gmdate('c') . "). Never point it at the live database.\nreturn "
+            . var_export($config, true) . ";\n", LOCK_EX);
+        @chmod($tmp, 0640);
+        rename($tmp, $configFile);
+        file_put_contents($target . '/' . self::MARKER, json_encode(['source' => $root, 'private' => $private, 'url' => $plan['url'],
+            'driver' => $plan['driver'], 'cloned_at' => gmdate('c')], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+        $log("config: {$configFile} (password-protected, noindex, mail to the log, no outbound integrations)");
+    }
+
+    /**
+     * What the staging copy must not carry over: queued jobs and undelivered events of live (they would run again),
+     * live's admin sessions and alert state. Tables that are not there (an older schema) are skipped.
+     * @return list<string>
+     */
+    public static function detach(PDO $db): array
+    {
+        $cleared = [];
+        foreach (['queue_jobs', 'event_outbox', 'webhook_deliveries', 'admin_sessions', 'operational_alert_state', 'operational_incidents'] as $table) {
+            try {
+                $count = $db->exec('DELETE FROM ' . $table);
+                $cleared[] = "{$table} ({$count})";
+            } catch (PDOException $e) {
+                $cleared[] = "{$table} (not on this schema: " . $e->getCode() . ')';
+            }
+        }
+        // Supplier feeds are not fetched from staging (their URLs may carry the supplier's credentials and rate limits).
+        try {
+            $count = $db->exec('UPDATE feeds SET enabled = 0 WHERE enabled <> 0');
+            $cleared[] = "feeds disabled ({$count})";
+        } catch (PDOException $e) {
+            $cleared[] = 'feeds (not on this schema: ' . $e->getCode() . ')';
+        }
+        return $cleared;
+    }
+
+    /** Copies a file or a tree (no links, nothing inside $skip); returns the number of files. */
+    private static function mirror(string $source, string $destination, array $skip): int
+    {
+        if (in_array(self::normal($source), $skip, true)) return 0;
+        if (is_file($source)) {
+            if (!is_dir(dirname($destination))) mkdir(dirname($destination), 0755, true);
+            if (!copy($source, $destination)) throw new RuntimeException("Cannot copy {$source}");
+            @chmod($destination, fileperms($source) & 0777);
+            return 1;
+        }
+        if (!is_dir($source)) return 0;
+        if (!is_dir($destination)) mkdir($destination, 0755, true);
+        $files = 0;
+        foreach ((array)scandir($source) as $entry) {
+            $entry = (string)$entry;
+            if ($entry === '.' || $entry === '..' || is_link($source . '/' . $entry)) continue;
+            $files += self::mirror($source . '/' . $entry, $destination . '/' . $entry, $skip);
+        }
+        return $files;
+    }
+
+    private static function removeTree(string $path): void
+    {
+        if (is_link($path) || is_file($path)) {
+            unlink($path);
+            return;
+        }
+        if (!is_dir($path)) return;
+        foreach ((array)scandir($path) as $entry) {
+            if ($entry !== '.' && $entry !== '..') self::removeTree($path . '/' . $entry);
+        }
+        rmdir($path);
+    }
+
+    private static function absolute(string $path, string $name): string
+    {
+        $path = self::normal($path);
+        if (!preg_match('#^(?:/|[A-Za-z]:/)#', $path) || preg_match('#(?:^|/)\.\.?(?:/|$)#', $path) || preg_match('/[\x00-\x1F\x7F]/', $path)) {
+            throw new InvalidArgumentException("{$name} must be an absolute path without . or .. segments");
+        }
+        $real = realpath($path);
+        return $real !== false ? self::normal($real) : $path;
+    }
+
+    private static function normal(string $path): string
+    {
+        $path = str_replace('\\', '/', $path);
+        return $path === '/' ? $path : rtrim($path, '/');
+    }
+}
