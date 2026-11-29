@@ -1581,6 +1581,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.shipping.file_not_offered' => 'nincs kínálva',
     'admin.shipping.file_reset' => 'Gyári árak visszaállítása',
     'admin.shipping.file_saved' => 'A Normál és az Expressz beállításai mentve.',
+    'admin.shipping.file_every_store' => 'A Standard és Express árak minden üzletben érvényesek: csak az az adminisztrátor módosíthatja őket, aki minden üzletben kezeli a szállítást.',
     'admin.shipping.file_unwritable' => 'A beállításokat nem sikerült menteni: a bolt adatkönyvtára (private_runtime_dir) nem írható.',
     'admin.shipping.file_zone.local' => 'Az eladó országa (átvétel)',
     'admin.shipping.file_zone.domestic' => 'Belföld',

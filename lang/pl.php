@@ -1581,6 +1581,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.shipping.file_not_offered' => 'nieoferowana',
     'admin.shipping.file_reset' => 'Przywróć ceny domyślne',
     'admin.shipping.file_saved' => 'Ustawienia Standard i Ekspres zapisane.',
+    'admin.shipping.file_every_store' => 'Ceny Standard i Express obowiązują we wszystkich sklepach: zmienić je może tylko administrator zarządzający dostawą we wszystkich sklepach.',
     'admin.shipping.file_unwritable' => 'Nie udało się zapisać ustawień: katalog danych sklepu (private_runtime_dir) nie jest zapisywalny.',
     'admin.shipping.file_zone.local' => 'Kraj sprzedawcy (odbiór)',
     'admin.shipping.file_zone.domestic' => 'Kraj',

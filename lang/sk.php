@@ -1560,6 +1560,7 @@ return [
     'admin.shipping.file_not_offered' => 'neponúka sa',
     'admin.shipping.file_reset' => 'Obnoviť dodané ceny',
     'admin.shipping.file_saved' => 'Nastavenia Štandard a Expres uložené.',
+    'admin.shipping.file_every_store' => 'Ceny Standard a Express platia vo všetkých obchodoch: zmeniť ich môže len administrátor, ktorý spravuje dopravu vo všetkých obchodoch.',
     'admin.shipping.file_unwritable' => 'Nastavenia sa nepodarilo uložiť: do dátového adresára obchodu (private_runtime_dir) sa nedá zapisovať.',
     'admin.shipping.file_zone.local' => 'Krajina predajcu (odber)',
     'admin.shipping.file_zone.domestic' => 'Tuzemsko',

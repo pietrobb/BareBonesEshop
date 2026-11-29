@@ -15,6 +15,22 @@ final class AdminStoreScope {
     }
 
     /**
+     * R65 (review round 25, medium 5): whether the admin holds $permission in EVERY configured store — what a write to a
+     * setting shared by all stores needs (shipping.json methods' prices). A manager granted one store held it there only
+     * and repriced Standard/Express for the others. The legacy config admin (no identity) is checked by role alone.
+     */
+    public static function canEveryStore(string $permission, array $storesCfg, array $session): bool {
+        if (!Security::adminCan($permission)) return false;
+        if (empty($session['admin_identity_id'])) return true;
+        $stores = is_array($storesCfg['stores'] ?? null) && $storesCfg['stores'] !== [] ? $storesCfg['stores'] : ['default' => []];
+        $grants = is_array($session['admin_store_permissions'] ?? null) ? $session['admin_store_permissions'] : [];
+        foreach (array_keys($stores) as $storeId) {
+            if (!AdminIdentity::storeAllows($grants, (string)$storeId, $permission)) return false;
+        }
+        return true;
+    }
+
+    /**
      * Store for this request: an explicitly requested store must be allowed (null = reject the request);
      * otherwise the remembered choice, then the host/path store, then the first allowed store.
      */
