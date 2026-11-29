@@ -2288,6 +2288,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.audit.note.order_created' => 'Objednávka vytvořena',
     'admin.audit.note.smoke_order' => 'Vytvořena testovací objednávka automatické kontroly pokladny',
     'admin.audit.note.smoke_closed' => 'Testovací objednávka automatické kontroly pokladny uzavřena',
+    'admin.audit.note.smoke_deleted' => 'Testovací objednávka automatické kontroly pokladny smazána',
     'admin.audit.note.manual_order' => 'Objednávka zadaná v administraci',
     'admin.audit.note.items_edited' => 'Položky objednávky upraveny v administraci',
     'admin.audit.note.item_credit' => 'Vystaven dobropis za položky',

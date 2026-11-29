@@ -2309,6 +2309,7 @@ return [
     'admin.audit.note.order_created' => 'Order created',
     'admin.audit.note.smoke_order' => 'Test order of the automatic checkout check created',
     'admin.audit.note.smoke_closed' => 'Test order of the automatic checkout check closed',
+    'admin.audit.note.smoke_deleted' => 'Test order of the automatic checkout check deleted',
     'admin.audit.note.manual_order' => 'Order entered in the admin',
     'admin.audit.note.items_edited' => 'Order items edited in the admin',
     'admin.audit.note.item_credit' => 'Credit note for items issued',

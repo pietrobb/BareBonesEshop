@@ -222,7 +222,8 @@ do {
                 (string)($payload['_channel_id'] ?? 'storefront')
             );
             if ($handler !== null) {
-                $handler($payload, $job);
+                // R64: a synthetic order's mail, notice, invoice, download or ERP job completes without running.
+                if (!SyntheticCheckout::holdsJob($type, $payload)) $handler($payload, $job);
             } else {
                 throw new \RuntimeException("Unknown job type: {$type}");
             }

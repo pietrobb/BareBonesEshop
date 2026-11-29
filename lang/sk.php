@@ -2318,6 +2318,7 @@ return [
     'admin.audit.note.order_created' => 'Objednávka vytvorená',
     'admin.audit.note.smoke_order' => 'Vytvorená testovacia objednávka automatickej kontroly pokladne',
     'admin.audit.note.smoke_closed' => 'Testovacia objednávka automatickej kontroly pokladne uzavretá',
+    'admin.audit.note.smoke_deleted' => 'Testovacia objednávka automatickej kontroly pokladne zmazaná',
     'admin.audit.note.manual_order' => 'Objednávka zadaná v administrácii',
     'admin.audit.note.items_edited' => 'Položky objednávky upravené v administrácii',
     'admin.audit.note.item_credit' => 'Vystavený dobropis za položky',

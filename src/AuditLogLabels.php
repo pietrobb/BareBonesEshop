@@ -208,7 +208,7 @@ final class AuditLogLabels {
     /** R23 UX: fixed audit notes => admin.audit.note.<key>. */
     private const NOTES = [
         'Admin create' => 'created', 'Content deleted' => 'deleted', 'Admin bulk delete' => 'deleted', 'Admin duplicate' => 'duplicated',
-        'Order created' => 'order_created', 'Synthetic smoke order created' => 'smoke_order', 'Synthetic smoke checkout closed' => 'smoke_closed',
+        'Order created' => 'order_created', 'Synthetic smoke order created' => 'smoke_order', 'Synthetic smoke checkout closed' => 'smoke_closed', 'Synthetic smoke order deleted' => 'smoke_deleted',
         'Manual order entered in the admin' => 'manual_order', 'Order items edited by admin' => 'items_edited', 'Item credit issued' => 'item_credit',
         'Invoice issued' => 'invoice_issued', 'CSV import' => 'csv_import', 'Cache flushed' => 'cache_flushed',
         'Re-authentication locked after repeated wrong passwords; session ended' => 'reauth_locked',

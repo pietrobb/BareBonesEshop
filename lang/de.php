@@ -2288,6 +2288,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.audit.note.order_created' => 'Bestellung angelegt',
     'admin.audit.note.smoke_order' => 'Testbestellung der automatischen Kassenprüfung angelegt',
     'admin.audit.note.smoke_closed' => 'Testbestellung der automatischen Kassenprüfung geschlossen',
+    'admin.audit.note.smoke_deleted' => 'Testbestellung der automatischen Kassenprüfung gelöscht',
     'admin.audit.note.manual_order' => 'Bestellung im Admin erfasst',
     'admin.audit.note.items_edited' => 'Bestellpositionen im Admin bearbeitet',
     'admin.audit.note.item_credit' => 'Gutschrift für Positionen ausgestellt',

@@ -2248,6 +2248,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.audit.note.order_created' => 'Pedido creado',
     'admin.audit.note.smoke_order' => 'Pedido de prueba de la comprobación automática del pago creado',
     'admin.audit.note.smoke_closed' => 'Pedido de prueba de la comprobación automática del pago cerrado',
+    'admin.audit.note.smoke_deleted' => 'Pedido de prueba de la comprobación automática del pago eliminado',
     'admin.audit.note.manual_order' => 'Pedido introducido en la administración',
     'admin.audit.note.items_edited' => 'Líneas del pedido editadas en la administración',
     'admin.audit.note.item_credit' => 'Factura rectificativa de artículos emitida',

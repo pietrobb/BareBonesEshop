@@ -2288,6 +2288,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.audit.note.order_created' => 'Rendelés létrehozva',
     'admin.audit.note.smoke_order' => 'A pénztár automatikus ellenőrzésének tesztrendelése létrehozva',
     'admin.audit.note.smoke_closed' => 'A pénztár automatikus ellenőrzésének tesztrendelése lezárva',
+    'admin.audit.note.smoke_deleted' => 'Az automatikus pénztár-ellenőrzés tesztrendelése törölve',
     'admin.audit.note.manual_order' => 'Rendelés rögzítve az adminban',
     'admin.audit.note.items_edited' => 'Rendelési tételek szerkesztve az adminban',
     'admin.audit.note.item_credit' => 'Jóváíró számla kiállítva a tételekre',

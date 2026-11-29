@@ -78,6 +78,10 @@ The script adds the product to a cart, opens the checkout page, submits the HTML
 
 The request carries `X-BareBones-Synthetic` with `monitoring.synthetic_token`. The shop then flags the order `is_synthetic`, sends no customer or merchant mail, emits no ERP/webhook events, refuses offline payment methods, and cancels the order with its stock reservation released as soon as the gateway session exists. Without a configured token (≥ 32 characters) every checkout is a normal order, so never run the smoke against production without it.
 
+Whatever later touches a synthetic order (a late gateway webhook, an admin action) cannot make it leave the shop: it records no domain event (no webhook, ERP or stock event), the worker drops its mail, merchant notice, invoice, download, ERP and payment-link jobs, the ERP API neither lists nor finds it, and the CSV order export, dashboard and sales reports skip it. The gateway session itself is real but unpaid; it expires at the gateway.
+
+Synthetic orders are deleted by the daily cleanup job once they are a day old. `php cli/synthetic-orders.php` lists the synthetic orders older than an hour (`--older-than=MINUTES`) with what would happen to each; `--delete` deletes them now. A synthetic order still pending (the smoke died before closing it) is closed first, its stock released. Only an order flagged `is_synthetic`, cancelled, that took no money and has no invoice, refund, shipment, return, withdrawal or complaint is deleted, with its items, payment attempts, checkout sessions, consents and mail log; the audit log keeps an entry, and the stock ledger keeps its reservation and release (they net to zero). Any other synthetic order is listed with the reason and kept (exit `1`): one that took money was paid at the gateway by someone — refund it there, then cancel it.
+
 
 ## Stripe webhook
 

@@ -2288,6 +2288,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.audit.note.order_created' => 'Utworzono zamówienie',
     'admin.audit.note.smoke_order' => 'Utworzono zamówienie testowe automatycznej kontroli kasy',
     'admin.audit.note.smoke_closed' => 'Zamknięto zamówienie testowe automatycznej kontroli kasy',
+    'admin.audit.note.smoke_deleted' => 'Zamówienie testowe automatycznej kontroli kasy usunięte',
     'admin.audit.note.manual_order' => 'Zamówienie wprowadzone w panelu',
     'admin.audit.note.items_edited' => 'Pozycje zamówienia edytowane w panelu',
     'admin.audit.note.item_credit' => 'Wystawiono korektę za pozycje',
