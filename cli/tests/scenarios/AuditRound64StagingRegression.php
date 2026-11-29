@@ -23,6 +23,8 @@ foreach ([
 foreach ([
     'stores.json' => '{"stores":{}}', 'legal/terms.sk.html' => '<p>terms</p>', 'secrets/gdpr_salt' => 'SALT', 'invoices/2026/1.pdf' => 'PDF',
     'downloads/book.epub' => 'EPUB', 'backups/old.db' => 'BACKUP', 'logs/application.jsonl' => 'LOG', 'jobs/pending/1.json' => '{}',
+    // Capability review 709: SMTP saved in Admin → E-mail delivery wins over config's provider_defaults.mail.
+    MailSettings::FILE => '{"mode":"smtp","host":"smtp.example.test","username":"shop","from":"shop@example.test"}',
 ] as $r64gFile => $r64gContent) $r64gPut($r64gLivePrivate . '/' . $r64gFile, $r64gContent);
 mkdir($r64gLivePrivate . '/db', 0777, true);
 $r64gLiveDb = new PDO('sqlite:' . $r64gLivePrivate . '/db/shop.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
@@ -115,6 +117,13 @@ foreach (['stores.json', 'legal/terms.sk.html', 'secrets/gdpr_salt', 'invoices/2
 foreach (['backups/old.db', 'logs/application.jsonl', 'jobs/pending/1.json'] as $r64gFile) {
     assert_true(!file_exists($r64gPrivate . '/' . $r64gFile), "R64 staging: live {$r64gFile} not copied");
 }
+$r64gMailEnv = getenv('MAIL_ADAPTER');
+putenv('MAIL_ADAPTER');
+$r64gStagingMail = json_decode((string)@file_get_contents($r64gPrivate . '/' . MailSettings::FILE), true);
+assert_equals(['smtp', 'log', 'log', []], [MailSettings::providerCode($r64gLiveCfg), MailSettings::providerCode($r64gStagingCfg),
+    $r64gStagingMail['mode'] ?? null, MailSettings::smtpConfig($r64gStagingCfg)],
+    "R64 staging: live's saved SMTP (mail.json) is not inherited — the staging process resolves mail to the log sink");
+if ($r64gMailEnv !== false) putenv('MAIL_ADAPTER=' . $r64gMailEnv);
 $r64gStagingDb = new PDO('sqlite:' . $r64gPrivate . '/db/shop.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 assert_equals(['LIVE-1', 'LIVE-2'], $r64gStagingDb->query('SELECT order_number FROM orders ORDER BY id')->fetchAll(PDO::FETCH_COLUMN), 'R64 staging: the live data is in the staging database');
 foreach (['queue_jobs', 'event_outbox', 'admin_sessions', 'operational_incidents'] as $r64gTable) {
