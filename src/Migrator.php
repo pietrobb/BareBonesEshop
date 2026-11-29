@@ -405,7 +405,7 @@ PHP;
      */
     public function allFiles(): array {
         if (!is_dir($this->migrationsDir)) return [];
-        $files = glob($this->migrationsDir . '/*.php') ?: [];
+        $files = glob(self::globQuote($this->migrationsDir) . '/*.php') ?: [];
         $out = [];
         foreach ($files as $f) {
             $name = $this->namePrefix . basename($f, '.php');
@@ -490,7 +490,11 @@ PHP;
             if ((int)$wouldBlock !== 1 && PHP_OS_FAMILY !== 'Windows') { // R28: no file locks, not another migrate
                 fclose($this->lockHandle);
                 $this->lockHandle = null;
-                throw new \RuntimeException(\FileSystem::noFileLocks($this->lockFile));
+                // R63 (review round 28, finding 9): the 2.1.x updater runs this file with its own FileSystem loaded, which
+                // has no noFileLocks(): "Call to undefined method" instead of the reason.
+                /** @phpstan-ignore-next-line PHPStan sees only this release's FileSystem. */
+                throw new \RuntimeException(method_exists('FileSystem', 'noFileLocks') ? \FileSystem::noFileLocks($this->lockFile)
+                    : "{$this->lockFile} cannot be locked: its file system has no file locks (flock). Keep the private directory on a local file system or on a share with working locks.");
             }
             if (microtime(true) >= $deadline) {
                 fclose($this->lockHandle);
@@ -535,5 +539,15 @@ PHP;
             @fclose($this->lockHandle);
             $this->lockHandle = null;
         }
+    }
+
+    /**
+     * R63 (review round 28, finding 8): a path quoted for glob(). Kept here rather than PathPattern: the 2.1.x updater
+     * may run this file after the swap and roll back to a tree without that class.
+     */
+    private static function globQuote(string $literal): string
+    {
+        if (DIRECTORY_SEPARATOR === '\\') return $literal;
+        return (string)preg_replace('/[\\\\*?\[\]{}]/', '\\\\$0', $literal);
     }
 }

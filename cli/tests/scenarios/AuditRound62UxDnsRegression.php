@@ -43,7 +43,7 @@ try {
     $r62uByHand = 0;
     if (Rma::completeRefund((int)$r62uCredit['refund_id'], 'manual-admin')) {
         $r62uByHand = (int)(Rma::refundById((int)$r62uCredit['refund_id'])['amount'] ?? 0);
-        PaymentService::settleManualItemRefund($r62uId, $r62uByHand, 'r62-merchant');
+        PaymentService::settleManualItemRefund($r62uId, 'r62-merchant');
     }
     $r62uRow = $pdo->query("SELECT amount, raw_response FROM payment_transactions WHERE idempotency_key = 'manual_item_refunded_{$r62uId}'")->fetch(PDO::FETCH_ASSOC) ?: [];
     $r62uRaw = json_decode((string)($r62uRow['raw_response'] ?? ''), true) ?: [];

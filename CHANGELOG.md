@@ -498,6 +498,51 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
 
 ### Changes
 
+- **A failed checkout with a numeric postcode shows its error again (review round 28, finding 1).** Since the log
+  masking of 2.1.3, a checkout that failed (a database fault, a provider error) for an address with a purely numeric
+  postcode ("10115", "1051") or note line ended in a blank error 500 instead of "Checkout failed" with its reference:
+  the masking itself threw. It now masks the postcode like the other typed fields.
+
+- **The shop keeps selling while a restore holds the GDPR salt aside (review round 28, findings 2, 3 and 11).** After a
+  restore onto a new server, until the salt was moved in, the cookie banner (with and without JavaScript), the account's
+  privacy preferences and every checkout with a consent (the digital-delivery one is on by default) answered error 500,
+  and so did the admin GDPR export and a guest's customer page. These records are now kept without their hash meanwhile;
+  an erasure is refused with the reason, and `setup.php doctor` fails `backup.set_aside` (was: a warning) naming what
+  each missing copy stops, now with the legal texts and jobs set aside too. A shop running as another user than the
+  restore, which cannot list the restore's 0700 directories, still started a new salt: the restore now names the copy in
+  `<gdpr_salt_file>.pending`, and a recovery directory the shop cannot list is not taken as empty.
+
+- **A restore no longer deletes another installation's files (review round 28, finding 8).** Configured paths went into
+  file patterns unescaped: with the SQLite database under a directory such as `/srv/shop[1]/`, the `[1]` matched
+  `/srv/shop1/`, whose restore copies the doctor listed and the restore's clean-up deleted; migrations, jobs, backups and
+  translations under such a path were not found. Every configured path is now matched literally.
+
+- **The update check sees what the 2.1.x updater runs after the swap (review round 28, findings 9 and 10).** The static
+  check missed `\Class::method()`, `new X()` and the methods called on the object it makes, and code the installed
+  updater loads only after the swap: `Migrator`, whose lock on a file system without `flock` called
+  `FileSystem::noFileLocks()`, which 2.1.x does not have ("Call to undefined method" instead of the reason; it now
+  checks first). The fixture now records which classes each 2.1.x updater loads after the swap and what its own code calls
+  in them, and `cli/test-release-upgrade.php` fails when the recorded API of a loaded class differs from the release's,
+  not only when a class name is missing. The gate also runs as root.
+
+- **Refunds by hand, shipping-import and domain checks tell the truth (review round 28, findings 4–7).** The order's
+  "refunded in full" row of returns paid back by hand showed only the last refund (176,76 € + 290,38 € → 290,38 €); it
+  shows their sum. `php cli/setup.php shipping-import` on a shop from the web installer, whose Standard and Express it
+  wrote switched off, no longer asks for `--force` (settings the merchant saved still need it). Delivery days such as
+  "2 workdays", "1-2 Tg." and "1-2 tyg." are read; a unit it cannot read ("1 month") is reported as not imported and
+  checkout shows no delivery time, not shipping.json's days. A server that cannot look names up (`open_basedir` hiding
+  `/etc/resolv.conf`, socket or DNS functions disabled) says so with the reason when stores are saved, instead of "no
+  time left, save again".
+
+- **Feed syncs no longer make checkouts fail, and smaller fixes (review round 28, findings 12 and 13).** A warehouse feed
+  sync locked its stock rows in the order of the feed, so on MySQL checkouts of the same SKUs deadlocked with it (up to a
+  third of them failed after three tries against a feed listed in reverse); it now locks them as checkout does. An API v1
+  write that MySQL rolls back as a deadlock victim runs again, up to three times, instead of answering 409. "Refunded"
+  on a return whose order has no invoice yet (a form opened earlier, a direct POST) names the "Issue invoice" button.
+  The Hungarian message for an invalid shipping-methods file says "Normál", as Admin → Shipping does. The doctor shows
+  the content of a MySQL scratch marker that is not a database name escaped. The test harness checks the SQLite locks
+  of the suite database through `/proc/self/fdinfo`, which no longer reports a lost lock under load.
+
 - **The signed update from 2.1.0, 2.1.1 and 2.1.2 installs again (review round 27, finding 1).** `apply` runs this
   release's migrations inside the installed updater, whose `DataOverrides` is already loaded with its old code; six
   new migrations reach `Bootstrap::stores()`, which called `DataOverrides::readStores()` that 2.1.x does not have, so

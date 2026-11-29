@@ -581,8 +581,10 @@ class BackupService
     private static function restoreTemps(string $livePath): array
     {
         $found = [];
-        foreach (glob($livePath . '.restore-*.tmp') ?: [] as $temp) {
-            if (preg_match('/\.restore-[0-9a-f]{12}\.tmp$/D', $temp) === 1 && !is_link($temp) && is_file($temp)) $found[] = $temp;
+        // R63 (review round 28, finding 8): the database path quoted (shop[1] matched shop1, whose copies the sweep deleted).
+        foreach (glob(PathPattern::quote($livePath) . '.restore-*.tmp') ?: [] as $temp) {
+            if (str_starts_with($temp, $livePath . '.restore-') && preg_match('/\.restore-[0-9a-f]{12}\.tmp$/D', $temp) === 1
+                && !is_link($temp) && is_file($temp)) $found[] = $temp;
         }
         return $found;
     }
@@ -597,15 +599,20 @@ class BackupService
     {
         $found = [];
         if ($recoveryDir !== '' && is_dir($recoveryDir) && !is_link($recoveryDir)) {
-            foreach (glob(rtrim($recoveryDir, '/\\') . DIRECTORY_SEPARATOR . 'pre-restore-*.sql') ?: [] as $dump) {
+            foreach (glob(PathPattern::quote(rtrim($recoveryDir, '/\\')) . DIRECTORY_SEPARATOR . 'pre-restore-*.sql') ?: [] as $dump) {
                 if (!is_link($dump) && is_file($dump)) $found[] = $dump;
             }
             // R62 (review round 27, finding 11): the scratch database a killed MySQL restore left (a full copy of the
             // backup), known by the marker restoreBackupDump() writes before creating it and removes once it is dropped.
-            foreach (glob(rtrim($recoveryDir, '/\\') . DIRECTORY_SEPARATOR . 'scratch-*.marker') ?: [] as $marker) {
+            foreach (glob(PathPattern::quote(rtrim($recoveryDir, '/\\')) . DIRECTORY_SEPARATOR . 'scratch-*.marker') ?: [] as $marker) {
                 if (is_link($marker) || !is_file($marker)) continue;
                 $scratch = trim((string)@file_get_contents($marker, false, null, 0, 256));
-                if ($scratch !== '') $found[] = "MySQL database {$scratch} (marker {$marker})";
+                // R63 (review round 28, finding 13): a name restoreBackupDump() would not have written is shown escaped
+                // (was: printed as read, terminal control sequences included).
+                if (!preg_match('/^[A-Za-z0-9_]{1,64}$/', $scratch)) {
+                    $scratch = (string)json_encode(mb_scrub($scratch, 'UTF-8'), JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+                }
+                if ($scratch !== '' && $scratch !== '""') $found[] = "MySQL database {$scratch} (marker {$marker})";
             }
         }
         if ($sqlitePath !== '') {
@@ -614,8 +621,8 @@ class BackupService
             }
             // R62 (review round 27, finding 11): and the live database a killed SQLite restore had moved aside (a running
             // restore holds it for the moment of the swap only).
-            foreach (glob($sqlitePath . '.pre-restore-*.rollback') ?: [] as $rollback) {
-                if (preg_match('/\.pre-restore-[0-9a-f]{12}\.rollback$/D', $rollback) === 1 && !is_link($rollback) && is_file($rollback)) $found[] = $rollback;
+            foreach (glob(PathPattern::quote($sqlitePath) . '.pre-restore-*.rollback') ?: [] as $rollback) {
+                if (str_starts_with($rollback, $sqlitePath . '.pre-restore-') && preg_match('/\.pre-restore-[0-9a-f]{12}\.rollback$/D', $rollback) === 1 && !is_link($rollback) && is_file($rollback)) $found[] = $rollback;
             }
         }
         return $found;
@@ -641,7 +648,7 @@ class BackupService
     /** Removes the staging directories whose process is gone (their .owner lock is free). */
     private static function sweepStaging(): void
     {
-        foreach (glob(sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'bbe-backup-*', GLOB_ONLYDIR) ?: [] as $dir) {
+        foreach (glob(PathPattern::quote(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . 'bbe-backup-*', GLOB_ONLYDIR) ?: [] as $dir) {
             // A minute old at least: a directory just made may not hold its lock yet.
             if (isset(self::$stagingLocks[$dir]) || is_link($dir) || !preg_match('/^bbe-backup-[0-9a-f]{32}$/', basename($dir))
                 || (int)@filemtime($dir) > time() - 60) continue;
@@ -1258,7 +1265,7 @@ class BackupService
             return [['schema_migrations table missing in restored DB'], 0, 0];
         }
         $allMigs = [];
-        foreach (glob(self::$rootDir . '/migrations/*.php') ?: [] as $f) {
+        foreach (glob(PathPattern::quote(self::$rootDir) . '/migrations/*.php') ?: [] as $f) {
             $allMigs[] = basename($f, '.php');
         }
         sort($allMigs);
@@ -1555,6 +1562,7 @@ class BackupService
         $staged = null;
         $stagingDir = null;
         $asideRun = null;
+        $saltPending = null;
         try {
             $staged = self::stagingPath('.files.tar');
             $archiveMeta = self::downloadVerified($archivePath, $staged);
@@ -1673,6 +1681,7 @@ class BackupService
                 }
                 $plan[] = [$entry, $source, $target, $base, $ownership, $overwrite];
                 if ($isAside) $destinations[$entry] = ['aside' => $target, 'live' => $liveTarget];
+                if ($isAside && $name === 'gdpr_salt' && !file_exists($liveTarget) && !is_link($liveTarget)) $saltPending = [$entry, $liveTarget, $target];
                 if ($isQuarantined) $quarantined[] = $entry;
                 elseif ($isAside) $setAside[] = $entry;
             }
@@ -1705,6 +1714,9 @@ class BackupService
                 if ($overwrite) $overwritten[] = $entry;
             }
             if ($asideRun !== null) self::pruneAsideRuns($asideRun);
+            // R63 (review round 28, finding 3): the shop may run as another user, who cannot list this restore's 0700
+            // directories and took the salt for missing: the copy is named next to where the salt belongs.
+            if ($saltPending !== null && in_array($saltPending[0], $writtenAside, true)) RestoreRecovery::markPending($saltPending[1], $saltPending[2]);
             // R61 (review round 26, low): "written" counts the files written into the shop only (was: also those set aside).
             self::log("RESTORE FILES OK src={$archivePath} written=" . count($written) . " unchanged={$unchanged} overwritten=" . count($overwritten)
                 . ($skippedSources !== [] ? ' skipped_sources=' . implode(',', array_keys($skippedSources)) : '')

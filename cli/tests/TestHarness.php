@@ -109,22 +109,21 @@ function suite_record_failure(string $detail): void {
  * file and later children no longer see its rows (was: wal_checkpoint workarounds before such children).
  */
 function suite_sqlite_lock_lost(string $dbPath): bool {
-    if (PHP_OS_FAMILY !== 'Linux' || !is_readable('/proc/locks') || !is_dir('/proc/self/fd')) return false;
+    if (PHP_OS_FAMILY !== 'Linux' || !is_dir('/proc/self/fd') || !is_dir('/proc/self/fdinfo')) return false;
     $real = realpath($dbPath);
-    $stat = $real === false ? false : @stat($real);
-    if ($stat === false) return false;
+    if ($real === false) return false;
+    // R63 (review round 28, finding 12): the "lock:" lines of /proc/self/fdinfo/<fd> are this process's locks set through
+    // that descriptor (was: /proc/locks, whose PID column is that of the namespace /proc was mounted in and which a busy
+    // machine can change between reads: "closed a descriptor" was reported with the lock in place).
     $open = false;
     foreach (glob('/proc/self/fd/*') ?: [] as $fd) {
-        if (@readlink($fd) === $real) { $open = true; break; }
+        if (@readlink($fd) !== $real) continue;
+        $info = @file_get_contents('/proc/self/fdinfo/' . basename($fd));
+        if (!is_string($info)) return false;
+        if (preg_match('/^lock:\s/m', $info) === 1) return false;
+        $open = true;
     }
-    if (!$open) return false;
-    $pid = (string)getmypid();
-    foreach (@file('/proc/locks') ?: [] as $line) {
-        // "12: POSIX  ADVISORY  READ 4242 08:20:1234567 1073741826 1073741826" (a blocked waiter adds "->" after the number)
-        $fields = preg_split('/\s+/', trim(str_replace('->', '', $line)));
-        if (($fields[4] ?? '') === $pid && str_ends_with((string)($fields[5] ?? ''), ':' . $stat['ino'])) return false;
-    }
-    return true;
+    return $open;
 }
 
 /** One STDERR line per finished scenario/regression file: where the run is, how many assertions ran and failed. */

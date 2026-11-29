@@ -122,6 +122,17 @@ class Inventory {
     }
 
     /**
+     * R63 (review round 28, finding 13): a feed sync (Warehouse::bulkSetStock()) locks its SKUs the way checkout does,
+     * through the same index and in the same order. Was: through the (warehouse_id, sku) key in feed order, so a checkout
+     * holding the sku index entry waited for the row the feed held, and the feed's stock sum waited for that index entry.
+     * @param list<string> $skus
+     */
+    public static function lockStockSkus(array $skus): void {
+        if (!Db::isMysql()) return;
+        self::lockSkus(array_values(array_unique(array_map('strval', $skus))));
+    }
+
+    /**
      * R59 (review round 24): after the stock rows, the product and variant rows of these SKUs are locked too, each table
      * in id order. Warehouse::syncProductStock() writes products.stock_updated_at and variants.stock line by line in cart
      * order, so two carts holding variants of the same products in reverse order (A-red, B-red / B-blue, A-blue) share

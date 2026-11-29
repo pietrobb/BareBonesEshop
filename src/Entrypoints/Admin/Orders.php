@@ -670,6 +670,8 @@ function handleRmaStatus(): void {
         } elseif ($status === 'refunded' && !Rma::settleAlreadyRefunded($id)) {
             $rma = Rma::byId($id);
             if (!$rma) throw new RuntimeException(I18n::t('admin.rma.not_found'));
+            // R63 (review round 28, finding 13): an older form or a direct POST gets the page's message (was: "no source invoice").
+            if (!($source = InvoiceService::byOrderId((int)$rma['order_id']))) throw new RuntimeException(I18n::t('admin.rma.invoice_pending'));
             // R49 (finding 3): money returned outside this return is named, then counted: it closes the return without payout
             // when it covers it, else the credit and refund are less it. R51: a refund still in flight waits until booked.
             if (Rma::refundInFlight((int)$rma['order_id'])) throw new RuntimeException(I18n::t('admin.rma.refund_in_flight'));
@@ -681,8 +683,6 @@ function handleRmaStatus(): void {
             if ($outside > 0 && !in_array($outsideChoice, ['deduct', 'keep'], true)) {
                 throw new RuntimeException(I18n::format('admin.rma.refunded_outside', ['amount' => I18n::price($outside, (string)(Orders::byId((int)$rma['order_id'])['currency'] ?? 'eur'))]));
             }
-            $source = InvoiceService::byOrderId((int)$rma['order_id']);
-            if (!$source) throw new RuntimeException(I18n::t('admin.rma.no_source_invoice'));
             $quantities = InvoiceService::creditableQuantities($id);
             if (!$quantities) throw new LogicException(I18n::t('admin.rma.nothing_to_credit'));
             if ($outside > 0 && !$keepOutside && InvoiceService::rmaCreditOwed((int)$source['id'], $id, $quantities, $outside)[1] === 0) {
@@ -696,7 +696,7 @@ function handleRmaStatus(): void {
             if (trim((string)(Orders::byId((int)$rma['order_id'])['payment_id'] ?? '')) === '' && Rma::completeRefund((int)$credit['refund_id'], 'manual-admin')) {
                 $byHand = (int)(Rma::refundById((int)$credit['refund_id'])['amount'] ?? 0);
                 PaymentService::mailManualItemRefund((int)$rma['order_id'], $byHand, (int)$credit['id']);
-                PaymentService::settleManualItemRefund((int)$rma['order_id'], $byHand, Security::adminUser());
+                PaymentService::settleManualItemRefund((int)$rma['order_id'], Security::adminUser());
             }
         } elseif ($status !== 'refunded' && !Rma::setStatus($id, $status)) {
             throw new LogicException(I18n::t('admin.rma.transition_refused'));

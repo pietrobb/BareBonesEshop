@@ -118,13 +118,14 @@ class Shipping {
         if ($text === '' || preg_match(self::DELIVERY_DAYS_PATTERN, $text) === 1) return $text;
         if (preg_match('/^([0-9]{1,3})(?:\s*[–-]\s*([0-9]{1,3}))?(?![0-9])\s*(.*)$/us', $text, $m) !== 1) return null;
         // R62 (review round 27, finding 6): the unit after the number decides ("24h" was 24 days, "2-3 weeks" 2-3 days):
-        // hours are rounded up to days, weeks are 7 days, months and other spans are not taken.
+        // hours are rounded up to days, weeks are 7 days, months and other spans are not taken. R63 (review round 28,
+        // finding 6): "2 workdays", "1-2 Tg." and "1-2 tyg." (Polish weeks) are read too.
         $unit = mb_strtolower(trim($m[3]));
         $end = '(?![\p{L}])';
         $toDays = match (true) {
-            preg_match('/^(?:(?:w|wks?|weeks?|wochen?|hét|hete|semanas?)' . $end . '|týž|tyzd|týd|tyd|tydz|tygod|wo\.)/u', $unit) === 1 => static fn(int $n): int => $n * 7,
+            preg_match('/^(?:(?:w|wks?|weeks?|wochen?|hét|hete|semanas?)' . $end . '|týž|tyzd|týd|tyd|tydz|tyg|wo\.)/u', $unit) === 1 => static fn(int $n): int => $n * 7,
             preg_match('/^(?:h|hrs?|hours?|hod|hodin\p{L}*|hodín|std|stunden?|godz\p{L}*|óra\p{L}*|horas?)' . $end . '/u', $unit) === 1 => static fn(int $n): int => max(1, intdiv($n + 23, 24)),
-            preg_match('/^(?:d|days?|dn\p{L}*|dní|deň|den|tag\p{L}*|werktag\p{L}*|arbeitstag\p{L}*|nap\p{L}*|días?|dias?|working|business|pracovn\p{L}*|robocz\p{L}*|munkanap\p{L}*|hábiles?)' . $end . '/u', $unit) === 1,
+            preg_match('/^(?:d|days?|dn\p{L}*|dní|deň|den|tag\p{L}*|werktag\p{L}*|arbeitstag\p{L}*|nap\p{L}*|días?|dias?|tg|working|workdays?|business|pracovn\p{L}*|robocz\p{L}*|munkanap\p{L}*|hábiles?)' . $end . '/u', $unit) === 1,
             $unit === '' || preg_match('/^[(,.;:\/]/u', $unit) === 1 => static fn(int $n): int => $n,
             default => null,
         };
@@ -198,9 +199,12 @@ class Shipping {
             $methods[$key] = self::methodSettings($own, $zones);
             $days = self::normalizeDeliveryDays($methods[$key]['delivery_days']);
             if ($days !== $methods[$key]['delivery_days']) {
-                $kept = self::methodSettings($shipped, $zones)['delivery_days'];
-                $warnings[] = "{$key}: delivery days \"{$methods[$key]['delivery_days']}\" imported as \"" . ($days ?? $kept) . '" (Admin → Shipping takes a number or a range, e.g. 2-3)';
-                $methods[$key]['delivery_days'] = $days ?? $kept;
+                // R63 (review round 28, finding 6): a unit it cannot read says so and checkout shows no delivery time (was:
+                // "imported as" shipping.json's days, which checkout then promised for "1 month").
+                $warnings[] = $days !== null
+                    ? "{$key}: delivery days \"{$methods[$key]['delivery_days']}\" imported as \"{$days}\" (Admin → Shipping takes a number or a range, e.g. 2-3)"
+                    : "{$key}: delivery days \"{$methods[$key]['delivery_days']}\" NOT imported: no number of days, hours or weeks in it; checkout shows no delivery time until you set the days in Admin → Shipping";
+                $methods[$key]['delivery_days'] = $days ?? '';
             }
             foreach (array_keys((array)($own['rates'] ?? [])) as $zone) {
                 if (!in_array((string)$zone, $zones, true)) $warnings[] = "{$key}: the price for zone {$zone} is not imported (shipping.json has no such zone for these methods)";

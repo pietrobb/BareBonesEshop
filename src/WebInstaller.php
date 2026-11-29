@@ -96,7 +96,7 @@ final class WebInstaller
         $hostName = strtolower((string)preg_replace('/:\d+$/', '', $host));
         $base = rtrim(str_replace('\\', '/', dirname((string)($server['SCRIPT_NAME'] ?? '/install.php'))), '/');
         $paths = [self::PROBE_FILE];
-        foreach (glob($root . '/demo/*/dist/*.json') ?: [] as $manifest) $paths[] = substr(str_replace('\\', '/', $manifest), strlen(str_replace('\\', '/', $root)) + 1);
+        foreach (glob(PathPattern::quote($root) . '/demo/*/dist/*.json') ?: [] as $manifest) $paths[] = substr(str_replace('\\', '/', $manifest), strlen(str_replace('\\', '/', $root)) + 1);
         $context = stream_context_create(['ssl' => ['verify_peer' => false, 'verify_peer_name' => false, 'peer_name' => $hostName]]);
         // SERVER_PORT is the port the client used: behind a port mapping or proxy the server itself listens on another one.
         $endpoint = self::ownEndpoint($server, $https, $timeout, $context);
@@ -204,7 +204,7 @@ final class WebInstaller
      */
     public static function starter(string $root): ?array
     {
-        foreach (glob($root . '/demo/*/dist/starter.json') ?: [] as $file) {
+        foreach (glob(PathPattern::quote($root) . '/demo/*/dist/starter.json') ?: [] as $file) {
             $manifest = json_decode((string)file_get_contents($file), true);
             if (!is_array($manifest)) continue;
             $dir = dirname($file);

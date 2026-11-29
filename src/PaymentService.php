@@ -1543,13 +1543,16 @@ class PaymentService {
      * nothing left to refund). No money row: the item refund holds that money (offLedgerCredits()).
      * R62 (review round 27, finding 5): the timeline row names the refund paid by hand ($amount, shown in place of the
      * row's 0) and the admin who recorded it (was: 0,00 € by "admin").
+     * R63 (review round 28, finding 4): all the item refunds paid by hand, not only the last (two returns of 176,76 € and
+     * 290,38 € showed 290,38 €).
      */
-    public static function settleManualItemRefund(int $orderId, int $amount = 0, string $actor = ''): void {
-        $moved = self::withLockedOrder($orderId, static function (array $order) use ($orderId, $amount, $actor): bool {
+    public static function settleManualItemRefund(int $orderId, string $actor = ''): void {
+        $moved = self::withLockedOrder($orderId, static function (array $order) use ($orderId, $actor): bool {
             if (!in_array((string)($order['payment_status'] ?? ''), ['paid', 'partially_refunded'], true)) return false;
-            if (self::refundedAmount($orderId) + self::offLedgerCredits($order) < (int)$order['total']) return false;
+            $byHand = self::offLedgerCredits($order);
+            if (self::refundedAmount($orderId) + $byHand < (int)$order['total']) return false;
             return self::applyTransition($order, 'refunded', 'refund.manual_item_completed', 0, 'manual_item_refunded_' . $orderId,
-                ['actor' => $actor !== '' ? $actor : 'admin'] + ($amount > 0 ? ['refunded_by_hand' => $amount] : []));
+                ['actor' => $actor !== '' ? $actor : 'admin'] + ($byHand > 0 ? ['refunded_by_hand' => $byHand] : []));
         });
         if ($moved) self::closeRefundedOrder($orderId, 'Returns refunded by hand');
     }

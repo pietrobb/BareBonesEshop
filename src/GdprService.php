@@ -118,6 +118,8 @@ class GdprService {
     /** @var ?string Cached salt (loaded once per request) */
     private static ?string $cachedSalt = null;
 
+    private static bool $pendingLogged = false;
+
     /**
      * Hash PII (email or IP) with persistent salt for de-identified audit trails.
      * Returns hex SHA-256. Same input always produces same output (preserves dedup).
@@ -133,6 +135,21 @@ class GdprService {
         if ($value === '') return '';
         $salt = self::salt();
         return hash('sha256', $salt . '|' . $value);
+    }
+
+    /**
+     * R63 (review round 28, finding 2): hashPii() for records that only log a hash (cookie and checkout consents, the GDPR
+     * audit trail), or null while a restore holds the salt aside: the record is kept without it. Was: the exception
+     * reached the shopper (cookie banner, account preferences and checkout with a consent answered 500).
+     */
+    public static function hashPiiOrNull(string $value): ?string {
+        try {
+            return self::hashPii($value);
+        } catch (GdprSaltPending $e) {
+            if (!self::$pendingLogged) Logger::phpLog('GDPR: ' . $e->getMessage() . ' Consent and audit records are kept without their hash meanwhile.');
+            self::$pendingLogged = true;
+            return null;
+        }
     }
 
     /** Returns the persistent GDPR hash salt (autogenerates on first call). */
@@ -202,17 +219,29 @@ class GdprService {
                     'GDPR salt file is unsafe, empty or corrupt. Restore it from backup; regeneration breaks existing hash matches.'
                 );
             }
+            // R63: the salt was moved in; a restore's note that it was set aside is done.
+            if (RestoreRecovery::pendingCopy($saltFile) !== null) @unlink($saltFile . RestoreRecovery::PENDING_SUFFIX);
             return $stored;
         }
 
         // R62 (review round 27, finding 9): a restore onto a new server sets the backup's salt aside; a fresh one made here
         // would never match the pseudonyms of the restored records, and the copy moved in later would orphan every hash
         // made meanwhile. Refused until the copy is moved in (or deleted to start a new salt on purpose).
-        $aside = RestoreRecovery::asideCopies(RestoreRecovery::directory($cfg, dirname(__DIR__)), basename($saltFile))[0] ?? null;
+        // R63 (review round 28, finding 3): also when the restore ran as another user, whose 0700 recovery directories this
+        // user cannot list: it named the copy in <gdpr_salt>.pending, and an unlistable recovery directory is not taken as empty.
+        $recovery = RestoreRecovery::directory($cfg, dirname(__DIR__));
+        $aside = RestoreRecovery::asideCopies($recovery, basename($saltFile))[0] ?? RestoreRecovery::pendingCopy($saltFile);
         if ($aside !== null) {
-            throw new RuntimeException("GDPR salt file {$saltFile} is missing and a restore set the backup's salt aside at {$aside}:"
-                . " move it into place (mv {$aside} {$saltFile}) before the shop hashes personal data. A new salt would not match the"
-                . ' restored records; delete the copy only to start one on purpose.');
+            throw new GdprSaltPending("GDPR salt file {$saltFile} is missing and a restore set the backup's salt aside at {$aside}:"
+                . " move it into place (mv {$aside} {$saltFile}, then delete {$saltFile}" . RestoreRecovery::PENDING_SUFFIX . ' if it is there)'
+                . ' before the shop hashes personal data. A new salt would not match the restored records; delete the copy (and the'
+                . ' .pending file) only to start one on purpose.');
+        }
+        $closed = RestoreRecovery::unlistable($recovery);
+        if ($closed !== null) {
+            throw new GdprSaltPending("GDPR salt file {$saltFile} is missing and this user cannot list {$closed}, where a restore sets the"
+                . " backup's salt aside: move the copy into place if a restore left one there (mv <copy> {$saltFile}, readable by"
+                . ' the web server user), or make the directory readable to this user. A new salt would not match restored records.');
         }
 
         $new = bin2hex(random_bytes(32));
@@ -252,8 +281,9 @@ class GdprService {
         $email = (string)($params['email'] ?? '');
         $ip    = (string)($params['ip']    ?? '');
 
-        $emailHash = $email !== '' ? self::hashPii(strtolower($email)) : null;
-        $ipHash    = $ip    !== '' ? self::hashPii($ip)                : null;
+        // R63: without the hash while a restore holds the salt aside (an erasure checks the salt before it starts).
+        $emailHash = $email !== '' ? self::hashPiiOrNull(strtolower($email)) : null;
+        $ipHash    = $ip    !== '' ? self::hashPiiOrNull($ip)                : null;
 
         $payload = $params['payload'] ?? null;
         $payloadHash = null;
@@ -300,7 +330,7 @@ class GdprService {
         }
 
         $ip = (string)($params['ip'] ?? '');
-        $ipHash = $ip !== '' ? self::hashPii($ip) : null;
+        $ipHash = $ip !== '' ? self::hashPiiOrNull($ip) : null;
 
         $db = Db::get();
         $stmt = self::prepare($db, "
@@ -541,6 +571,8 @@ class GdprService {
      * Logs gdpr_events row with action='erase'.
      */
     public static function anonymizeCustomer(int $customerId, string $actor = 'self'): array {
+        // R63: an erasure hashes what it keeps and is found again by that hash; it waits for a salt a restore set aside.
+        self::salt();
         $db = Db::get();
         $stmt = self::prepare($db, "SELECT * FROM customers WHERE id = ? AND store_id = ?");
         $stmt->execute([$customerId, StoreContext::current()->id()]);
@@ -605,6 +637,7 @@ class GdprService {
      * The merchant verifies the requester's identity before calling this.
      */
     public static function anonymizeGuest(string $email, string $actor): array {
+        self::salt();
         $db = Db::get();
         $ownership = self::guestOwnership($db, $email);
         $email = (string)$ownership[':owner_email'];
@@ -700,8 +733,12 @@ class GdprService {
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) return null;
         $db = Db::get();
         $store = StoreContext::current()->id();
+        // R63 (review round 28, finding 2): while a restore holds the salt aside the erasure cannot be matched; the customer page
+        // shows the guest (an erasure then refuses with the reason). Was: the page answered 500.
+        $hash = self::hashPiiOrNull(strtolower($email));
+        if ($hash === null) return null;
         $stmt = self::prepare($db, "SELECT MAX(created_at) FROM gdpr_events WHERE store_id = ? AND action = 'erase' AND customer_id IS NULL AND email_hash = ?");
-        $stmt->execute([$store, self::hashPii(strtolower($email))]);
+        $stmt->execute([$store, $hash]);
         $erasedAt = $stmt->fetchColumn();
         if ($erasedAt === false || $erasedAt === null) return null;
         $stmt = self::prepare($db, "SELECT COUNT(*) FROM orders WHERE store_id = ? AND customer_id IS NULL AND LOWER(customer_email) = LOWER(?) AND created_at > ?");

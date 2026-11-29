@@ -29,6 +29,24 @@ final class BoundedDns
     }
 
     /**
+     * R63 (review round 28, finding 7): why this PHP cannot look a name up at all (open_basedir hiding resolv.conf, socket
+     * or DNS functions in disable_functions, common on shared hosting), null when it can. resolve() then always answers
+     * null, which is not "no time left": saving again does not help.
+     */
+    public static function unavailable(): ?string
+    {
+        if (self::$nameservers !== null) return null;
+        if (PHP_OS_FAMILY === 'Windows') {
+            return function_exists('dns_get_record') && function_exists('gethostbynamel') ? null : 'disable_functions turns off dns_get_record/gethostbynamel';
+        }
+        if (self::resolvConf() === null) {
+            return ini_get('open_basedir') ? 'open_basedir hides /etc/resolv.conf' : '/etc/resolv.conf cannot be read';
+        }
+        $off = array_values(array_filter(self::SOCKET_FUNCTIONS, static fn(string $f): bool => !function_exists($f)));
+        return $off === [] ? null : 'disable_functions turns off ' . implode('/', $off);
+    }
+
+    /**
      * @return list<string>|null  the addresses ([] when the name has none), null when no name server answered by $deadline
      *                           (microtime(true))
      */

@@ -178,6 +178,24 @@ class ApiV1 {
      * @return array{status:int,body:array}
      */
     private static function idempotentWrite(array $client, string $key, string $method, string $path, array $body, callable $work): array {
+        // R63 (review round 28, finding 13): MySQL rolled the whole transaction back as a deadlock victim, the key claim
+        // with it: the request runs again, as a checkout does (was: a 409 "retry the request" for an order status change).
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                return self::idempotentWriteOnce($client, $key, $method, $path, $body, $work);
+            } catch (PDOException $e) {
+                if (!Db::deadlocked($e)) throw $e;
+                if ($attempt >= 3) {
+                    Logger::phpLog('API v1 deadlock after ' . $attempt . ' attempts: ' . $e->getMessage());
+                    return self::error(409, 'conflict', 'The change conflicted with a concurrent update; retry the request');
+                }
+                usleep(random_int(5_000, 40_000) * $attempt);
+            }
+        }
+    }
+
+    /** @return array{status:int,body:array} */
+    private static function idempotentWriteOnce(array $client, string $key, string $method, string $path, array $body, callable $work): array {
         $hash = ApiAuth::requestHash($method, $path, $body);
         $db = Db::get();
         $db->beginTransaction();
@@ -713,6 +731,7 @@ class ApiV1 {
      * @return array{status:int,body:array,store:false}
      */
     private static function conflict(string $code, Throwable $e): array {
+        if (Db::deadlocked($e)) throw $e; // idempotentWrite() runs the request again
         if ($e instanceof PDOException) {
             Logger::phpLog('API v1 ' . $code . ': ' . $e->getMessage());
             return self::error(409, $code, 'The change conflicted with a concurrent update; retry the request') + ['store' => false];

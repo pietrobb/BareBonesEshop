@@ -42,8 +42,9 @@ try {
     $r61sEdited['methods']['standard']['delivery_days'] = '2-3 working days';
     $r61sEdited['methods']['express']['delivery_days'] = 'next day';
     $r61sDays = Shipping::importSettings($r61sEdited, $r61sFile);
-    assert_equals(['2-3', '1-2'], [$r61sDays['methods']['standard']['delivery_days'], $r61sDays['methods']['express']['delivery_days']],
-        'R61 import: "2-3 working days" is imported as 2-3; a text without a number keeps the shipped days (was: the text, refused by every save)');
+    // R63 (finding 6): a text without a number leaves no delivery time, not the shipped days it did not say.
+    assert_equals(['2-3', ''], [$r61sDays['methods']['standard']['delivery_days'], $r61sDays['methods']['express']['delivery_days']],
+        'R61 import: "2-3 working days" is imported as 2-3; a text without a number shows no days (was: the text, refused by every save)');
     assert_true(count($r61sDays['warnings']) === 2 && str_contains(implode(' ', $r61sDays['warnings']), 'delivery days'),
         'R61 import: both changed delivery days are reported');
     foreach ($r61sDays['methods'] as $r61sMethod) {

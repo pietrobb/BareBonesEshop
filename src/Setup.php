@@ -976,11 +976,31 @@ class Setup
         }
         // R62 (review round 27, finding 9): a restore onto a new server set the backup's stores.json, GDPR salt, shipping
         // or e-mail settings aside and the shop has none of its own; nothing said so, and the shop ran on the example stores.
+        // R63 (review round 28, findings 2, 3 and 11): a fail naming what each missing copy stops (was: a warning), also the
+        // salt of a restore run as another user (its .pending note, or a recovery directory this user cannot list) and the
+        // legal texts and jobs set aside (was: one-file sources only).
+        $saltLive = (string)(BackupService::defaultFileSources($config, $root)['gdpr_salt'] ?? '');
+        if ($saltLive !== '' && !isset($asideMissing['gdpr_salt']) && trim((string)($config['gdpr_hash_salt'] ?? '')) === ''
+            && !file_exists($saltLive) && !is_link($saltLive)) {
+            $saltCopy = RestoreRecovery::pendingCopy($saltLive);
+            $closed = $saltCopy === null ? RestoreRecovery::unlistable($recoveryDir) : null;
+            if ($saltCopy !== null || $closed !== null) $asideMissing['gdpr_salt'] = ['copy' => $saltCopy ?? $closed . '/...', 'live' => $saltLive];
+        }
         if ($asideMissing !== []) {
-            $add('warn', 'backup.set_aside', 'A restore set aside ' . count($asideMissing) . ' file(s) of the backup the shop does not have: '
-                . implode(', ', array_map(static fn(array $c): string => $c['copy'] . ' -> ' . $c['live'], $asideMissing)) . '.',
-                'Check where the backup came from, then move each copy you recognise into place (mv <copy> <live path>). Until the GDPR salt'
-                . ' is moved in, the shop refuses to hash personal data rather than start a new salt that would not match the restored records.');
+            $impact = [
+                'gdpr_salt' => 'GDPR salt: consents and the GDPR audit trail are recorded without their hash and erasures are refused',
+                'stores' => 'stores.json: the shop runs on the example stores (seller, IBAN, legal data)',
+                'shipping' => 'shipping settings: Admin → Shipping shows the defaults',
+                'mail' => 'e-mail settings: e-mails are logged, not sent',
+                'legal' => 'legal texts: the shop shows the template terms and privacy policy',
+                'jobs' => 'jobs: their e-mails, invoices and refunds are not run',
+            ];
+            $add('fail', 'backup.set_aside', 'A restore set aside ' . count($asideMissing) . ' item(s) of the backup the shop does not have: '
+                . implode(', ', array_map(static fn(array $c): string => $c['copy'] . (isset($c['files']) ? ' (' . $c['files'] . ' file(s))' : '') . ' -> ' . $c['live'], $asideMissing))
+                . '. Until they are moved in: ' . implode('; ', array_intersect_key($impact, $asideMissing)) . '.',
+                'Check where the backup came from, then move each copy you recognise into place, readable by the web server user (mv <copy>'
+                . ' <live path>; a directory\'s files into the live directory, a job only if it has not run since), and delete'
+                . ' <live path>.pending if a restore left one. The shop does not start a new GDPR salt meanwhile: it would not match the restored records.');
         }
         $backupPath = $root . '/config/backup.json';
         $backup = is_file($backupPath) ? json_decode((string)file_get_contents($backupPath), true) : null;

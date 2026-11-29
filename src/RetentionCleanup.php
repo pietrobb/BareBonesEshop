@@ -90,7 +90,7 @@ final class RetentionCleanup
             $stateDir = (string)($cfg['jobs_dir'] ?? '') . '/' . $state;
             if (($cfg['jobs_dir'] ?? '') === '' || !is_dir($stateDir)) continue;
             $fileCutoff = $now - $days * 86400;
-            foreach (glob($stateDir . '/*.json') ?: [] as $file) {
+            foreach (glob(PathPattern::quote($stateDir) . '/*.json') ?: [] as $file) {
                 if (filemtime($file) < $fileCutoff && @unlink($file)) $deleted['job_files']++;
             }
         }

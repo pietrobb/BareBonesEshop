@@ -165,7 +165,7 @@ class I18n {
      * @return list<string>
      */
     public static function shippedLocales(): array {
-        $locales = array_map(static fn(string $file): string => basename($file, '.php'), glob(dirname(__DIR__) . '/lang/*.php') ?: []);
+        $locales = array_map(static fn(string $file): string => basename($file, '.php'), glob(PathPattern::quote(dirname(__DIR__)) . '/lang/*.php') ?: []);
         $locales = array_values(array_filter($locales, static fn(string $locale): bool => preg_match('/^[a-z]{2}$/', $locale) === 1));
         sort($locales);
         return $locales;

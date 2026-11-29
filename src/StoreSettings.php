@@ -372,8 +372,9 @@ final class StoreSettings {
             });
         }
         $warnings = [];
-        foreach (['unreachable' => 'admin.stores.domains_unreachable', 'private' => 'admin.stores.domains_private', 'untested' => 'admin.stores.domains_untested'] as $kind => $key) {
-            if ($probe[$kind] !== []) $warnings[] = I18n::format($key, ['domains' => implode(', ', $probe[$kind])]);
+        foreach (['unreachable' => 'admin.stores.domains_unreachable', 'private' => 'admin.stores.domains_private', 'untested' => 'admin.stores.domains_untested',
+            'no_dns' => 'admin.stores.domains_no_dns'] as $kind => $key) {
+            if ($probe[$kind] !== []) $warnings[] = I18n::format($key, ['domains' => implode(', ', $probe[$kind]), 'reason' => $probe['no_dns_reason']]);
         }
         return ['ok' => true, 'errors' => [], 'warning' => implode(' ', $warnings)];
     }
@@ -386,12 +387,16 @@ final class StoreSettings {
      * 127.0.0.1.nip.io) is not asked (the request reached the server's own or the cloud metadata address); the address
      * checked is the one asked. The domains left at the deadline are 'untested': the next save tests them.
      * @param list<string> $domains
-     * @return array{unreachable: list<string>, private: list<string>, untested: list<string>}
+     * R63 (review round 28, finding 7): a server that cannot look names up at all (open_basedir, disable_functions) puts
+     * them in 'no_dns' with the reason, not in 'untested' ("save again", which never helped there).
+     * @return array{unreachable: list<string>, private: list<string>, untested: list<string>, no_dns: list<string>, no_dns_reason: string}
      */
     private static function probeDomains(array $domains): array {
-        $probe = ['unreachable' => [], 'private' => [], 'untested' => []];
+        $probe = ['unreachable' => [], 'private' => [], 'untested' => [], 'no_dns' => [], 'no_dns_reason' => ''];
         $appUrl = Security::configuredAppUrl();
         if ($appUrl === null || strtolower((string)parse_url($appUrl, PHP_URL_SCHEME)) !== 'https') return $probe;
+        $reason = self::$resolver === null ? BoundedDns::unavailable() : null;
+        if ($reason !== null) return ['no_dns' => $domains, 'no_dns_reason' => $reason] + $probe;
         $port = (int)(parse_url($appUrl, PHP_URL_PORT) ?: 443);
         $deadline = microtime(true) + self::PROBE_SECONDS;
         foreach ($domains as $domain) {

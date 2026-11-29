@@ -198,6 +198,11 @@ class Warehouse {
         try {
             // Locked on MySQL so a concurrent reservation cannot slip in between this read and the write.
             $reservedStmt = $db->prepare('SELECT reserved FROM warehouse_stock WHERE warehouse_id = :wh AND sku = :sku' . (Db::isMysql() ? ' FOR UPDATE' : ''));
+            // R63 (review round 28, finding 13): all rows locked up front as checkout locks them, then written in SKU order.
+            // Was: locked one by one in feed order through the (warehouse_id, sku) key, and checkouts of the same SKUs
+            // deadlocked with the feed (up to a third of them failed after three tries against a feed listed in reverse).
+            ksort($stockMap, SORT_STRING);
+            Inventory::lockStockSkus(array_map('strval', array_keys($stockMap)));
             foreach ($stockMap as $sku => $qty) {
                 $sku = (string)$sku;
                 if (trim($sku) === '' || filter_var($qty, FILTER_VALIDATE_INT) === false || (int)$qty < 0) {
