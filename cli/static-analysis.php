@@ -259,6 +259,7 @@ $architectureBudgets = [
     'src/Entrypoints/Admin/OrderOperations.php' => ['lines' => 91, 'functions' => 5, 'max_function_lines' => 32, 'coupling' => 11],
     // R65: the order's downloads card and "Deliver e-book" by hand (moved out of Orders.php, which is at its budget).
     'src/Entrypoints/Admin/OrderDigital.php' => ['lines' => 52, 'functions' => 2, 'max_function_lines' => 34, 'coupling' => 4],
+    'src/Entrypoints/Admin/RefundPayout.php' => ['lines' => 64, 'functions' => 3, 'max_function_lines' => 33, 'coupling' => 5],
     // +1 coupling R50: Promotions lists the pricing.json cart rules that apply in checkout (Pricing::activeCartRules).
     // +1 coupling R50 (setup): the promotion and price-list forms name and post their target store (AdminStoreScope::targetField).
     'src/Entrypoints/Admin/PricingRules.php' => ['lines' => 235, 'functions' => 7, 'max_function_lines' => 115, 'coupling' => 7],
@@ -322,7 +323,7 @@ $architectureBudgets = [
     // +1 coupling: Str::normalizeEmail is the one e-mail normalisation shared with Customers and Pricing.
     // +2 coupling: DigitalDelivery issues the downloads page's links; StoreContext limits the profile languages to the store's.
     // +8 lines, +1 coupling R10 UX3: the order detail's "Pay" button starts a payment for the unpaid order (PaymentLink).
-    /* R14 #1: the verification link verifies only with the account's sign-in (+6); R17: registering a taken address reads like a new account (+7); R18: no sign-in before the e-mail is verified, even timing (+10, +1 coupling); R54: a verification mail only logged says so (+1); R64: StorefrontCrashGuard (+1) */ 'src/Entrypoints/Storefront/Account.php' => ['lines' => 483, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 18],
+    /* R14 #1: the verification link verifies only with the account's sign-in (+6); R17: registering a taken address reads like a new account (+7); R18: no sign-in before the e-mail is verified, even timing (+10, +1 coupling); R54: a verification mail only logged says so (+1); R64: StorefrontCrashGuard (+1); R65: the return form's IBAN (+1) */ 'src/Entrypoints/Storefront/Account.php' => ['lines' => 484, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 18],
     // +2 lines: round-4 merge (canonical category links + trailing-slash/past-last-page 404).
     'src/Entrypoints/Storefront/CatalogPages.php' => ['lines' => 137, 'functions' => 10, 'max_function_lines' => 60, /* category page: bounded spec/subcat filter parsing; +1 coupling R8: legal pages render through ConsumerNotice, shared with the confirmation attachment */ 'coupling' => 9],
     // +2 functions: pending-payment page and the gateway cancel page (P0 2026-10-13 checkout redirect).

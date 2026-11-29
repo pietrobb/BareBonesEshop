@@ -49,9 +49,11 @@ class Rma {
      * @param array    $items      [order_item_id => qty, ...] map of lines to return.
      * @return array [success, rma_id|null, error|null]. Errors are stable strings:
      *               invalid_order, order_not_returnable, not_owner, return_window_closed,
-     *               reason_required, no_items, rma_exists.
+     *               reason_required, no_items, rma_exists, iban_required, iban_invalid.
+     * @param ?string  $refundIban R65 (review round 25, medium 8): the customer's IBAN for the payout of an order paid
+     *               back by hand (ManualRefundPayout); null when the form did not ask for it (a shop's older theme copy).
      */
-    public static function create(int $orderId, ?int $customerId, string $reason, array $items): array {
+    public static function create(int $orderId, ?int $customerId, string $reason, array $items, ?string $refundIban = null): array {
         if ($orderId <= 0) {
             return [false, null, 'invalid_order'];
         }
@@ -77,6 +79,9 @@ class Rma {
         if ($reason === '') {
             return [false, null, 'reason_required'];
         }
+        $iban = ManualRefundPayout::normalizeIban((string)$refundIban);
+        if ($iban !== '' && !BankTransferInstructions::validIban($iban)) return [false, null, 'iban_invalid'];
+        if ($iban === '' && $refundIban !== null && ManualRefundPayout::paidBackByHand($order)) return [false, null, 'iban_required'];
         // Multiple partial RMAs may be open at once. Quantity is reserved by all
         // non-rejected requests so concurrent requests cannot over-claim a line:
         // the claimed quantities are read and the new claim written in one transaction,
@@ -103,10 +108,10 @@ class Rma {
 
             $ins = $db->prepare(
                 "INSERT INTO rma_requests
-                    (store_id, rma_number, order_id, customer_id, status, reason)
-                 VALUES (?, ?, ?, ?, 'requested', ?)"
+                    (store_id, rma_number, order_id, customer_id, status, reason, refund_iban)
+                 VALUES (?, ?, ?, ?, 'requested', ?, ?)"
             );
-            $ins->execute([StoreContext::current()->id(), $rmaNumber, $orderId, $customerId ?: null, $reason]);
+            $ins->execute([StoreContext::current()->id(), $rmaNumber, $orderId, $customerId ?: null, $reason, $iban !== '' ? $iban : null]);
             $rmaId = (int)$db->lastInsertId();
 
             $itemIns = $db->prepare(

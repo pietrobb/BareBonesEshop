@@ -173,9 +173,9 @@ try {
     $r34rDropQueue();
     $o5 = $r34rOrder('R34R-5', '');
     $i5 = $r34rItemRefund($o5, 'r34r-5-item');
-    $first = Rma::completeRefund($i5['id'], 'manual-admin');
-    if ($first) PaymentService::mailManualItemRefund($o5, $i5['amount'], $i5['credit_note']);
-    $second = Rma::completeRefund($i5['id'], 'manual-admin');
+    // R65 (review round 25, medium 8): on the payout the admin confirms (was: at once on "Refunded").
+    $first = ManualRefundPayout::confirm($o5, $i5['id'], 'r34r-admin', 'R34R sent');
+    $second = ManualRefundPayout::confirm($o5, $i5['id'], 'r34r-admin', 'R34R sent again');
     $mails = array_values(array_filter($r34rQueued('email_send'), static fn(array $p): bool => ($p['template'] ?? '') === 'refund_issued' && (int)($p['order_id'] ?? 0) === $o5));
     assert_equals([true, false, 1, $i5['amount'], 'r34r@example.test'],
         [$first, $second, count($mails), (int)($mails[0]['refund_amount'] ?? 0), (string)($mails[0]['to'] ?? '')],
@@ -194,9 +194,8 @@ try {
     }
     assert_equals([1, [$i5['number'] . '.pdf']], [count($r34rMailer->sent), array_map(static fn(array $a): string => (string)($a['filename'] ?? ''), (array)($r34rMailer->sent[0]['attachments'] ?? []))],
         'R60 refunds: the mail of an item refund paid back by hand carries its credit note');
-    assert_true(str_contains($r34rHandler, "Rma::completeRefund((int)\$credit['refund_id'], 'manual-admin')) {")
-        && str_contains($r34rHandler, 'PaymentService::mailManualItemRefund('),
-        'R34 refunds: the admin "refunded" of a return without a payment id sends that mail');
+    assert_true(str_contains((string)file_get_contents(TEST_CLI_DIR . '/../src/Entrypoints/Admin/RefundPayout.php'), 'ManualRefundPayout::confirm('),
+        'R34 refunds: the admin\'s "Payout sent" of a return without a payment id sends that mail');
 } catch (Throwable $e) {
     assert_true(false, 'R34 refunds (' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine() . ')');
 } finally {

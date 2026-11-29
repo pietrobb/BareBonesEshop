@@ -281,9 +281,34 @@ try {
     $r49Paid = $r49Money($r49PartOrder);
     assert_true(($r['flash']['type'] ?? '') === 'ok' && $r49Paid === [1, 1, $r49Unit - 500, $r49Unit - 500]
         && (int)$a071Read("SELECT COALESCE(SUM(cni.quantity), 0) FROM credit_note_items cni JOIN order_refunds r ON r.id = cni.refund_id WHERE r.rma_id = ?", [$r49PartRma]) === 1
-        && $a071Read('SELECT status FROM rma_requests WHERE id = ?', [$r49PartRma]) === 'refunded',
+        && $a071Read('SELECT status FROM rma_requests WHERE id = ?', [$r49PartRma]) === 'received',
         $a071Label("R49 RMA partial: 5 € outside + the credit and refund of the unit less 5 € = one unit back (was: the unit again on top or nothing; got " . json_encode($r49Paid) . ')', $r));
     assert_equals(0, Rma::refundedOutsideReturns($r49PartOrder), 'R49 RMA partial: the credited return used the 5 € up');
+
+    // R65 (review round 25, medium 8): the order is paid back by hand (bank transfer, no payment id). The refund awaits
+    // the payout the admin confirms: no "we sent back" e-mail, the payment stays paid until then. Was: completed and
+    // e-mailed at once, and the payment stayed "Paid" for good.
+    $r65mMails = static function (int $orderId) use ($a071Root): int {
+        $files = array_merge(glob($a071Root . '/jobs/*.json') ?: [], glob($a071Root . '/jobs/*/*.json') ?: []);
+        return count(array_filter($files, static fn(string $file): bool => str_contains($job = (string)file_get_contents($file), '"refund_issued"') && preg_match('/"order_id":\s*' . $orderId . '\b/', $job) === 1));
+    };
+    $r65mRefund = (int)$a071Read("SELECT id FROM order_refunds WHERE rma_id = ? AND status = 'pending'", [$r49PartRma]);
+    $r65mPage = $r49Page();
+    assert_true($r65mRefund > 0 && $a071Read('SELECT payment_status FROM orders WHERE id = ?', [$r49PartOrder]) === 'paid' && $r65mMails($r49PartOrder) === 0
+        && str_contains($r65mPage, 'data-rma-awaiting-payout'),
+        $a071Label('R65 manual refund: "Refunded" on a return paid back by hand leaves its refund awaiting payout — pending, no e-mail, payment paid, the list says so (was: completed and e-mailed at once)', $r));
+    $r65mConfirm = $r49Grants + ['__get' => ['id' => (string)$r49PartOrder], 'refund_id' => (string)$r65mRefund, 'note' => 'Sent to SK31 1200 0000 1987 4263 7541 ref 42'];
+    $r = $a071Run('direct', 'manager', 'order', 'handleOrderRefundPayout', $r65mConfirm);
+    $r65mNote = (string)$a071Read("SELECT note FROM audit_log WHERE entity = 'order_refund' AND entity_id = ? ORDER BY id DESC LIMIT 1", [$r49PartOrder]);
+    assert_true(($r['flash']['type'] ?? '') === 'ok' && $a071Read('SELECT status FROM order_refunds WHERE id = ?', [$r65mRefund]) === 'succeeded'
+        && $a071Read('SELECT status FROM rma_requests WHERE id = ?', [$r49PartRma]) === 'refunded'
+        && $a071Read('SELECT payment_status FROM orders WHERE id = ?', [$r49PartOrder]) === 'partially_refunded' && $r65mMails($r49PartOrder) === 1
+        && str_contains($r65mNote, 'SK31 **** 7541') && !str_contains(str_replace(' ', '', $r65mNote), 'SK3112000000198742637541'),
+        $a071Label('R65 manual refund: "Payout sent" completes the refund, closes the return, moves the payment to partially refunded, e-mails the customer once and keeps the IBAN out of the audit log (note: ' . $r65mNote . ')', $r));
+    $r = $a071Run('direct', 'manager', 'order', 'handleOrderRefundPayout', $r65mConfirm);
+    assert_true(($r['flash']['type'] ?? '') === 'err' && $r65mMails($r49PartOrder) === 1, $a071Label('R65 manual refund: a second "Payout sent" changes nothing and mails nothing', $r));
+    $r = $a071Run('direct', 'viewer', 'order', 'handleOrderRefundPayout', ['__grants' => ['rma.manage']] + $r65mConfirm);
+    assert_true($a071Denied($r), $a071Label('R65 manual refund: "Payout sent" needs orders.refund', $r));
 
     // R51 (review round 21, open from R49): money refunded outside with its own credit note lowered what the invoice
     // has uncredited; "Refunded" capped the return's credit at that rest and then took the money off again.
@@ -299,7 +324,8 @@ try {
         "R51 RMA: both units back after 5 € refunded and credited outside: \"Refunded\" pays the goods less 5 € once (was: less 10 €)");
     $r = $a071Run('direct', 'manager', 'rma', 'handleRmaStatus', $r49Grants + ['rma_id' => (string)$r51Rma, 'status' => 'refunded', 'outside_refund' => 'deduct']);
     $r51Paid = (int)$a071Read('SELECT COALESCE(SUM(amount), 0) FROM order_refunds WHERE rma_id = ?', [$r51Rma]);
-    assert_true(($r['flash']['type'] ?? '') === 'ok' && $r51Paid === $r51Goods - 500 && $a071Read('SELECT status FROM rma_requests WHERE id = ?', [$r51Rma]) === 'refunded',
+    // R65: paid back by hand, the return's refund awaits its payout (the return stays received until then).
+    assert_true(($r['flash']['type'] ?? '') === 'ok' && $r51Paid === $r51Goods - 500 && $a071Read('SELECT status FROM rma_requests WHERE id = ?', [$r51Rma]) === 'received',
         $a071Label("R51 RMA: the return refunds the goods less the 5 € once (got {$r51Paid} of " . ($r51Goods - 500) . ')', $r));
 
     // R51 (open from R49): a refund still in flight is not money returned (it may fail); the return waits for it.

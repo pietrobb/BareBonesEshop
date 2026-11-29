@@ -363,7 +363,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($q > 0) $items[(int)$oiId] = $q;
             }
         }
-        [$ok, $rmaId, $err] = Rma::create($orderId, $cid, $reason, $items);
+        // R65 (review round 25, medium 8): the IBAN the form asks for an order paid back by hand (absent: an older theme copy).
+        [$ok, $rmaId, $err] = Rma::create($orderId, $cid, $reason, $items, isset($_POST['refund_iban']) ? Security::str($_POST['refund_iban']) : null);
         header('Location: ' . Template::storeUrl('/account.php?p=returns&msg=' . urlencode($ok ? 'ok' : (string)$err)));
         exit;
     }

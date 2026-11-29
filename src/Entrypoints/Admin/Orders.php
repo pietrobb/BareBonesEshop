@@ -3,6 +3,7 @@
 require_once __DIR__ . '/Shipments.php';
 require_once __DIR__ . '/ManualOrders.php';
 require_once __DIR__ . '/OrderDigital.php';
+require_once __DIR__ . '/RefundPayout.php';
 
 function pageSalesOverview(): void {
     Security::adminRequire('orders.view');
@@ -351,6 +352,8 @@ function pageOrder(): void {
         </div>
     </div>
 
+    <?php renderOrderRefundPayouts($order); // R65: returns' refunds awaiting their payout by hand (RefundPayout.php) ?>
+
     <div class="card">
         <h3><?= esc(I18n::t('admin.sales.items')) ?></h3>
         <table>
@@ -573,7 +576,7 @@ function pageRma(): void {
         <table>
             <tr><th>RMA</th><th><?= esc(I18n::t('admin.order.label')) ?></th><th><?= esc(I18n::t('admin.sales.items')) ?></th><th><?= esc(I18n::t('admin.rma.reason')) ?></th><th><?= esc(I18n::t('admin.th.status')) ?></th><th><?= esc(I18n::t('admin.common.action')) ?></th></tr>
             <?php foreach ($rmas as $r): ?>
-            <?php $items = Rma::items((int)$r['id']); ?>
+            <?php $items = Rma::items((int)$r['id']); $rowNext = ManualRefundPayout::awaitingForRma((int)$r['id']) > 0 ? [] : $next; // R65: awaiting payout ?>
             <tr>
                 <td><?= esc($r['rma_number']) ?><br><span class="muted"><?= esc(I18n::dateTime((string)$r['created_at'])) ?></span></td>
                 <td><?= esc($orderNos[(int)$r['order_id']] ?? ('#' . $r['order_id'])) ?></td>
@@ -585,9 +588,10 @@ function pageRma(): void {
                 <td><?= esc($r['reason']) ?></td>
                 <td><span class="badge badge-<?= esc($r['status']) ?>"><?= esc(adminCodeLabel('admin.rma.status.', (string)$r['status'])) ?></span></td>
                 <td style="white-space:nowrap">
-                    <?php [$outside, $due] = isset($next[$r['status']]['refunded']) ? Rma::owedAfterOutside((int)$r['id'], (int)$r['order_id']) : [0, 0]; ?>
+                    <?php renderRmaAwaitingPayout($r); ?>
+                    <?php [$outside, $due] = isset($rowNext[$r['status']]['refunded']) ? Rma::owedAfterOutside((int)$r['id'], (int)$r['order_id']) : [0, 0]; ?>
                     <?php $currency = (string)(Orders::byId((int)$r['order_id'])['currency'] ?? 'eur'); ?>
-                    <?php $invoicePending = isset($next[$r['status']]['refunded']) && !InvoiceService::byOrderId((int)$r['order_id']); // R62 (finding 13): no refund before the invoice (was: "Refunded in full: 0 Ft", refused) ?>
+                    <?php $invoicePending = isset($rowNext[$r['status']]['refunded']) && !InvoiceService::byOrderId((int)$r['order_id']); // R62 (finding 13): no refund before the invoice (was: "Refunded in full: 0 Ft", refused) ?>
                     <?php if ($invoicePending): ?><p class="muted" data-rma-invoice-pending style="white-space:normal;margin:0 0 4px"><?= esc(I18n::t('admin.rma.invoice_pending')) ?></p><?php endif; ?>
                     <?php if ($outside > 0 && !$invoicePending): ?>
                     <p class="muted" data-rma-refunded-outside data-rma-due="<?= (int)$due ?>" style="white-space:normal;margin:0 0 4px"><?= esc(I18n::format('admin.rma.refunded_outside_hint', ['amount' => I18n::price($outside, $currency), 'due' => I18n::price($due, $currency)])) ?></p>
@@ -611,7 +615,7 @@ function pageRma(): void {
                     </form>
                     <?php endif; ?>
                     <?php endif; ?>
-                    <?php foreach ($outside > 0 ? [] : array_diff_key($next[$r['status']] ?? [], $invoicePending ? ['refunded' => true] : []) as $to => $label): ?>
+                    <?php foreach ($outside > 0 ? [] : array_diff_key($rowNext[$r['status']] ?? [], $invoicePending ? ['refunded' => true] : []) as $to => $label): ?>
                     <form method="post" action="admin.php?p=rma&action=status" style="display:inline">
                         <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
                         <input type="hidden" name="rma_id" value="<?= (int)$r['id'] ?>">
@@ -682,10 +686,12 @@ function handleRmaStatus(): void {
             }
             // One key per attempt: a concurrent double submit shares it, a retry after a failed refund gets a new credit note.
             $credit = InvoiceService::credit((int)$source['id'], $id, $quantities, 'admin-credit-' . $id . '-' . InvoiceService::creditAttempts($id), $outside > 0 && !$keepOutside, $keepOutside);
-            if (trim((string)(Orders::byId((int)$rma['order_id'])['payment_id'] ?? '')) === '' && Rma::completeRefund((int)$credit['refund_id'], 'manual-admin')) {
-                $byHand = (int)(Rma::refundById((int)$credit['refund_id'])['amount'] ?? 0);
-                PaymentService::mailManualItemRefund((int)$rma['order_id'], $byHand, (int)$credit['id']);
-                PaymentService::settleManualItemRefund((int)$rma['order_id'], Security::adminUser());
+            // R65 (review round 25, medium 8): paid back by hand, the refund awaits the payout the admin confirms on the
+            // order page (RefundPayout.php); was: completed and e-mailed as sent at once.
+            if (ManualRefundPayout::paidBackByHand(Orders::byId((int)$rma['order_id']) ?? [])) {
+                setFlash('ok', I18n::format('admin.rma.payout_awaiting', ['id' => $id, 'amount' => I18n::price(-(int)$credit['total_gross'], (string)$credit['currency'])]));
+                header('Location: admin.php?p=order&id=' . (int)$rma['order_id']);
+                exit;
             }
         } elseif ($status !== 'refunded' && !Rma::setStatus($id, $status)) {
             throw new LogicException(I18n::t('admin.rma.transition_refused'));

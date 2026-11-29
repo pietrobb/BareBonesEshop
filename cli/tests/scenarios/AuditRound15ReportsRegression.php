@@ -37,8 +37,9 @@ if ($phase === 'setup') {
         $db->prepare("INSERT INTO products (id, store_id, category_id, sku, name, slug, price, stock, status) VALUES (?, 'default', ?, ?, ?, ?, 100, 0, 'active')")
             ->execute([$id, $category, $sku, $sku, strtolower($sku)]);
     }
-    $order = $db->prepare("INSERT INTO orders (order_number, status, payment_status, customer_name, customer_email, payment_method, subtotal, total, currency, store_id, created_at, is_synthetic)
-        VALUES (?, 'delivered', 'partially_refunded', 'R15R Buyer', 'r15r@example.test', 'card', ?, ?, ?, 'default', ?, 0)");
+    // A Stripe card payment has its payment id (R65: an order without one is paid back by hand, its item refunds off the ledger).
+    $order = $db->prepare("INSERT INTO orders (order_number, status, payment_status, customer_name, customer_email, payment_method, payment_id, subtotal, total, currency, store_id, created_at, is_synthetic)
+        VALUES (?, 'delivered', 'partially_refunded', 'R15R Buyer', 'r15r@example.test', 'card', 'pi_r15r', ?, ?, ?, 'default', ?, 0)");
     $item = $db->prepare("INSERT INTO order_items (order_id, product_id, variant_id, sku, name, quantity, unit_price, total) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
     $refund = $db->prepare("INSERT INTO payment_transactions (order_id, store_id, provider, status, amount, currency, idempotency_key, raw_response) VALUES (?, 'default', 'stripe', 'refund_succeeded', ?, ?, ?, '{}')");
     // A completed item refund: its credit note line names the order line it refunded.

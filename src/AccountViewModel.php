@@ -314,6 +314,8 @@ final class AccountViewModel
             $returnable[] = [
                 'id' => (int)$order['id'], 'number' => (string)$order['order_number'],
                 'date' => I18n::dateTime((string)$order['created_at'], false),
+                // R65 (review round 25, medium 8): paid back by hand, the return asks where to send the money.
+                'asks_iban' => ManualRefundPayout::paidBackByHand(Orders::byId((int)$order['id']) ?? ['payment_id' => '-']),
                 'items' => array_map(static fn(array $item): array => [
                     'id' => (int)$item['id'], 'name' => (string)$item['name'], 'maximum' => (int)$item['returnable_quantity'],
                 ], $items),
@@ -327,6 +329,8 @@ final class AccountViewModel
                 'text' => match ($message) {
                     'ok' => I18n::t('account.return_submitted'),
                     'return_window_closed' => I18n::t('account.return_window_closed'),
+                    'iban_required' => I18n::t('account.return_iban_required'),
+                    'iban_invalid' => I18n::t('account.return_iban_invalid'),
                     default => I18n::t('account.return_error') . ': ' . $message,
                 },
             ],

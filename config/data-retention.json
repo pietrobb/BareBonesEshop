@@ -88,9 +88,9 @@
       "ttl_days": 1826,
       "field": "created_at",
       "action": "scrub_pii",
-      "scrub_fields": ["reason", "admin_note"],
+      "scrub_fields": ["reason", "admin_note", "refund_iban"],
       "status_in": ["rejected", "refunded"],
-      "rationale": "Closed returns (RMA): the free-text reason and admin note can name the customer. After 5 years they are erased; the RMA number, order, lines and credit-note link stay for the accounting trail (the credit note itself is preserved). An open RMA is never touched. LAWYER TO REVIEW the period."
+      "rationale": "Closed returns (RMA): the free-text reason and admin note can name the customer, and the IBAN given for a refund paid back by hand is the customer's account. After 5 years they are erased; the RMA number, order, lines and credit-note link stay for the accounting trail (the credit note itself is preserved). An open RMA is never touched. LAWYER TO REVIEW the period."
     },
     "return_receipts_note": {
       "table": "return_receipts",

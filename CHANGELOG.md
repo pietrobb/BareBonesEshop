@@ -449,6 +449,12 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
 - **Migration** `20261124120000_sales_daily_changes_by_day` (review round 23): adds the index
   `sales_daily_changes (store_id, created_at, id)` and drops `idx_sales_daily_changes_store`, which is no longer read.
   It only touches the table of pending daily-sales changes (seconds, even with a large backlog).
+- **Migration** `20261129120000_rma_refund_iban` (review round 25): adds `rma_requests.refund_iban`, the IBAN a
+  customer gives on the return form of an order paid by bank transfer or cash on delivery. It logs a daily-sales change
+  for every such order with a completed item refund, so the sales reports take that money off once the worker rebuilds
+  those days. **Returns of these orders now wait for their payout:** "Refunded" issues the credit note and the refund
+  shows as awaiting payout on the order page, with the customer's IBAN; send the money and confirm it there. Only then
+  is the customer e-mailed and the payment marked partially refunded or refunded.
 - **Check the orders of stores added in Admin → Stores (review round 23, high V1).** Up to this release a store added
   there (`"legal": {"seller": "default"}`) charged VAT, chose the `shipping.json` home zone and pre-selected the buyer's
   country as a Slovak seller. Its invoices named your real seller, but at the Slovak rate (a Czech or German shop's
