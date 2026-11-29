@@ -109,7 +109,9 @@ try {
     @unlink($r8cFile . '.lock');
 }
 $r8cFeed = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/FeedImport.php');
-assert_true(preg_match('/\$db->commit\(\);\s*(?:\/\/[^\n]*\n\s*)*if \(\$importMode === self::MODE_UPSERT[^\n]*recountCategories/', $r8cFeed) === 1,
+// R65: each batch commits in Db::retryDeadlocks(); the recount follows the batch loop.
+assert_true(preg_match('/Db::retryDeadlocks\([^\n]*applyBatch[^\n]*\n[^\n]*cut_short[^\n]*\n\s*\}\n(?:[^\n]*\n){0,6}?\s*if \(\$importMode === self::MODE_UPSERT[^\n]*recountCategories/', $r8cFeed) === 1
+    && substr_count($r8cFeed, 'recountCategories') === 1,
     'R8 feed sync: the category recount runs after the feed transaction commits, not inside it');
 
 // Import of two products with the same name (so the same derived slug). MySQL's ON DUPLICATE KEY UPDATE fired on

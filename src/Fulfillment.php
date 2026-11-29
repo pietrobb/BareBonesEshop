@@ -156,61 +156,61 @@ class Fulfillment {
     /** Ship one planned fulfillment exactly once. */
     public static function ship(int $shipmentId, ?string $carrier = null, ?string $trackingNumber = null, ?string $trackingUrl = null): bool {
         [$carrier, $trackingNumber, $trackingUrl] = self::tracking($carrier, $trackingNumber, $trackingUrl);
-        $db = Db::get();
-        $own = !$db->inTransaction();
-        if ($own) $db->beginTransaction();
-        try {
-            // Ship and cancel of the same order are serialised on the order row (Orders::lockWithin()).
-            $orderStmt = $db->prepare('SELECT order_id FROM shipments WHERE id = :id AND store_id = :store');
-            $orderStmt->execute([':id' => $shipmentId, ':store' => StoreContext::current()->id()]);
-            $lockOrder = (int)$orderStmt->fetchColumn();
-            if ($lockOrder > 0) Orders::lockWithin($lockOrder);
-            $shipmentStmt = $db->prepare('SELECT * FROM shipments WHERE id = :id AND store_id = :store');
-            $shipmentStmt->execute([':id' => $shipmentId, ':store' => StoreContext::current()->id()]);
-            $shipment = $shipmentStmt->fetch(PDO::FETCH_ASSOC);
-            if (!$shipment) throw new RuntimeException("Shipment #{$shipmentId} not found");
-            $claim = $db->prepare("UPDATE shipments SET status = 'shipping', updated_at = " . Db::now() . "
-                WHERE id = :id AND status = 'planned'");
-            $claim->execute([':id' => $shipmentId]);
-            if ($claim->rowCount() === 0) {
-                if ($own) $db->rollBack();
-                return false;
-            }
+        // R65 (review round 25, M2): on its own it runs again after a deadlock, as checkout does.
+        return Db::retryDeadlocks(static fn(): bool => self::shipWithin($shipmentId, $carrier, $trackingNumber, $trackingUrl));
+    }
 
-            $items = $db->prepare('SELECT * FROM shipment_items WHERE shipment_id = :shipment AND status = :status ORDER BY id');
-            $items->execute([':shipment' => $shipmentId, ':status' => 'planned']);
-            $bySku = [];
-            foreach ($items->fetchAll(PDO::FETCH_ASSOC) as $item) {
-                $sku = (string)$item['sku'];
-                $bySku[$sku] = ($bySku[$sku] ?? 0) + (int)$item['quantity'];
-            }
-            if (!$bySku) throw new RuntimeException('Shipment has no planned items');
-            if ($shipment['warehouse_id'] !== null) {
-                foreach ($bySku as $sku => $quantity) {
-                    Warehouse::ship($sku, [
-                        'warehouse_id' => (int)$shipment['warehouse_id'],
-                        'qty' => $quantity,
-                    ], $shipmentId);
-                }
-            }
-            $db->prepare("UPDATE shipment_items SET status = 'shipped' WHERE shipment_id = :shipment AND status = 'planned'")
-                ->execute([':shipment' => $shipmentId]);
-            // The cash on delivery the parcel leaves with is recorded, so another parcel never collects it again (R11 H9).
-            $order = Db::hasColumn('shipments', 'cod_amount') ? Orders::byId((int)$shipment['order_id']) : null;
-            $cod = $order !== null ? ShippingService::parcelCodAmount($order, $shipmentId) : null;
-            $db->prepare("UPDATE shipments SET status = 'shipped', carrier = :carrier,
-                    tracking_number = :tracking, tracking_url = :url, shipped_at = " . Db::now() . ", updated_at = " . Db::now()
-                    . ($cod !== null ? ', cod_amount = COALESCE(cod_amount, :cod)' : '') . "
-                WHERE id = :id")
-                ->execute([':carrier' => $carrier, ':tracking' => $trackingNumber, ':url' => $trackingUrl, ':id' => $shipmentId]
-                    + ($cod !== null ? [':cod' => $cod] : []));
-            self::refreshOrderItemStatuses((int)$shipment['order_id']);
-            if ($own) $db->commit();
-            return true;
-        } catch (Throwable $e) {
-            if ($own && $db->inTransaction()) $db->rollBack();
-            throw $e;
+    /** ship() in the open transaction; false (nothing changed) when the shipment is no longer planned. */
+    private static function shipWithin(int $shipmentId, ?string $carrier, ?string $trackingNumber, ?string $trackingUrl): bool {
+        $db = Db::get();
+        // Ship and cancel of the same order are serialised on the order row (Orders::lockWithin()).
+        $orderStmt = $db->prepare('SELECT order_id FROM shipments WHERE id = :id AND store_id = :store');
+        $orderStmt->execute([':id' => $shipmentId, ':store' => StoreContext::current()->id()]);
+        $lockOrder = (int)$orderStmt->fetchColumn();
+        if ($lockOrder > 0) Orders::lockWithin($lockOrder);
+        $shipmentStmt = $db->prepare('SELECT * FROM shipments WHERE id = :id AND store_id = :store');
+        $shipmentStmt->execute([':id' => $shipmentId, ':store' => StoreContext::current()->id()]);
+        $shipment = $shipmentStmt->fetch(PDO::FETCH_ASSOC);
+        if (!$shipment) throw new RuntimeException("Shipment #{$shipmentId} not found");
+        $claim = $db->prepare("UPDATE shipments SET status = 'shipping', updated_at = " . Db::now() . "
+            WHERE id = :id AND status = 'planned'");
+        $claim->execute([':id' => $shipmentId]);
+        if ($claim->rowCount() === 0) return false;
+
+        $items = $db->prepare('SELECT * FROM shipment_items WHERE shipment_id = :shipment AND status = :status ORDER BY id');
+        $items->execute([':shipment' => $shipmentId, ':status' => 'planned']);
+        $bySku = [];
+        foreach ($items->fetchAll(PDO::FETCH_ASSOC) as $item) {
+            $sku = (string)$item['sku'];
+            $bySku[$sku] = ($bySku[$sku] ?? 0) + (int)$item['quantity'];
         }
+        if (!$bySku) throw new RuntimeException('Shipment has no planned items');
+        // R65 (review round 25, M2): every SKU of the parcel locked up front in checkout's order (stock rows, products,
+        // variants: Inventory::lockStockSkus()). Was: one by one in the parcel's line order, so two parcels (or a
+        // parcel and a checkout) of the same goods in another order deadlocked: 14 of 16 parcels failed under load.
+        ksort($bySku, SORT_STRING);
+        if ($shipment['warehouse_id'] !== null) {
+            Inventory::lockStockSkus(array_map('strval', array_keys($bySku)));
+            foreach ($bySku as $sku => $quantity) {
+                Warehouse::ship($sku, [
+                    'warehouse_id' => (int)$shipment['warehouse_id'],
+                    'qty' => $quantity,
+                ], $shipmentId);
+            }
+        }
+        $db->prepare("UPDATE shipment_items SET status = 'shipped' WHERE shipment_id = :shipment AND status = 'planned'")
+            ->execute([':shipment' => $shipmentId]);
+        // The cash on delivery the parcel leaves with is recorded, so another parcel never collects it again (R11 H9).
+        $order = Db::hasColumn('shipments', 'cod_amount') ? Orders::byId((int)$shipment['order_id']) : null;
+        $cod = $order !== null ? ShippingService::parcelCodAmount($order, $shipmentId) : null;
+        $db->prepare("UPDATE shipments SET status = 'shipped', carrier = :carrier,
+                tracking_number = :tracking, tracking_url = :url, shipped_at = " . Db::now() . ", updated_at = " . Db::now()
+                . ($cod !== null ? ', cod_amount = COALESCE(cod_amount, :cod)' : '') . "
+            WHERE id = :id")
+            ->execute([':carrier' => $carrier, ':tracking' => $trackingNumber, ':url' => $trackingUrl, ':id' => $shipmentId]
+                + ($cod !== null ? [':cod' => $cod] : []));
+        self::refreshOrderItemStatuses((int)$shipment['order_id']);
+        return true;
     }
 
     /** Compatibility path for an all-items order transition. */

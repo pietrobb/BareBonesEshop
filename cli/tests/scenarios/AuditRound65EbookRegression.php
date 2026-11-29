@@ -75,8 +75,8 @@ try {
         'R65 e-book: the manual delivery is in the audit log, in the admin\'s language');
     $r65eAdmin = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/Entrypoints/Admin/Request.php')
         . (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/Entrypoints/Admin/OrderDigital.php')
-        . (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/Entrypoints/Admin/Modules.php');
-    assert_true(str_contains($r65eAdmin, "'order:digital_deliver' => handleOrderDigitalDeliver()") && str_contains($r65eAdmin, "'OrderDigital', 'Orders'")
+        . (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/Entrypoints/Admin/Orders.php');
+    assert_true(str_contains($r65eAdmin, "'order:digital_deliver' => handleOrderDigitalDeliver()") && str_contains($r65eAdmin, "require_once __DIR__ . '/OrderDigital.php';")
         && (bool)preg_match('/function handleOrderDigitalDeliver\(\).*?Security::adminRequire\(\'orders\.edit\'\).*?DigitalDelivery::queueManualDelivery/s', $r65eAdmin),
         'R65 e-book: the admin "Deliver e-book" action requires orders.edit and goes through queueManualDelivery');
 } catch (Throwable $e) {

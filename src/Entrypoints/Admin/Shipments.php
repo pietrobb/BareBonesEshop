@@ -266,19 +266,21 @@ function handleOrderShipmentCancel(): void {
  */
 function adminShipmentAction(int $orderId, Closure $change, bool $requireOpenOrder = true, bool $transaction = true): void {
     $db = Db::get();
-    if ($transaction) $db->beginTransaction();
-    try {
+    $run = static function () use ($orderId, $change, $requireOpenOrder, $transaction): array {
         // Lock before the first read: on MySQL that read fixes the transaction's snapshot.
         if ($transaction) Orders::lockWithin($orderId);
         $order = Orders::byId($orderId);
         if (!$order) throw new DomainException('admin.order.msg.not_found');
         if ($requireOpenOrder && !Fulfillment::orderShippable($order)) throw new DomainException('admin.shipment.not_shippable');
-        [$message, $jobs] = (array)$change($order) + [1 => []];
-        if ($transaction) $db->commit();
+        return (array)$change($order) + [1 => []];
+    };
+    try {
+        // R65 (review round 25, M2): a change MySQL picked as a deadlock victim runs again (was: "shipment failed").
+        [$message, $jobs] = $transaction ? Db::retryDeadlocks($run, $db) : $run();
         OrderWorkflow::pushDeferredJobs($jobs);
         setFlash('ok', I18n::t($message));
     } catch (Throwable $e) {
-        if ($transaction && $db->inTransaction()) $db->rollBack();
+        // Db::retryDeadlocks() rolled its transaction back; one the caller opened is the caller's to end.
         $key = match (true) {
             $e instanceof DomainException => $e->getMessage(),
             $e instanceof InvalidArgumentException => 'admin.shipment.msg.invalid_tracking',

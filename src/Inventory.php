@@ -11,6 +11,13 @@ class Inventory {
      */
     private const ORDER_FLOW_MOVEMENTS = ['reserve', 'release', self::BACKORDER, self::PREORDER, 'reserve_legacy_variant', 'shipment'];
 
+    /**
+     * The warehouse_stock index every locking read of a SKU's stock rows goes through on MySQL (lockSkus()): the sku
+     * index, whose entries a stock change never moves. Not idx_wstock_store_sku: it holds qty and reserved, so each
+     * reservation or shipment re-inserted its entry into a gap another transaction's next-key lock held (1213).
+     */
+    public const STOCK_LOCK_INDEX = 'idx_wstock_sku';
+
     public static function movement(
         ?int $warehouseId,
         string $sku,
@@ -125,35 +132,30 @@ class Inventory {
      * R63 (review round 28, finding 13): a feed sync (Warehouse::bulkSetStock()) locks its SKUs the way checkout does,
      * through the same index and in the same order. Was: through the (warehouse_id, sku) key in feed order, so a checkout
      * holding the sku index entry waited for the row the feed held, and the feed's stock sum waited for that index entry.
+     * R65 (review round 25, M2): $owners (skuOwners(), read before the transaction) skips the plain read of the SKUs'
+     * products and variants, which on MySQL would fix the transaction's snapshot before their rows are locked.
      * @param list<string> $skus
+     * @param array{0:list<int>,1:list<int>}|null $owners
      */
-    public static function lockStockSkus(array $skus): void {
+    public static function lockStockSkus(array $skus, ?array $owners = null): void {
         if (!Db::isMysql()) return;
-        self::lockSkus(array_values(array_unique(array_map('strval', $skus))));
+        self::lockSkus(array_values(array_unique(array_map('strval', $skus))), $owners);
     }
 
     /**
-     * R59 (review round 24): after the stock rows, the product and variant rows of these SKUs are locked too, each table
-     * in id order. Warehouse::syncProductStock() writes products.stock_updated_at and variants.stock line by line in cart
-     * order, so two carts holding variants of the same products in reverse order (A-red, B-red / B-blue, A-blue) share
-     * no stock row but deadlocked on the product rows (1213, the checkout answered 503).
+     * The ids of the products and variants of these SKUs in the active catalog (a variant's product included).
      * @param list<string> $skus
+     * @return array{0:list<int>,1:list<int>} product ids, variant ids
      */
-    private static function lockSkus(array $skus): void {
-        if ($skus === []) return;
-        sort($skus, SORT_STRING);
-        $db = Db::get();
+    public static function skuOwners(array $skus): array {
+        $skus = array_values(array_unique(array_map('strval', $skus)));
+        if ($skus === []) return [[], []];
         $catalog = StoreContext::current()->catalogId();
-        $stmt = $db->prepare('SELECT id FROM warehouse_stock WHERE store_id = :store AND sku = :sku ORDER BY warehouse_id FOR UPDATE');
-        foreach ($skus as $sku) {
-            $stmt->execute([':store' => $catalog, ':sku' => $sku]);
-            $stmt->fetchAll();
-        }
         $in = implode(', ', array_map(static fn(int $i): string => ":s{$i}", array_keys($skus)));
         $variantIn = implode(', ', array_map(static fn(int $i): string => ":v{$i}", array_keys($skus)));
         $params = [':catalog' => $catalog, ':catalog2' => $catalog];
         foreach ($skus as $i => $sku) $params[":s{$i}"] = $params[":v{$i}"] = $sku;
-        $find = $db->prepare("SELECT 'p' AS kind, id, id AS product_id FROM products WHERE store_id = :catalog AND sku IN ({$in})
+        $find = Db::get()->prepare("SELECT 'p' AS kind, id, id AS product_id FROM products WHERE store_id = :catalog AND sku IN ({$in})
             UNION ALL SELECT 'v', v.id, v.product_id FROM variants v JOIN products p ON p.id = v.product_id
             WHERE p.store_id = :catalog2 AND v.sku IN ({$variantIn})");
         $find->execute($params);
@@ -163,6 +165,32 @@ class Inventory {
             $products[(int)$row['product_id']] = (int)$row['product_id'];
             if ($row['kind'] === 'v') $variants[(int)$row['id']] = (int)$row['id'];
         }
+        return [array_values($products), array_values($variants)];
+    }
+
+    /**
+     * R59 (review round 24): after the stock rows, the product and variant rows of these SKUs are locked too, each table
+     * in id order. Warehouse::syncProductStock() writes products.stock_updated_at and variants.stock line by line in cart
+     * order, so two carts holding variants of the same products in reverse order (A-red, B-red / B-blue, A-blue) share
+     * no stock row but deadlocked on the product rows (1213, the checkout answered 503).
+     * @param list<string> $skus
+     * @param array{0:list<int>,1:list<int>}|null $owners
+     */
+    private static function lockSkus(array $skus, ?array $owners = null): void {
+        if ($skus === []) return;
+        sort($skus, SORT_STRING);
+        $db = Db::get();
+        $catalog = StoreContext::current()->catalogId();
+        // R65 (review round 25, M2): through one named index (STOCK_LOCK_INDEX), the one Warehouse::reserve() and
+        // totalAvailable() lock through as well. Was: whichever index the optimizer picked (sku, or store_id+sku), so two
+        // transactions could hold the entries of different indexes of the same rows and wait for each other.
+        $stmt = $db->prepare('SELECT id FROM warehouse_stock' . Db::forceIndex('warehouse_stock', self::STOCK_LOCK_INDEX, $db)
+            . ' WHERE store_id = :store AND sku = :sku ORDER BY warehouse_id FOR UPDATE');
+        foreach ($skus as $sku) {
+            $stmt->execute([':store' => $catalog, ':sku' => $sku]);
+            $stmt->fetchAll();
+        }
+        [$products, $variants] = $owners ?? self::skuOwners($skus);
         sort($products);
         sort($variants);
         $lockProduct = $db->prepare('SELECT id FROM products WHERE id = :id FOR UPDATE');

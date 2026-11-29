@@ -875,8 +875,9 @@ class Orders {
         $db = Db::get();
         $orderId = (int)$order['id'];
         $note = $online ? 'Expired unpaid online checkout' : 'Expired unpaid offline order';
-        $db->beginTransaction();
-        try {
+        // R65 (review round 25, M2): MySQL picked the expiry as a deadlock victim (a checkout of the same goods): it runs
+        // again, as checkout does. Was: the order stayed pending with its stock reserved until the next cron run.
+        $cancelled = Db::retryDeadlocks(static function () use ($db, $order, $orderId, $note, $cutoffSql, $online, $checkedAttempts): bool {
             $claim = $db->prepare("UPDATE orders
                 SET status = 'cancelled', payment_status = 'cancelled', updated_at = " . Db::now() . "
                 WHERE id = :id AND store_id = :store AND status = 'pending' AND payment_status IN ('pending', 'failed')
@@ -905,11 +906,9 @@ class Orders {
                 'order_id' => $orderId,
                 'reason' => 'order.expired',
             ]);
-            $db->commit();
-        } catch (\Throwable $e) {
-            if ($db->inTransaction()) $db->rollBack();
-            throw $e;
-        }
+            return true;
+        }, $db);
+        if (!$cancelled) return false;
         // An offline buyer may still be about to pay: tell them the order no longer exists.
         if (!$online && trim((string)($order['customer_email'] ?? '')) !== '') {
             JobQueue::push('email_send', [

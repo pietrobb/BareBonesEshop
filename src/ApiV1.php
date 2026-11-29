@@ -262,7 +262,22 @@ class ApiV1 {
             throw new InvalidArgumentException('Invalid product name');
         }
 
-        return self::idempotentWrite($client, $key, 'PATCH', $path, $body, static function() use ($productId, $body, $allowed, $client, $ifMatch): array {
+        // Read before the transaction (a SKU never changes): a plain read inside it would fix the MySQL snapshot before
+        // the locks, and the If-Match comparison would see an older version.
+        $lockSku = null;
+        $lockOwners = null;
+        if (array_key_exists('stock', $body)) {
+            $skuStmt = Db::get()->prepare('SELECT sku FROM products WHERE id = :id AND store_id = :store');
+            $skuStmt->execute([':id' => $productId, ':store' => StoreContext::current()->catalogId()]);
+            $found = $skuStmt->fetchColumn();
+            $lockSku = is_string($found) && $found !== '' ? $found : null;
+            if ($lockSku !== null) $lockOwners = Inventory::skuOwners([$lockSku]);
+        }
+        return self::idempotentWrite($client, $key, 'PATCH', $path, $body, static function() use ($productId, $body, $allowed, $client, $ifMatch, $lockSku, $lockOwners): array {
+            // R65 (review round 25, M2): a stock change locks the SKU's stock rows before the product row, in checkout's
+            // order (Inventory::lockStockSkus()). Was: product first, then stock: checkouts holding the stock rows and
+            // waiting for the product deadlocked with it (the API retried, but 2 of 48 checkouts answered 503).
+            if ($lockSku !== null) Inventory::lockStockSkus([$lockSku], $lockOwners);
             // Row lock first, so the If-Match comparison and the update see the same version (no lost update).
             Db::get()->prepare('UPDATE products SET updated_at = updated_at WHERE id = :id AND store_id = :store')
                 ->execute([':id' => $productId, ':store' => StoreContext::current()->catalogId()]);

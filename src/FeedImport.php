@@ -24,6 +24,8 @@ class FeedImport {
     public const MODES = [self::MODE_UPSERT, self::MODE_PRICE_STOCK, self::MODE_STOCK_ONLY];
     /** Item errors (not counting refused prices) after which a sync stops. */
     private const ERROR_LIMIT = 100;
+    /** Feed items imported in one transaction (applyItems()). */
+    private const ITEM_BATCH = 500;
     private const PRICE_FIELDS = ['price', 'compare_price'];
     /** mapFields() key listing the item's refused prices. */
     private const REFUSED = "\0refused_prices";
@@ -120,81 +122,21 @@ class FeedImport {
         // Import products + collect stock data
         $db = Db::get();
         $startedAt = Import::dbNow($db);
-        $db->beginTransaction();
-        $stockMap = [];
-        $listed = [];
         // Rows the parser could not read are still listed by the supplier: nothing may be zeroed then either.
         $complete = empty($result['rows_dropped']);
-        $cutShort = false;
         $result['prices_refused'] = 0;
-        $itemErrors = count($result['errors']);
-
-        foreach ($items as $i => $raw) {
-            $db->exec('SAVEPOINT row_import');
-            try {
-                // Listed even when the row then fails: only products absent from the feed lose their stock.
-                foreach (self::sourcesOf('sku', $fieldMap) as $source) {
-                    if (is_string($raw[$source] ?? null) && trim($raw[$source]) !== '') $listed[trim($raw[$source])] = true;
-                }
-                $mapped = self::mapFields($raw, $itemMap);
-                if (empty($mapped['sku'])) {
-                    $db->exec('RELEASE SAVEPOINT row_import');
-                    $result['skipped']++;
-                    continue;
-                }
-                $listed[(string)$mapped['sku']] = true;
-                // R21: a price that is not one (ambiguous "199.000", finer than a cent) is reported and left out; the
-                // product keeps its price, its stock still syncs, and it does not count towards the error limit.
-                $refused = self::takePrices($mapped);
-                // R22: "price and stock" never writes a compare price, and a SKU not in the catalog is skipped below:
-                // "price kept" was listed for products that do not exist and when the price itself was updated.
-                if ($importMode === self::MODE_PRICE_STOCK) unset($refused['compare_price']);
-                $isNew = $refused !== [] && !self::productInCatalog((string)$mapped['sku'], $db);
-                if ($refused !== [] && ($importMode === self::MODE_UPSERT || !$isNew)) {
-                    $result['prices_refused']++;
-                    $outcome = $isNew ? 'product not created' : (isset($refused['price']) ? 'price kept' : 'compare price kept');
-                    $result['errors'][] = Str::clip("Item #{$i} (SKU " . Str::clip((string)$mapped['sku'], 64) . "): price refused, {$outcome}: "
-                        . implode('; ', $refused));
-                    if ($isNew) {
-                        $db->exec('RELEASE SAVEPOINT row_import');
-                        continue;
-                    }
-                }
-
-                if ($importMode === self::MODE_UPSERT) {
-                    // Full upsert — create or update product with all fields. The stock goes only into the feed's
-                    // warehouse below: the product import would book it into the default warehouse as well.
-                    Import::importProduct(array_diff_key($mapped, ['stock' => true]), $db);
-                } elseif (!($importMode === self::MODE_PRICE_STOCK
-                    // Only update price + stock for existing products — never create or overwrite content
-                    ? self::updatePriceOnly($mapped, $db)
-                    // Only the warehouse stock of an existing product or variant SKU of this catalog
-                    : self::skuInCatalog((string)$mapped['sku'], $db))) {
-                    // Unknown here (or another catalog's SKU): no stock for this warehouse either.
-                    $db->exec('RELEASE SAVEPOINT row_import');
-                    $result['skipped']++;
-                    continue;
-                }
-                $result['imported']++;
-
-                // Collect stock for warehouse update
-                if (isset($mapped['stock'])) {
-                    $stockMap[$mapped['sku']] = (int)$mapped['stock'];
-                }
-
-                $db->exec('RELEASE SAVEPOINT row_import');
-            } catch (\Throwable $e) {
-                $result['errors'][] = Str::clip("Item #{$i}: {$e->getMessage()}");
-                $db->exec('ROLLBACK TO SAVEPOINT row_import');
-                if (++$itemErrors > self::ERROR_LIMIT) {
-                    $complete = false;
-                    $cutShort = true;
-                    break;
-                }
-            }
+        $state = ['result' => $result, 'stock' => [], 'listed' => [], 'item_errors' => count($result['errors']), 'cut_short' => false];
+        // R65 (review round 25, M2): in batches of ITEM_BATCH items, each one transaction with its SKUs locked up front in
+        // checkout's order (Inventory::lockStockSkus()) and run again in full after a deadlock (Db::retryDeadlocks()).
+        // Was: one transaction for the whole feed, products locked in feed order: after a deadlock MariaDB had rolled it
+        // all back, ROLLBACK TO SAVEPOINT failed (1305) and the sync died; 18 000 items outlasted the 50 s lock wait.
+        foreach (array_chunk($items, self::ITEM_BATCH, true) as $batch) {
+            $state = Db::retryDeadlocks(static fn(): array => self::applyBatch($batch, $fieldMap, $itemMap, $importMode, $state, $db), $db);
+            if ($state['cut_short']) break;
         }
+        ['result' => $result, 'stock' => $stockMap, 'listed' => $listed, 'cut_short' => $cutShort] = $state;
+        if ($cutShort) $complete = false;
 
-        $db->commit();
         // A full upsert creates products and moves them between categories, as a CSV import does. Counted after the
         // commit: the recount must not hold the feed's write transaction (and its locks) open.
         if ($importMode === self::MODE_UPSERT && $result['imported'] > 0) Import::recountCategories($db);
@@ -219,6 +161,86 @@ class FeedImport {
         }
         Warehouse::updateFeedStatus($feedId, $status, $result['imported'], $result['errors']);
         return $result;
+    }
+
+    /**
+     * One batch of applyItems() in the open transaction: $state (result, stock, listed, item_errors, cut_short) after it.
+     * A failing item rolls back to its savepoint; a deadlock ended the whole transaction and is thrown.
+     */
+    private static function applyBatch(array $batch, array $fieldMap, array $itemMap, string $importMode, array $state, PDO $db): array {
+        $skus = [];
+        foreach ($batch as $raw) {
+            foreach (self::sourcesOf('sku', $fieldMap) as $source) {
+                if (is_string($raw[$source] ?? null) && trim($raw[$source]) !== '') $skus[] = trim($raw[$source]);
+            }
+        }
+        Inventory::lockStockSkus($skus);
+        foreach ($batch as $i => $raw) {
+            $db->exec('SAVEPOINT row_import');
+            try {
+                // Listed even when the row then fails: only products absent from the feed lose their stock.
+                foreach (self::sourcesOf('sku', $fieldMap) as $source) {
+                    if (is_string($raw[$source] ?? null) && trim($raw[$source]) !== '') $state['listed'][trim($raw[$source])] = true;
+                }
+                $mapped = self::mapFields($raw, $itemMap);
+                if (empty($mapped['sku'])) {
+                    $db->exec('RELEASE SAVEPOINT row_import');
+                    $state['result']['skipped']++;
+                    continue;
+                }
+                $state['listed'][(string)$mapped['sku']] = true;
+                // R21: a price that is not one (ambiguous "199.000", finer than a cent) is reported and left out; the
+                // product keeps its price, its stock still syncs, and it does not count towards the error limit.
+                $refused = self::takePrices($mapped);
+                // R22: "price and stock" never writes a compare price, and a SKU not in the catalog is skipped below:
+                // "price kept" was listed for products that do not exist and when the price itself was updated.
+                if ($importMode === self::MODE_PRICE_STOCK) unset($refused['compare_price']);
+                $isNew = $refused !== [] && !self::productInCatalog((string)$mapped['sku'], $db);
+                if ($refused !== [] && ($importMode === self::MODE_UPSERT || !$isNew)) {
+                    $state['result']['prices_refused']++;
+                    $outcome = $isNew ? 'product not created' : (isset($refused['price']) ? 'price kept' : 'compare price kept');
+                    $state['result']['errors'][] = Str::clip("Item #{$i} (SKU " . Str::clip((string)$mapped['sku'], 64) . "): price refused, {$outcome}: "
+                        . implode('; ', $refused));
+                    if ($isNew) {
+                        $db->exec('RELEASE SAVEPOINT row_import');
+                        continue;
+                    }
+                }
+
+                if ($importMode === self::MODE_UPSERT) {
+                    // Full upsert — create or update product with all fields. The stock goes only into the feed's
+                    // warehouse below: the product import would book it into the default warehouse as well.
+                    Import::importProduct(array_diff_key($mapped, ['stock' => true]), $db);
+                } elseif (!($importMode === self::MODE_PRICE_STOCK
+                    // Only update price + stock for existing products — never create or overwrite content
+                    ? self::updatePriceOnly($mapped, $db)
+                    // Only the warehouse stock of an existing product or variant SKU of this catalog
+                    : self::skuInCatalog((string)$mapped['sku'], $db))) {
+                    // Unknown here (or another catalog's SKU): no stock for this warehouse either.
+                    $db->exec('RELEASE SAVEPOINT row_import');
+                    $state['result']['skipped']++;
+                    continue;
+                }
+                $state['result']['imported']++;
+
+                // Collect stock for warehouse update
+                if (isset($mapped['stock'])) {
+                    $state['stock'][$mapped['sku']] = (int)$mapped['stock'];
+                }
+
+                $db->exec('RELEASE SAVEPOINT row_import');
+            } catch (\Throwable $e) {
+                if (Db::deadlocked($e)) throw $e; // the savepoint went with the transaction: the batch runs again
+                $db->exec('ROLLBACK TO SAVEPOINT row_import');
+                $state['result']['errors'][] = Str::clip("Item #{$i}: {$e->getMessage()}");
+                if (++$state['item_errors'] > self::ERROR_LIMIT) {
+                    $state['cut_short'] = true;
+                    break;
+                }
+            }
+        }
+
+        return $state;
     }
 
     /**

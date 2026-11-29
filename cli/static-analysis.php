@@ -294,7 +294,8 @@ $architectureBudgets = [
     // +10 lines R19 medium: on a partly shipped order each withdrawn line says whether it already left or must not ship.
     // +2 lines, +1 coupling (ShippingService) R19 low: the carrier field starts with the carrier the customer chose.
     // +16 lines R20: a withdrawn line shipped in part (1 of 3) has its own state and text.
-    'src/Entrypoints/Admin/Shipments.php' => ['lines' => 315, 'functions' => 11, 'max_function_lines' => 107, 'coupling' => 13],
+    // +2 lines R65 (review round 25, M2): a shipment change MySQL picked as a deadlock victim runs again (Db::retryDeadlocks()).
+    'src/Entrypoints/Admin/Shipments.php' => ['lines' => 317, 'functions' => 11, 'max_function_lines' => 107, 'coupling' => 13],
     // R11 H9: carrier label per parcel (create, COD amount from the order, carriers whose API is not connected) and the
     // cash on delivery of every parcel, shown also when no carrier API is connected.
     // +14 lines, +1 function R15: only the carrier the customer chose is offered (adminOrderLabelCarriers).
