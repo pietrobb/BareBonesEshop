@@ -101,6 +101,50 @@ if (count($r64cRows) > $r64cBefore) {
         'R64 scenarios: the incident is critical (alerted at once) and carries the failure count');
 }
 
+// R64 capability review: the runner counts the alert as delivered only on the monitor's "delivered=" line, set after
+// the shop really sent it now (not queued for a worker that the upgrade may have broken). Was: monitor.php's exit code
+// 0/2, which is 2 on any critical status and on its own crash, so a shop with a broken database or queue printed
+// "Alert recorded by the shop", the direct Telegram was skipped and nobody was alerted.
+assert_true(str_contains($r64cMonitor, "IncidentMonitor::deliverNow('deploy.scenarios_failed', 'deploy')") && str_contains($r64cMonitor, "'deploy.scenarios_failed delivered='"),
+    'R64 scenarios: cli/monitor.php delivers the scenario alert at once and says on which channels');
+assert_equals([], IncidentMonitor::deliverNow('deploy.never_reported', 'deploy'), 'R64 scenarios: an incident that was not recorded and queued is not reported as delivered');
+$r64cShops = sys_get_temp_dir() . '/barebones-r64-alert-' . getmypid() . '-' . bin2hex(random_bytes(4));
+$r64cSent = [];
+JsonHttpClient::setFixtureTransport(static function (string $method, string $url, string $body) use (&$r64cSent): array {
+    $r64cSent[] = json_decode($body, true);
+    return ['status' => 200, 'body' => '{"ok":true}', 'headers' => []];
+});
+$r64cTg = ['bot_token' => '123456789:AAbbCCddEEffGGhhIIjjKKllMMnn', 'chat_id' => '-1001234567890'];
+$r64cFailures = ['passed' => 3, 'skipped' => 0, 'warnings' => [], 'skips' => [], 'failed' => [['title' => 'add to cart', 'project' => 'chromium-desktop', 'error' => 'boom', 'screenshots' => []]]];
+foreach ([
+    // A shop whose database broke in the upgrade: the monitor crashes (exit 2, as a critical status would).
+    'the monitor crashes' => ['fwrite(STDERR, "monitoring.collection_failed\n"); exit(2);', [], true],
+    'the shop recorded nothing' => ['fwrite(STDERR, "deploy.scenarios_failed delivered=none\n"); exit(2);', [], true],
+    'the shop sent only the e-mail' => ['fwrite(STDERR, "deploy.scenarios_failed delivered=mail\n"); exit(2);', ['mail', 'telegram'], false],
+    'the shop sent e-mail and Telegram' => ['fwrite(STDERR, "deploy.scenarios_failed delivered=mail,telegram\n"); exit(2);', ['mail', 'telegram'], false],
+] as $r64cCase => [$r64cScript, $r64cChannels, $r64cNone]) {
+    $r64cShop = $r64cShops . '/' . md5($r64cCase);
+    mkdir($r64cShop . '/cli', 0777, true);
+    file_put_contents($r64cShop . '/cli/monitor.php', '<?php ' . $r64cScript);
+    $r64cSent = [];
+    $r64cAlert = LiveScenarioReport::alert('https://shop.example', $r64cFailures, $r64cShop, '', $r64cTg);
+    $r64cDirect = $r64cCase !== 'the shop sent e-mail and Telegram';
+    assert_equals([$r64cDirect ? 1 : 0, $r64cChannels === [] ? ['telegram'] : $r64cChannels], [count($r64cSent), $r64cAlert['channels']],
+        "R64 scenarios: {$r64cCase} — the direct Telegram " . ($r64cDirect ? 'goes out' : 'is not sent twice') . "\n" . implode("\n", $r64cAlert['lines']));
+    if ($r64cNone) assert_true(in_array('The shop did not deliver the alert.', $r64cAlert['lines'], true), "R64 scenarios: {$r64cCase} — the runner does not claim the shop alerted");
+}
+JsonHttpClient::setFixtureTransport(static fn(): array => throw new RuntimeException('down'));
+$r64cAlert = LiveScenarioReport::alert('https://shop.example', $r64cFailures, $r64cShops . '/' . md5('the monitor crashes'), '', $r64cTg);
+assert_true($r64cAlert['channels'] === [] && in_array('NO ALERT WAS DELIVERED: tell the merchant yourself (report above).', $r64cAlert['lines'], true),
+    "R64 scenarios: with the shop broken and Telegram down the runner says loudly that nobody was alerted\n" . implode("\n", $r64cAlert['lines']));
+JsonHttpClient::setFixtureTransport(null);
+foreach (glob($r64cShops . '/*/cli/monitor.php') ?: [] as $r64cFile) {
+    unlink($r64cFile);
+    rmdir(dirname($r64cFile));
+    rmdir(dirname($r64cFile, 2));
+}
+@rmdir($r64cShops);
+
 // The scenarios: every customer path the operator named, both browsers, failures on errors, the token kept on the shop.
 $r64cSpec = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/tests/live/shop.spec.js');
 $r64cSupport = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/tests/live/support.js');

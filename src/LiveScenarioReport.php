@@ -85,6 +85,52 @@ final class LiveScenarioReport
         return implode("\n", $lines);
     }
 
+    /**
+     * Alert on failed scenarios: the shop's own channels first (cli/monitor.php --scenarios-failed, locally or over
+     * ssh), then Telegram directly unless the shop confirmed it delivered on Telegram itself. Only the monitor's
+     * "delivered=" line counts — R64 capability review: was its exit code, which is 2 on any critical status and on
+     * its own crash, so a shop whose upgrade broke the database or the queue skipped the direct Telegram and nobody
+     * was alerted. Returns the channels that took the alert and the lines to print.
+     *
+     * @param array{bot_token: string, chat_id: string} $telegram
+     * @return array{channels: list<string>, lines: list<string>}
+     */
+    public static function alert(string $url, array $summary, string $alertShop, string $alertSsh, array $telegram): array
+    {
+        $channels = [];
+        $lines = [];
+        if ($alertShop !== '') {
+            $monitor = [$alertSsh === '' ? PHP_BINARY : 'php', rtrim($alertShop, '/\\') . '/cli/monitor.php', '--scenarios-failed=' . count($summary['failed'])];
+            if ($alertSsh !== '') $monitor = ['ssh', '-o', 'BatchMode=yes', $alertSsh, implode(' ', array_map('escapeshellarg', $monitor))];
+            $process = proc_open($monitor, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+            if (is_resource($process)) {
+                fclose($pipes[0]);
+                stream_get_contents($pipes[1]);
+                $errors = (string)stream_get_contents($pipes[2]);
+                fclose($pipes[1]);
+                fclose($pipes[2]);
+                proc_close($process);
+                if (preg_match('/^deploy\.scenarios_failed delivered=((?:mail|telegram)(?:,(?:mail|telegram))?)\r?$/m', $errors, $m)) $channels = explode(',', $m[1]);
+            }
+            $lines[] = $channels !== [] ? 'Alert delivered by the shop: ' . implode(', ', $channels) . '.' : 'The shop did not deliver the alert.';
+        }
+        if ($telegram['bot_token'] !== '' || $telegram['chat_id'] !== '') {
+            $target = TelegramNotifier::target(['telegram' => $telegram]);
+            try {
+                if ($target === null) throw new RuntimeException('Telegram bot token or chat id is malformed');
+                if (!in_array('telegram', $channels, true)) {
+                    TelegramNotifier::send($target, self::telegram($url, $summary));
+                    $channels[] = 'telegram';
+                    $lines[] = 'Telegram alert sent.';
+                }
+            } catch (Throwable $e) {
+                $lines[] = 'Telegram alert failed: ' . $e->getMessage();
+            }
+        }
+        if ($channels === []) $lines[] = 'NO ALERT WAS DELIVERED: tell the merchant yourself (report above).';
+        return ['channels' => $channels, 'lines' => $lines];
+    }
+
     private static function firstLine(string $message): string
     {
         // Playwright colours its messages for a terminal.

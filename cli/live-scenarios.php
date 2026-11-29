@@ -86,35 +86,8 @@ echo sprintf("\n%d passed, %d failed, %d skipped, %d theme contract warnings. Re
     $summary['passed'], $failed, $summary['skipped'], count($summary['warnings']), $reportDir . DIRECTORY_SEPARATOR . 'report.md');
 if ($failed === 0) exit(0);
 
-// Alert: the shop's own channels first (e-mail + Telegram, deduplicated by IncidentMonitor), Telegram directly when
-// the shop cannot (it is down) or no shop is given.
-$alerted = false;
-if ($alertShop !== '') {
-    $monitor = ['php', rtrim($alertShop, '/\\') . '/cli/monitor.php', '--scenarios-failed=' . $failed];
-    if ($alertSsh !== '') $monitor = ['ssh', '-o', 'BatchMode=yes', $alertSsh, implode(' ', array_map('escapeshellarg', $monitor))];
-    $alertProcess = proc_open($monitor, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $alertPipes);
-    if (is_resource($alertProcess)) {
-        fclose($alertPipes[0]);
-        stream_get_contents($alertPipes[1]);
-        stream_get_contents($alertPipes[2]);
-        fclose($alertPipes[1]);
-        fclose($alertPipes[2]);
-        // monitor.php exits 2 when the shop's status is critical, as it now is: the incident was recorded.
-        $alerted = in_array(proc_close($alertProcess), [0, 2], true);
-    }
-    echo $alerted ? "Alert recorded by the shop (e-mail and Telegram as configured there).\n" : "The shop could not record the alert.\n";
-}
-$telegram = ['bot_token' => (string)(getenv('BBE_ALERT_TELEGRAM_BOT_TOKEN') ?: ''), 'chat_id' => (string)(getenv('BBE_ALERT_TELEGRAM_CHAT_ID') ?: '')];
-if ($telegram['bot_token'] !== '' || $telegram['chat_id'] !== '') {
-    $target = TelegramNotifier::target(['telegram' => $telegram]);
-    try {
-        if ($target === null) throw new RuntimeException('Telegram bot token or chat id is malformed');
-        if (!$alerted) {
-            TelegramNotifier::send($target, LiveScenarioReport::telegram($url, $summary));
-            echo "Telegram alert sent.\n";
-        }
-    } catch (Throwable $e) {
-        fwrite(STDERR, "Telegram alert failed: {$e->getMessage()}\n");
-    }
-}
+// Alert: the shop's own channels (e-mail + Telegram), Telegram directly unless the shop confirmed it (LiveScenarioReport::alert).
+$alert = LiveScenarioReport::alert($url, $summary, $alertShop, $alertSsh,
+    ['bot_token' => (string)(getenv('BBE_ALERT_TELEGRAM_BOT_TOKEN') ?: ''), 'chat_id' => (string)(getenv('BBE_ALERT_TELEGRAM_CHAT_ID') ?: '')]);
+foreach ($alert['lines'] as $line) fwrite($alert['channels'] === [] || str_starts_with($line, 'Telegram alert failed') ? STDERR : STDOUT, $line . "\n");
 exit(1);

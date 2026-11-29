@@ -77,6 +77,32 @@ class IncidentMonitor {
         }
     }
 
+    /**
+     * R64 (capability review): deliver a just-reported incident now instead of through the worker, and say on which
+     * channels it really went out ('mail', 'telegram'; [] when it was not persisted, not queued, held back by the
+     * cooldown, only simulated or a channel failed). cli/monitor.php --scenarios-failed: after an upgrade the database,
+     * the queue or the cron may be exactly what broke, so the caller must not assume report() alerted anyone.
+     */
+    public static function deliverNow(string $code, string $phase): array {
+        try {
+            $fingerprint = hash('sha256', StoreContext::current()->id() . '|' . $code . '|' . $phase);
+            self::notify($fingerprint);
+            $stmt = Db::get()->prepare('SELECT notification_status, delivered_hashes FROM operational_alert_state WHERE fingerprint = ? AND store_id = ?');
+            $stmt->execute([$fingerprint, StoreContext::current()->id()]);
+            $row = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (!is_array($row) || $row['notification_status'] !== 'accepted') return [];
+            $channels = [];
+            foreach (json_decode((string)$row['delivered_hashes'], true, 512, JSON_THROW_ON_ERROR) as $hash) {
+                $channels[str_starts_with((string)$hash, 'telegram:') ? 'telegram' : 'mail'] = true;
+            }
+            if (MailService::adapter()->adapterId() === 'log') unset($channels['mail']);
+            return array_keys($channels);
+        } catch (Throwable $e) {
+            Logger::safeWrite('error', 'monitoring.delivery_failed', ['phase' => 'notification']);
+            return [];
+        }
+    }
+
     public static function sweep(): int {
         try {
             $cfg = self::settings();

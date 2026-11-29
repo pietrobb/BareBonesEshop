@@ -29,7 +29,7 @@ final class StorefrontCrashGuard
         try {
             Logger::phpLog('Storefront crash: ' . get_debug_type($e) . ' at ' . $e->getFile() . ':' . $e->getLine() . "\n" . $e->getTraceAsString());
         } catch (Throwable) {
-            error_log('Storefront crash: ' . get_debug_type($e) . ' (the masked log failed)'); // the page below is still sent
+            // The incident above is recorded; the page below is still sent.
         }
         self::respond();
     }
@@ -62,7 +62,7 @@ final class StorefrontCrashGuard
         try {
             $message = I18n::t('storefront.error.page_failed');
         } catch (Throwable) {
-            error_log('Storefront crash page: translation unavailable');
+            Logger::phpLog('Storefront crash page: translation unavailable');
             $message = 'The page could not be displayed. Please try again in a moment.';
         }
         echo '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="robots" content="noindex"><title>500</title></head><body><h1>500</h1><p>'
