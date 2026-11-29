@@ -331,11 +331,15 @@ function releaseUpgradePreloaded(string $work, string $shop): array
     sort($after);
     $entries = array_keys($entries);
     sort($entries);
+    // Only members the release's own code declares: those a class inherits from PHP (ShopPDO from PDO) differ by PHP
+    // version, so a fixture recorded on PHP 8.1 would not match the release on 8.3.
     $script = 'require $argv[1] . "/src/autoload.php"; $out = [];'
+        . ' $own = fn($x) => !$x->getDeclaringClass()->isInternal();'
         . ' foreach (array_slice($argv, 2) as $c) { $r = new ReflectionClass($c);'
-        . ' $m = array_values(array_map(fn($x) => $x->getName(), array_filter($r->getMethods(), fn($x) => !$x->isPrivate())));'
-        . ' $p = array_values(array_map(fn($x) => $x->getName(), array_filter($r->getProperties(), fn($x) => !$x->isPrivate())));'
-        . ' sort($m); sort($p); $k = array_keys($r->getConstants()); sort($k);'
+        . ' $m = array_values(array_map(fn($x) => $x->getName(), array_filter($r->getMethods(), fn($x) => !$x->isPrivate() && $own($x))));'
+        . ' $p = array_values(array_map(fn($x) => $x->getName(), array_filter($r->getProperties(), fn($x) => !$x->isPrivate() && $own($x))));'
+        . ' $k = array_values(array_map(fn($x) => $x->getName(), array_filter($r->getReflectionConstants(), $own)));'
+        . ' sort($m); sort($p); sort($k);'
         . ' $out[$c] = ["methods" => $m, "constants" => $k, "props" => $p]; } echo json_encode($out);';
     [, $json] = releaseUpgradeRun(['php', '-r', $script, $work . '/old', ...array_keys($classes)], $shop);
     $api = json_decode($json, true);

@@ -23,6 +23,10 @@ try {
         'R63 compat: the fixture records, for every 2.1.x updater, that it loads Migrator after the swap and calls Migrator::apply()');
     assert_true(!in_array('noFileLocks', $r63u212['classes']['FileSystem']['methods'] ?? ['noFileLocks'], true),
         'R63 compat: the 2.1.2 updater has its own FileSystem loaded, without noFileLocks()');
+    $r63uPdo = array_map(static fn(array $r): array => [$r['classes']['ShopPDO']['methods'] ?? null, $r['classes']['ShopPDO']['constants'] ?? null], $r63uReleases);
+    assert_true($r63uPdo !== [] && array_filter($r63uPdo, static fn(array $api): bool => !is_array($api[0]) || !in_array('beginTransaction', $api[0], true)
+        || in_array('prepare', $api[0], true) || in_array('getAvailableDrivers', $api[0], true) || $api[1] !== []) === [],
+        'R63 compat: the fixture records the members ShopPDO declares (beginTransaction), not those PDO gives it, which differ by PHP version (was: recorded on PHP 8.1, the gate failed on 8.3)');
     foreach ($r63uReleases as $r63uVersion => $r63uRelease) {
         assert_equals([], (new UpdaterCompat($r63uRepo))->findings($r63uRelease),
             "R63 compat: nothing the {$r63uVersion} updater runs after the swap (migrations and its own calls) reaches a member its loaded classes lack");
