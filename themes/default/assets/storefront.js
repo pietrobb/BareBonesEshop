@@ -69,6 +69,21 @@
     if (region) region.textContent = message || '';
   }
 
+  // A theme may render several cart links (desktop header + mobile bar): every one must show the new count.
+  // [data-cart-count] is an explicit count slot; .cart-badge[data-cart-badge] is a whole link that holds such a slot.
+  function updateCartCount(count) {
+    const value = String(count);
+    document.querySelectorAll('.cart-icon').forEach((icon) => {
+      if (icon.querySelector('.cart-badge, [data-cart-count]')) return;
+      const badge = document.createElement('span');
+      badge.className = 'cart-badge';
+      icon.appendChild(badge);
+    });
+    document.querySelectorAll('.cart-badge:not([data-cart-badge]), [data-cart-count]').forEach((slot) => {
+      slot.textContent = value;
+    });
+  }
+
   async function addToCart(productId, quantity, variantId, button) {
     const original = button.textContent;
     if (button.dataset.variantPicker && !variantId) {
@@ -98,17 +113,7 @@
         ? String(text.quantityClamped || '').replace('{count}', String(result.quantity))
         : text.added;
       announce(result.clamped ? button.textContent : '');
-      const badge = document.querySelector('.cart-badge');
-      if (badge) badge.textContent = result.count;
-      else {
-        const icon = document.querySelector('.cart-icon');
-        if (icon) {
-          const nextBadge = document.createElement('span');
-          nextBadge.className = 'cart-badge';
-          nextBadge.textContent = result.count;
-          icon.appendChild(nextBadge);
-        }
-      }
+      updateCartCount(result.count);
     } catch {
       button.textContent = text.cartError;
       announce(text.cartError);
