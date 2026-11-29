@@ -146,7 +146,7 @@ class GdprService {
         try {
             return self::hashPii($value);
         } catch (GdprSaltPending $e) {
-            if (!self::$pendingLogged) error_log('GDPR: ' . $e->getMessage() . ' Consent and audit records are kept without their hash meanwhile.');
+            if (!self::$pendingLogged) Logger::phpLog('GDPR: ' . $e->getMessage() . ' Consent and audit records are kept without their hash meanwhile.');
             self::$pendingLogged = true;
             return null;
         }
