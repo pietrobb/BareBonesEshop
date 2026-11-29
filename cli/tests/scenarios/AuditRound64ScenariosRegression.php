@@ -92,10 +92,10 @@ $r64cMon = static function (string $arg): void {
 $r64cMon('--scenarios-failed=0');
 $r64cMon('--scenarios-failed=abc');
 $r64cMon('--scenarios-failed=3');
-// The children wrote this suite's SQLite database. A statement an earlier scenario left unfinished keeps this
+// The children wrote this suite's SQLite database. A statement an earlier scenario left unfinished keeps the suite's
 // connection on its old WAL snapshot, and its next write would then fail with "database is locked" (the whole suite
-// aborted in the next scenario): read and write on a fresh connection.
-if (Db::isSqlite()) Db::reset();
+// aborted in the next scenario): end those reads first (as CustomersOperationsScenario does before its migration).
+foreach ($GLOBALS as $r64cOpenStatement) if ($r64cOpenStatement instanceof PDOStatement) $r64cOpenStatement->closeCursor();
 $r64cRows = Db::get()->query("SELECT severity, phase, context_json FROM operational_incidents WHERE code = 'deploy.scenarios_failed' ORDER BY occurred_at")->fetchAll(PDO::FETCH_ASSOC);
 // Only when the child process sees this suite's database (it reads the deployment config).
 if (count($r64cRows) > $r64cBefore) {
