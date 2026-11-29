@@ -345,6 +345,7 @@ class Setup
             $add(...array_values(self::digitalFilesCheck($probe)));
             $add(...array_values(self::digitalBundlesCheck($probe)));
             $add(...array_values(self::refundCreditNotesCheck($probe)));
+            if (($feed = self::pickupFeedCheck($probe)) !== null) $add(...array_values($feed));
             $pricingFile = $root . '/pricing.json';
             $pricing = is_file($pricingFile) ? (array)json_decode((string)file_get_contents($pricingFile), true) : [];
             $add(...array_values(self::legacyPricingCheck($pricing)));
@@ -618,6 +619,24 @@ class Setup
             ? 'Every download has its file.'
             : count($missing) . ' download(s) have no active file and are not for sale (e.g. ' . implode(', ', array_slice($missing, 0, 5)) . ').',
             'action' => $missing === [] ? '' : 'Add the file for each SKU in Admin → Digital files (or untick Download on the variant).'];
+    }
+
+    /**
+     * R65 (review round 25, medium 9): an active Packeta method priced for a country whose pick-up point feed was never
+     * stored. Checkout refuses its deliveries there (no point can be chosen); null when no Packeta method is active.
+     * @return array{status: string, name: string, message: string, action: string}|null
+     */
+    public static function pickupFeedCheck(PDO $db): ?array {
+        if (!Db::tableExists('shipping_methods', $db) || !Db::tableExists('shipping_rates', $db)) return null;
+        $countries = $db->query("SELECT DISTINCT UPPER(r.country) FROM shipping_rates r JOIN shipping_methods m ON m.code = r.method_code AND m.store_id = r.store_id
+            WHERE m.carrier = 'packeta' AND m.active = 1 AND r.country IS NOT NULL AND r.country <> '' ORDER BY 1")->fetchAll(PDO::FETCH_COLUMN);
+        if ($countries === []) return null;
+        $packeta = Adapters::provider('shipping', 'packeta');
+        $missing = array_values(array_filter($countries, static fn($country): bool => method_exists($packeta, 'pickupPointsListed') && !$packeta->pickupPointsListed((string)$country)));
+        return ['status' => $missing === [] ? 'pass' : 'warn', 'name' => 'shipping.pickup_points', 'message' => $missing === []
+            ? 'Packeta has its pick-up points for ' . implode(', ', $countries) . '.'
+            : 'Packeta has no pick-up points for ' . implode(', ', $missing) . ': checkout refuses its deliveries there.',
+            'action' => $missing === [] ? '' : 'Set SHIP_PACKETA_API_KEY and run php cli/packeta-pickup-points.php ' . implode(' ', $missing) . ' 1–4 times a day from cron, or switch the Packeta method off.'];
     }
 
     /**

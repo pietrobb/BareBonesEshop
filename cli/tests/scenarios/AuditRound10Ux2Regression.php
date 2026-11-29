@@ -47,7 +47,7 @@ foreach ([[9771, 'R10X-A', 1000, 3], [9772, 'R10X-B', 500, 10], [9773, 'R10X-C',
 $r10xReserved = static fn(string $sku): int => (int)$pdo->query("SELECT reserved FROM warehouse_stock WHERE sku = " . $pdo->quote($sku))->fetchColumn();
 $r10xLines = static fn(int $orderId): array => array_map(static fn(array $i): string => $i['sku'] . '×' . $i['quantity'], Orders::items($orderId));
 $r10xBuyer = ['name' => 'R10 Phone Buyer', 'email' => 'r10x-phone@example.com', 'phone' => '+421900000000', 'country' => 'SK',
-    'street' => 'Telefónna 1', 'city' => 'Bratislava', 'zip' => '81101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'sk'];
+    'street' => 'Telefónna 1', 'city' => 'Bratislava', 'zip' => '81101', 'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'sk'];
 
 $r10xParsed = ManualOrder::parseLines("R10X-A 2\nR10X-B x 1\n\nR10X-NOPE 1");
 assert_equals([['R10X-A', 2], ['R10X-B', 1]], array_map(static fn(array $l): array => [$l['sku'], $l['qty']], $r10xParsed['lines']), 'R10 UX7: "SKU qty" lines are parsed');
@@ -116,7 +116,7 @@ $pdo->prepare("DELETE FROM vat_id_cache WHERE vat_id = 'CZ12345678'")->execute()
 $pdo->prepare("INSERT INTO vat_id_cache (vat_id, country, status, trader_name, checked_at, ttl_seconds) VALUES ('CZ12345678', 'CZ', 'valid', 'R10 B2B s.r.o.', :at, 86400)")
     ->execute([':at' => gmdate('Y-m-d H:i:s')]);
 $r10xB2bBuyer = ['name' => 'R10 B2B Buyer', 'email' => 'r10x-b2b@example.com', 'country' => 'CZ', 'street' => 'Obchodní 1', 'city' => 'Praha', 'zip' => '11000',
-    'company' => 'R10 B2B s.r.o.', 'vat_id' => 'CZ12345678', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'cs'];
+    'company' => 'R10 B2B s.r.o.', 'vat_id' => 'CZ12345678', 'pickup_point' => '9102', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'cs'];
 $r10xB2b = ManualOrder::create(ManualOrder::parseLines('R10X-B 1')['lines'], $r10xB2bBuyer, false);
 $r10xB2bId = (int)($r10xB2b['order_id'] ?? 0);
 $r10xB2bOrder = Orders::byId($r10xB2bId) ?? [];

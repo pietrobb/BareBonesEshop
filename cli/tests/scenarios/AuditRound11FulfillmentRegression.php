@@ -93,7 +93,7 @@ try {
     ConsentService::setDefinitionsForTesting([]);
     Security::setRateDbForTesting(new PDO('sqlite::memory:'));
     $r11fBuyer = ['name' => 'R11F COD Buyer', 'email' => 'r11f-cod@example.com', 'phone' => '+421900000012', 'country' => 'SK',
-        'street' => 'Dobierková 2', 'city' => 'Bratislava', 'zip' => '81101', 'shipping_method' => 'packeta', 'payment_method' => 'cod', 'locale' => 'sk'];
+        'street' => 'Dobierková 2', 'city' => 'Bratislava', 'zip' => '81101', 'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment_method' => 'cod', 'locale' => 'sk'];
     $r11fCreated = ManualOrder::create(ManualOrder::parseLines("R11F-A 1\nR11F-B 1")['lines'], $r11fBuyer, false);
     $r11fCodOrderId = (int)($r11fCreated['order_id'] ?? 0);
     assert_true($r11fCreated['ok'] && $r11fCodOrderId > 0, 'R11 COD fee: a COD order is entered (' . ($r11fCreated['error'] ?? 'ok') . ')');

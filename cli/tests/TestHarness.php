@@ -23,6 +23,14 @@ DataOverrides::isolateSuiteForTesting(TEST_DATA_DIR);
     mkdir(TEST_DATA_DIR . '/private/db', 0700, true);
     file_put_contents(TEST_DATA_DIR . '/' . AppConfig::SUITE_FILE,
         '<?php return ' . var_export(AppConfig::suiteConfigForTesting(is_array($developer) ? $developer : [], $example, TEST_DATA_DIR . '/private'), true) . ";\n");
+    // R65: a Packeta point feed as cli/packeta-pickup-points.php stores it (private_cache_dir/packeta). Without one Packeta
+    // offers no point and its deliveries are refused (ShippingService::pickupOptions()); a scenario about that uses its own.
+    mkdir(TEST_DATA_DIR . '/private/cache/packeta', 0700, true);
+    foreach (['SK' => ['9101', '81101', 'Bratislava'], 'CZ' => ['9102', '11000', 'Praha'], 'HU' => ['9103', '1051', 'Budapest'], 'PL' => ['9104', '00-950', 'Warszawa']] as $country => [$id, $zip, $city]) {
+        file_put_contents(TEST_DATA_DIR . '/private/cache/packeta/branch-' . $country . '.json', json_encode([
+            ['id' => $id, 'name' => "Suite Packeta {$city}", 'street' => 'Suite 1', 'city' => $city, 'zip' => $zip],
+        ]));
+    }
 })();
 
 function entrypointSource(string $entrypoint): string {

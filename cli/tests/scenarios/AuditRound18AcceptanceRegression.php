@@ -17,7 +17,7 @@ $pdo->prepare("INSERT INTO products (id, store_id, category_id, name, slug, sku,
 $pdo->prepare("INSERT INTO warehouse_stock (store_id, warehouse_id, sku, qty, reserved) VALUES ('default', ?, 'R18A-T', 20, 0)")->execute([$r18aWarehouse]);
 $r18aLines = ManualOrder::parseLines('R18A-T 1')['lines'];
 $r18aBuyer = static fn(array $over = []): array => $over + ['name' => 'R18 Buyer', 'email' => 'r18a-buyer@example.com', 'country' => 'SK',
-    'street' => 'Hlavná 1', 'city' => 'Košice', 'zip' => '04001', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'de'];
+    'street' => 'Hlavná 1', 'city' => 'Košice', 'zip' => '04001', 'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'de'];
 $r18aAdminLocale = I18n::locale();
 I18n::setLocale('sk');
 $r18aOrders = [];

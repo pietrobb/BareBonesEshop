@@ -48,6 +48,7 @@ function handlePost(string $page, string $action): void {
         'attribute:save' => handleAttributeSave(),
         'attributes:delete' => handleAttributeDelete(),
         'warehouse:save'    => handleWarehouseSave(),
+        'warehouse:stock_transfer' => handleWarehouseStockTransfer(),
         'warehouses:delete' => handleWarehouseDelete(),
         'feed:save'         => handleFeedSave(),
         'feeds:delete'      => handleFeedDelete(),

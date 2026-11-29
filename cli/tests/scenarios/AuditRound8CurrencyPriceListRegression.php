@@ -56,7 +56,9 @@ try {
             $r8cMethods[(string)$r8cMethod['code']] = (int)$r8cMethod['fee'];
         }
         assert_true(isset($r8cMethods['cod'], $r8cMethods['card'], $r8cMethods['bank_transfer']), "R8 price lists {$r8cStore}: cash on delivery, card and bank transfer are offered (" . json_encode($r8cMethods) . ')');
-        assert_true(($r8cMethods['cod'] ?? 0) > 0 && $r8cMethods['cod'] % 100 === 0, "R8 price lists {$r8cStore}: cash on delivery has its fee in whole {$r8cCurrency} units (" . ($r8cMethods['cod'] ?? 0) . ')');
+        // R65 (review round 25): cash on delivery is charged once, as the carrier's COD surcharge (whole units, above); the
+        // COD method of the sample price list has no fee of its own on top.
+        assert_true(($r8cMethods['cod'] ?? -1) === 0, "R8 price lists {$r8cStore}: cash on delivery has no method fee next to the carrier's surcharge (" . ($r8cMethods['cod'] ?? 'none') . ')');
 
         // A cart is charged in its products' currency: EUR goods of the shared catalog in this store must not be
         // quoted the store's price list (104 Kč Packeta would be charged as 104 €); the carriers' EUR tiers apply.

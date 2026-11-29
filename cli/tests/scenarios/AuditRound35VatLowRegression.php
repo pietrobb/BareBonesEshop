@@ -80,7 +80,7 @@ try {
     $_SESSION['cart'] = [];
     $r35vManual = ManualOrder::create(ManualOrder::parseLines('R35V-BOOK 1')['lines'], ['name' => 'R35V Empfang', 'email' => 'r35v-manual@example.com',
         'country' => 'SK', 'street' => 'Dodacia 1', 'city' => 'Bratislava', 'zip' => '81101', 'company' => 'R35V GmbH', 'vat_id' => 'DE999999935',
-        'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'de', 'billing_different' => '1', 'billing_name' => 'R35V Buchhaltung',
+        'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'de', 'billing_different' => '1', 'billing_name' => 'R35V Buchhaltung',
         'billing_street' => 'Rechnungsweg 2', 'billing_city' => 'Berlin', 'billing_zip' => '10115', 'billing_country' => 'DE'], false);
     $r35vManualId = (int)($r35vManual['order_id'] ?? 0);
     if ($r35vManualId > 0) $r35vOrders[] = $r35vManualId;

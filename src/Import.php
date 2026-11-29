@@ -133,7 +133,10 @@ class Import {
                 $limitExceeded = true;
                 break;
             }
-            $pending[] = [$lineNum, count($row) === count($header) ? array_combine($header, array_map([self::class, 'csvCellDecode'], $row)) : null];
+            $fields = count($row) === count($header) ? array_combine($header, array_map([self::class, 'csvCellDecode'], $row)) : null;
+            // R65: a variant row of the products export (variant_of = its product's SKU) is not a product; variants are edited in the product editor.
+            if ($fields !== null && trim((string)($fields['variant_of'] ?? '')) !== '') continue;
+            $pending[] = [$lineNum, $fields];
         }
         self::flushBatch($pending, $imported, $errors, $noDownload, $db, $productTypeOverride);
         fclose($handle);
@@ -394,7 +397,8 @@ class Import {
         $set = ['name' => $name];
         if ($has('slug')) $set['slug'] = trim((string)$data['slug']) ?: self::productSlug($name, (string)$existing['sku']);
         if ($has('product_type')) $set['product_type'] = self::productType($data['product_type']);
-        if ($has('category')) $set['category_id'] = self::ensureCategory(trim((string)$data['category']) ?: 'uncategorized', $db);
+        // R65: an empty category cell (the export of a product without one) keeps the product's category.
+        if ($has('category') && trim((string)$data['category']) !== '') $set['category_id'] = self::ensureCategory(trim((string)$data['category']) ?: 'uncategorized', $db);
         if ($has('price') && trim((string)$data['price']) !== '') $set['price'] = self::assertVariantFloor((int)$existing['id'], self::parsePriceToCents($data['price']));
         if ($has('compare_price')) $set['compare_price'] = !empty($data['compare_price']) ? self::parsePriceToCents($data['compare_price']) : null;
         if ($has('stock') && trim((string)$data['stock']) !== '') $set['stock'] = (int)$data['stock'];

@@ -455,6 +455,18 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   those days. **Returns of these orders now wait for their payout:** "Refunded" issues the credit note and the refund
   shows as awaiting payout on the order page, with the customer's IBAN; send the money and confirm it there. Only then
   is the customer e-mailed and the payment marked partially refunded or refunded.
+- **Migration** `20261129130000_cod_fee_once` (review round 25): the sample price lists charged cash on delivery twice,
+  the COD payment method's fee on top of the carrier's COD surcharge (1.20 € + 1.50 €, in the Czech store 39 + 35 Kč).
+  The method's seeded fee is set to 0 where it was never changed in Admin → Payments; a fee you saved stays.
+- **Every Packeta order needs a pick-up point (review round 25).** Packeta delivers only to its points, so its parcel
+  rate now requires one as its point rate does ("Choose a pick-up point"); before, an order without a point was taken
+  to the address. Without the country's stored point feed (no `SHIP_PACKETA_API_KEY` or no
+  `cli/packeta-pickup-points.php` cron) Packeta orders are refused with "no pick-up points" and the doctor warns. Set
+  up the feed before upgrading; for home delivery use another carrier.
+- **CSV exports (review round 25):** both start with a UTF-8 BOM. The products export adds `category`, `variant` and
+  `variant_of` (a variant row follows its product; the import skips variant rows, and an empty `category` cell keeps
+  the product's category). The orders export gives `created_at` in the store's time zone (was UTC) and adds
+  `invoice_number` and `vat_breakdown`. Scripts that read these files by column position should be checked.
 - **Check the orders of stores added in Admin → Stores (review round 23, high V1).** Up to this release a store added
   there (`"legal": {"seller": "default"}`) charged VAT, chose the `shipping.json` home zone and pre-selected the buyer's
   country as a Slovak seller. Its invoices named your real seller, but at the Slovak rate (a Czech or German shop's
@@ -504,6 +516,11 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
 
 ### Changes
 
+- **Stock per warehouse and a domestic IČ DPH VIES calls invalid (round 65).** The warehouse page in Admin → Warehouses
+  lists its stock rows (on hand, reserved, free; search by SKU or name) and moves free units of a SKU to another
+  warehouse, with a ledger entry each way. An IČ DPH of the seller's own state that VIES answers is invalid stays on a
+  domestic order (it changes no VAT there), marked as not verified in VIES, and the checkout says so; before, it was
+  dropped without a word. A foreign VAT ID VIES calls invalid is still left out.
 - **Safe upgrades: staging copy, browser scenarios on the shop's own theme, Telegram alerts (round 64).** After
   add-to-cart `storefront.js` refreshes every cart link of the theme (was: only the first `.cart-badge`, so a theme
   with a desktop and a mobile cart link showed the new count only after a reload). Incident alerts go to Telegram as

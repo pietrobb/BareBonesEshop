@@ -518,14 +518,19 @@ class ShippingService
      * required: the rate only delivers to a point (service_type pickup or pickup_required);
      * a parcel rate that supports pick-up may also go to the address. Carriers without the
      * lifecycle contract (in-store pickup) offer no list and need no choice.
+     * R65 (review round 25, medium 9): a carrier that only delivers to its points (optional pickupPointRequired(), Packeta)
+     * needs a point for every rate, parcel included: refused as "choose a point" with its feed stored and as "no pick-up
+     * points for this address" when the list was never stored (optional pickupPointsListed(): Packeta without
+     * SHIP_PACKETA_API_KEY and its feed cron). Was: a Packeta order without a point was taken either way.
      * @return array{points: list<array{id:string,name:string,address:string}>, required: bool}
      */
     public static function pickupOptions(array $rate, string $country, string $postalCode): array
     {
         $adapter = self::pickupAdapter($rate);
         if ($adapter === null) return ['points' => [], 'required' => false];
-        $required = ($rate['service_type'] ?? '') === 'pickup' || !empty($rate['pickup_required']);
+        $required = ($rate['service_type'] ?? '') === 'pickup' || !empty($rate['pickup_required']) || self::adapterRequiresPoint($adapter);
         try {
+            if (method_exists($adapter, 'pickupPointsListed') && !$adapter->pickupPointsListed(strtoupper(trim($country)))) return ['points' => [], 'required' => $required];
             $points = $adapter->pickupPoints(strtoupper(trim($country)), trim($postalCode));
         } catch (\Throwable $e) {
             Logger::phpLog('Pick-up points unavailable for ' . $adapter->carrierId() . ': ' . $e->getMessage());
@@ -551,11 +556,19 @@ class ShippingService
     /** Carrier adapter that lists pick-up points for this rate, or null when the rate has no point choice. */
     public static function pickupAdapter(array $rate): ?ShippingLifecycleAdapter
     {
-        if (($rate['service_type'] ?? '') !== 'pickup' && empty($rate['pickup_required']) && empty($rate['supports_pickup'])) return null;
+        $choice = ($rate['service_type'] ?? '') === 'pickup' || !empty($rate['pickup_required']) || !empty($rate['supports_pickup']);
         foreach (self::resolveAdapters() as $adapter) {
-            if ($adapter->carrierId() === (string)($rate['carrier'] ?? '')) return $adapter instanceof ShippingLifecycleAdapter ? $adapter : null;
+            if ($adapter->carrierId() !== (string)($rate['carrier'] ?? '')) continue;
+            if (!$adapter instanceof ShippingLifecycleAdapter) return null;
+            return $choice || self::adapterRequiresPoint($adapter) ? $adapter : null;
         }
         return null;
+    }
+
+    /** A carrier that only delivers to its points (optional pickupPointRequired(), e.g. Packeta) needs one for every rate. */
+    private static function adapterRequiresPoint(ShippingLifecycleAdapter $adapter): bool
+    {
+        return method_exists($adapter, 'pickupPointRequired') && $adapter->pickupPointRequired() === true;
     }
 
     /**

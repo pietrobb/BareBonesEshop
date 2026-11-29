@@ -108,7 +108,7 @@ try {
         // Packeta's EUR tier for 0.5 kg to Slovakia is 2.99 EUR plus 1 EUR COD; GLS's built-in COD fee is 1.50 EUR.
         foreach (['packeta' => 100, 'gls' => 150] as $method => $surcharge) {
             $label = "R38 shipping COD {$r38cDriver}/{$method}";
-            $input = ['shipping_method' => $method];
+            $input = ['shipping_method' => $method] + ($method === 'packeta' ? ['pickup_point' => '9101'] : []);
             [$exit, $page, $noise] = $r38cRun([$r38cDriver, 'refresh', $r38cApp, $r38cTarget, $r38cRoot, json_encode($input + ['checkout_refresh' => '1'])]);
             $html = (string)($page['output'] ?? '');
             $quoted = preg_match('~name="quoted_total" value="(\d+)"~', $html, $m) ? (int)$m[1] : null;

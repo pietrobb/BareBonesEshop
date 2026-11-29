@@ -218,7 +218,8 @@ $architectureBudgets = [
     // +1 function R55 UX: the CSV import templates are downloaded from the import page (handleImportTemplate).
     // +1 function R57: shippingFileMethods() lists the shipping.json methods on the shipping page (R58: moved to ShippingFile.php).
     // +3 lines, +1 function R61: a rate keeps its delivery days saved before R60, a refused name says it shows nothing (methodSaveError).
-    'src/Entrypoints/Admin/Operations.php' => ['lines' => 763, 'functions' => 39, 'max_function_lines' => 74, 'coupling' => 23],
+    // +2 lines R65: the warehouse page shows its stock and moves it to another warehouse (WarehouseStock.php).
+    'src/Entrypoints/Admin/Operations.php' => ['lines' => 765, 'functions' => 39, 'max_function_lines' => 74, 'coupling' => 23],
     // R58: Standard/Express of shipping.json switched and priced on the shipping page (settings in the data directory).
     // +5 lines R60: the page saves full Standard/Express settings and "Restore defaults" names the shipping.json values.
     // +15 lines, +1 function R62: the doctor's shipping "Fix" explains the edited file and unreadable settings in every store (shippingFileNotices).
@@ -260,6 +261,8 @@ $architectureBudgets = [
     // R65: the order's downloads card and "Deliver e-book" by hand (moved out of Orders.php, which is at its budget).
     'src/Entrypoints/Admin/OrderDigital.php' => ['lines' => 52, 'functions' => 2, 'max_function_lines' => 34, 'coupling' => 4],
     'src/Entrypoints/Admin/RefundPayout.php' => ['lines' => 64, 'functions' => 3, 'max_function_lines' => 33, 'coupling' => 5],
+    // R65: a warehouse's stock rows and moving free units to another warehouse (review round 25, medium 9).
+    'src/Entrypoints/Admin/WarehouseStock.php' => ['lines' => 81, 'functions' => 2, 'max_function_lines' => 49, 'coupling' => 5],
     // +1 coupling R50: Promotions lists the pricing.json cart rules that apply in checkout (Pricing::activeCartRules).
     // +1 coupling R50 (setup): the promotion and price-list forms name and post their target store (AdminStoreScope::targetField).
     'src/Entrypoints/Admin/PricingRules.php' => ['lines' => 235, 'functions' => 7, 'max_function_lines' => 115, 'coupling' => 7],
@@ -269,7 +272,8 @@ $architectureBudgets = [
     // R8 complaints list and the written decision; the transitions live in Complaints.
     'src/Entrypoints/Admin/Complaints.php' => ['lines' => 70, 'functions' => 2, 'max_function_lines' => 55, 'coupling' => 4],
     // +1 line R58: shipping:file_method_save.
-    'src/Entrypoints/Admin/Request.php' => ['lines' => 91, 'functions' => 1, 'max_function_lines' => 9, 'coupling' => 2],
+    // +1 line R65: warehouse:stock_transfer.
+    'src/Entrypoints/Admin/Request.php' => ['lines' => 92, 'functions' => 1, 'max_function_lines' => 9, 'coupling' => 2],
     // +1 function, +1 coupling: adminCodeLabel shows stored codes (product/page status, attribute type) in the admin language (A15.5).
     // +lines: windowed pagination (first, last and a window around the current page) instead of one link per page.
     // +5 lines R21: a flash message lists its details (the rows an import or feed sync refused, and why).

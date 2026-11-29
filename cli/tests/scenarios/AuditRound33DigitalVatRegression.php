@@ -84,7 +84,7 @@ try {
     $pdo->prepare("INSERT INTO warehouse_stock (store_id, warehouse_id, sku, qty, reserved) VALUES ('default', :wh, 'R33V-BOOK', 10, 0)")->execute([':wh' => $r33vWarehouse]);
     $_SESSION['cart'] = [];
     $r33vBuyer = ['name' => 'R33V Příjemce', 'email' => 'r33v-b2b@example.com', 'country' => 'CZ', 'street' => 'Dodací 1', 'city' => 'Praha', 'zip' => '11000',
-        'company' => 'R33V s.r.o.', 'vat_id' => 'CZ87654321', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'cs',
+        'company' => 'R33V s.r.o.', 'vat_id' => 'CZ87654321', 'pickup_point' => '9102', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'cs',
         'billing_different' => '1', 'billing_name' => 'R33V Účtárna', 'billing_street' => 'Fakturační 2', 'billing_city' => 'Brno', 'billing_zip' => '60200', 'billing_country' => 'CZ'];
     $r33vCreated = ManualOrder::create(ManualOrder::parseLines('R33V-BOOK 1')['lines'], $r33vBuyer, false);
     $r33vId = (int)($r33vCreated['order_id'] ?? 0);

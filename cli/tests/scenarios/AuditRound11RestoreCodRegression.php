@@ -100,7 +100,7 @@ try {
     }
     $r11rLines = static fn(int $orderId): array => array_map(static fn(array $i): string => $i['sku'] . '×' . $i['quantity'], Orders::items($orderId));
     $r11rBuyer = ['name' => 'R11 COD Buyer', 'email' => 'r11r-cod@example.com', 'phone' => '+421900000011', 'country' => 'SK',
-        'street' => 'Dobierková 1', 'city' => 'Bratislava', 'zip' => '81101', 'shipping_method' => 'packeta', 'payment_method' => 'cod', 'locale' => 'sk'];
+        'street' => 'Dobierková 1', 'city' => 'Bratislava', 'zip' => '81101', 'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment_method' => 'cod', 'locale' => 'sk'];
     $r11rCreated = ManualOrder::create(ManualOrder::parseLines("R11R-A 1\nR11R-B 1")['lines'], $r11rBuyer, false);
     $r11rOrderId = (int)($r11rCreated['order_id'] ?? 0);
     assert_true($r11rCreated['ok'] && $r11rOrderId > 0, 'R11 H4: a COD order is entered (' . ($r11rCreated['error'] ?? 'ok') . ' ' . ($r11rCreated['detail'] ?? '') . ')');

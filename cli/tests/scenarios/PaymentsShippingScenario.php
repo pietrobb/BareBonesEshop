@@ -519,7 +519,7 @@ $_POST = [
     'city' => 'Bratislava',
     'zip' => '811 01',
     'country' => 'SK',
-    'shipping_method' => 'packeta',
+    'pickup_point' => '9101', 'shipping_method' => 'packeta',
     'payment_method' => 'card',
 ];
 $_SERVER['HTTP_HOST'] = 'attacker.example';

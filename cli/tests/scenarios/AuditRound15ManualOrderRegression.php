@@ -16,7 +16,7 @@ $pdo->prepare("INSERT INTO products (id, store_id, category_id, name, slug, sku,
 $pdo->prepare("INSERT INTO warehouse_stock (store_id, warehouse_id, sku, qty, reserved) VALUES ('default', ?, 'R15M-A', 20, 0)")->execute([$r15mWarehouse]);
 $r15mLines = ManualOrder::parseLines('R15M-A 1')['lines'];
 $r15mBuyer = static fn(string $email): array => ['name' => 'R15 Victim', 'email' => $email, 'phone' => '+421900111222', 'country' => 'SK',
-    'street' => 'Tajná 7', 'city' => 'Bratislava', 'zip' => '81101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'sk'];
+    'street' => 'Tajná 7', 'city' => 'Bratislava', 'zip' => '81101', 'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'sk'];
 $r15mCustomerOf = static fn(int $orderId): ?int => ($id = (int)(Orders::byId($orderId)['customer_id'] ?? 0)) > 0 ? $id : null;
 
 // The attacker signs up with the victim's address and never verifies it (they cannot read that mailbox).

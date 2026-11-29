@@ -127,7 +127,8 @@ foreach ($a152Drivers as $a152Driver => $_) {
 
         // CSV export: every cell a spreadsheet would run as a formula starts with an apostrophe.
         $a152Csv = $a152Request('export', []);
-        $a152Rows = array_map(static fn(string $line): array => str_getcsv($line, ',', '"', ''), preg_split('/\r?\n(?=[^\r\n])/', rtrim($a152Csv['output'], "\n")));
+        // R65: the export starts with a UTF-8 BOM (Excel).
+        $a152Rows = array_map(static fn(string $line): array => str_getcsv($line, ',', '"', ''), preg_split('/\r?\n(?=[^\r\n])/', rtrim(preg_replace('/^\xEF\xBB\xBF/', '', $a152Csv['output']), "\n")));
         assert_equals('order_number', $a152Rows[0][0] ?? null, "{$a152Label}: the admin can export orders as CSV");
         $a152ByNumber = [];
         foreach (array_slice($a152Rows, 1) as $a152Row) if (count($a152Row) === count($a152Rows[0])) $a152ByNumber[$a152Row[0]] = array_combine($a152Rows[0], $a152Row);

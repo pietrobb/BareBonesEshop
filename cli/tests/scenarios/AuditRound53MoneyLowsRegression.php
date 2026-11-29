@@ -61,7 +61,7 @@ try {
         ->execute([$r53mCompany]);
     $r53mMember = (int)$pdo->lastInsertId();
     $r53mManual = ManualOrder::create(ManualOrder::parseLines('R53M-GOODS 2')['lines'], ['name' => 'R53M Member', 'email' => 'r53m-member@example.test',
-        'phone' => '+421900000053', 'country' => 'SK', 'street' => 'Úverová 3', 'city' => 'Bratislava', 'zip' => '81101', 'shipping_method' => 'packeta',
+        'phone' => '+421900000053', 'country' => 'SK', 'street' => 'Úverová 3', 'city' => 'Bratislava', 'zip' => '81101', 'pickup_point' => '9101', 'shipping_method' => 'packeta',
         'payment_method' => 'bank_transfer', 'locale' => 'sk'], false);
     $r53mInvoiced = (int)($r53mManual['order_id'] ?? 0);
     assert_true($r53mInvoiced > 0, 'R53 invoice edit: the member\'s order is entered (' . ($r53mManual['error'] ?? 'ok') . ')');

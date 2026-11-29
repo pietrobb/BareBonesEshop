@@ -95,7 +95,7 @@ $_SESSION = ['cart' => [], 'csrf_token' => 'pm-synthetic'];
 Cart::add((int)$payProduct['id'], null, 1);
 $pmOrdersBefore = (int)$pdo->query('SELECT COUNT(*) FROM orders')->fetchColumn();
 $pmOffline = checkoutExecute(['name' => 'Smoke', 'email' => 'pm-synthetic-cod@example.test', 'street' => 'Smoke 1', 'city' => 'Bratislava',
-    'zip' => '81101', 'country' => 'SK', 'shipping_method' => 'packeta', 'payment_method' => 'cod'],
+    'zip' => '81101', 'country' => 'SK', 'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment_method' => 'cod'],
     array_replace($pmConfig, ['app_url' => 'https://shop.example', 'monitoring' => ['synthetic_token' => $pmToken]]));
 assert_equals('checkout.error.synthetic_requires_online', (string)($pmOffline['error_code'] ?? ''), 'P0 synthetic: offline payment is refused');
 assert_equals($pmOrdersBefore, (int)$pdo->query('SELECT COUNT(*) FROM orders')->fetchColumn(), 'P0 synthetic: refused smoke creates no order');

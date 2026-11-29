@@ -1073,29 +1073,9 @@ function handleExport(): void {
     fclose($out);
     exit;
 }
-/** Products CSV in the Import::csv() format (prices in euros), so an edited export can be imported back. */
+/** Products CSV of the current catalog (ProductExport::writeCsv()), with the admin list's search and status filter. */
 function exportProductsCsv($out, string $search = '', string $statusFilter = ''): void {
-    $where = "store_id = :store";
-    $params = [':store' => StoreContext::current()->catalogId()];
-    if ($search) {
-        $where .= " AND (name LIKE :q ESCAPE '!' OR sku LIKE :q2 ESCAPE '!')";
-        $escaped = Db::likeLiteral($search);
-        $params[':q'] = "%{$escaped}%";
-        $params[':q2'] = "%{$escaped}%";
-    }
-    if ($statusFilter) { $where .= " AND status = :status"; $params[':status'] = $statusFilter; }
-
-    // Unbuffered on MySQL: rows stream to the CSV instead of the whole catalog being held in memory.
-    $stmt = Db::executeUnbuffered("SELECT sku, name, slug, product_type, price, compare_price, stock, status, summary, weight_g,
-        stock_low_threshold, stock_critical_threshold, vat_class FROM products WHERE {$where} ORDER BY id", $params);
-
-    $header = ['sku', 'name', 'slug', 'product_type', 'price', 'compare_price', 'stock', 'status', 'summary', 'weight_g', 'stock_low_threshold', 'stock_critical_threshold', 'vat_class'];
-    // A failure mid-stream is logged, raised as an incident and thrown (CsvExportTruncated).
-    CsvExport::stream($out, $stmt, $header, static function (array $row): array {
-        $row['price'] = Import::formatCents((int)$row['price']);
-        if ($row['compare_price'] !== null) $row['compare_price'] = Import::formatCents((int)$row['compare_price']);
-        return array_values(array_map([Security::class, 'csvCell'], $row));
-    }, 'products');
+    ProductExport::writeCsv($out, $search, $statusFilter);
 }
 function pageAttributes(): void {
     $db = Db::get();

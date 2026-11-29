@@ -96,8 +96,9 @@ try {
     ], 'R33 invoice: an IČ DPH VIES answered is invalid is not stored for the invoice (was printed as the buyer\'s VAT registration)');
     $handlers = (string)file_get_contents($r33mRoot . '/src/Http/ApiHandlers.php');
     $manual = (string)file_get_contents($r33mRoot . '/src/ManualOrder.php');
-    assert_true(str_contains($handlers, "\$buyerCompany['fields'] = CheckoutService::withoutInvalidVatId(\$buyerCompany['fields'], \$vatIdStatus);")
-        && str_contains($manual, "\$company['fields'] = CheckoutService::withoutInvalidVatId(\$company['fields'], \$vat['vat_id_status']);"),
+    // R65: with the seller's country, which keeps a domestic one as unverified (AuditRound65OpsRegression).
+    assert_true(str_contains($handlers, "\$buyerCompany['fields'] = CheckoutService::withoutInvalidVatId(\$buyerCompany['fields'], \$vatIdStatus, \$sellerCountry);")
+        && str_contains($manual, "\$company['fields'] = CheckoutService::withoutInvalidVatId(\$company['fields'], \$vat['vat_id_status'], \$vat['seller_country']);"),
         'R33 invoice: checkout (HTML and API) and the manual order both drop it');
 } catch (Throwable $e) {
     assert_true(false, 'R33 invalid VAT ID (' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine() . ')');

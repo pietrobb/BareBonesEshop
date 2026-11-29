@@ -15,7 +15,7 @@ $_SERVER['REQUEST_METHOD'] = 'POST';
 $_SERVER['REMOTE_ADDR'] = '127.0.7.1';
 $_SESSION['csrf_token'] = 'a071-checkout';
 $_POST = ['csrf_token' => 'a071-checkout', 'name' => 'A071 Buyer', 'email' => 'a071-role@example.com', 'country' => 'SK',
-    'street' => 'Role 1', 'city' => 'Bratislava', 'zip' => '81101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer'];
+    'street' => 'Role 1', 'city' => 'Bratislava', 'zip' => '81101', 'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer'];
 $a071Checkout = apiCheckout();
 $_POST = [];
 Cart::clear();
@@ -144,7 +144,7 @@ try {
     $_SERVER['REQUEST_METHOD'] = 'POST';
     $_SESSION['csrf_token'] = 'crm5-checkout';
     $_POST = ['csrf_token' => 'crm5-checkout', 'name' => 'CRM5 Buyer', 'email' => 'crm5@example.com', 'country' => 'SK',
-        'street' => 'Credit 1', 'city' => 'Bratislava', 'zip' => '81101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer'];
+        'street' => 'Credit 1', 'city' => 'Bratislava', 'zip' => '81101', 'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer'];
     $crm5Checkout = apiCheckout();
     $_POST = [];
     Cart::clear();
@@ -188,7 +188,7 @@ try {
     $_SERVER['REQUEST_METHOD'] = 'POST';
     $_SESSION['csrf_token'] = 'r63-checkout';
     $_POST = ['csrf_token' => 'r63-checkout', 'name' => 'R63 Buyer', 'email' => 'r63-rma@example.com', 'country' => 'SK',
-        'street' => 'Credit 2', 'city' => 'Bratislava', 'zip' => '81101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer'];
+        'street' => 'Credit 2', 'city' => 'Bratislava', 'zip' => '81101', 'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer'];
     $r63mOrderId = (int)(apiCheckout()['order_id'] ?? 0);
     $_POST = [];
     Cart::clear();
@@ -216,7 +216,7 @@ try {
         // A fresh checkout throttle (10 per IP, 5 per session): the full suite's earlier checkouts count against it.
         Security::setRateDbForTesting(new PDO('sqlite::memory:'));
         $_POST = ['csrf_token' => 'r49-checkout', 'name' => 'R49 Buyer', 'email' => $email, 'country' => 'SK',
-            'street' => 'Return 49', 'city' => 'Bratislava', 'zip' => '81101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer'];
+            'street' => 'Return 49', 'city' => 'Bratislava', 'zip' => '81101', 'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer'];
         $checkout = apiCheckout();
         $_POST = [];
         Cart::clear();

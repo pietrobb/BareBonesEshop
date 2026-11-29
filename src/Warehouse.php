@@ -475,6 +475,52 @@ class Warehouse {
     }
 
     /**
+     * R65 (review round 25, medium 9): move $qty free units of $sku from one warehouse of the catalog to another, in one
+     * transaction under checkout's lock order: a transfer_out and a transfer_in movement, each naming the other
+     * warehouse; what the shop can sell in total does not change. Reserved units stay where they are.
+     */
+    public static function transfer(int $fromId, int $toId, string $sku, int $qty): void {
+        if ($qty <= 0) throw new InvalidArgumentException('Transfer quantity must be positive');
+        if ($fromId === $toId) throw new InvalidArgumentException('Source and target warehouse must differ');
+        if (!self::byId($fromId) || !self::byId($toId)) throw new RuntimeException('Warehouse not found in active store');
+        self::transactional(static function () use ($fromId, $toId, $sku, $qty): void {
+            Inventory::lockStockSkus([$sku]);
+            $from = self::stockRow($fromId, $sku, false);
+            $free = $from === null ? 0 : (int)$from['qty'] - (int)$from['reserved'];
+            if ($free < $qty) throw new RuntimeException("Only {$free} free units of SKU {$sku} in the source warehouse");
+            self::applyAdjustment($fromId, $sku, -$qty, 'transfer_out', 'warehouse_transfer', $toId, null);
+            self::applyAdjustment($toId, $sku, $qty, 'transfer_in', 'warehouse_transfer', $fromId, null);
+        });
+    }
+
+    /**
+     * One page of a warehouse's stock rows (SKU order) with the product or variant name, optionally by SKU or name.
+     * @return array{rows: list<array>, total: int}
+     */
+    public static function stockPage(int $warehouseId, string $search, int $page, int $perPage = 50): array {
+        $catalog = StoreContext::current()->catalogId();
+        $where = 'ws.warehouse_id = :wh AND ws.store_id = :store';
+        $params = [':wh' => $warehouseId, ':store' => $catalog];
+        $name = "COALESCE(p.name, vp.name, '')";
+        if ($search !== '') {
+            $where .= " AND (ws.sku LIKE :q ESCAPE '!' OR {$name} LIKE :q2 ESCAPE '!')";
+            $params[':q'] = $params[':q2'] = '%' . Db::likeLiteral($search) . '%';
+        }
+        $from = "FROM warehouse_stock ws
+            LEFT JOIN products p ON p.sku = ws.sku AND p.store_id = ws.store_id
+            LEFT JOIN variants v ON v.sku = ws.sku AND p.id IS NULL
+            LEFT JOIN products vp ON vp.id = v.product_id AND vp.store_id = ws.store_id";
+        $count = Db::get()->prepare("SELECT COUNT(*) {$from} WHERE {$where}");
+        $count->execute($params);
+        $total = (int)$count->fetchColumn();
+        $stmt = Db::get()->prepare("SELECT ws.sku, ws.qty, ws.reserved, {$name} AS name,
+                CASE WHEN v.id IS NOT NULL THEN v.name ELSE '' END AS variant
+            {$from} WHERE {$where} ORDER BY ws.sku LIMIT " . max(1, $perPage) . ' OFFSET ' . (max(1, $page) - 1) * max(1, $perPage));
+        $stmt->execute($params);
+        return ['rows' => $stmt->fetchAll(PDO::FETCH_ASSOC), 'total' => $total];
+    }
+
+    /**
      * $fn() in its own transaction. R53 (low): one MySQL picked as the victim of a deadlock (it rolled the transaction
      * back) runs again, up to three times, like the checkout (R51). Was: the admin's stock edit failed with "stock not
      * changed" and an API adjustment with a 500. Inside a caller's transaction it just runs: the caller owns the retry.

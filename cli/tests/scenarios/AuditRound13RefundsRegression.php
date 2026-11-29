@@ -119,7 +119,7 @@ $r13rCheckout = static function (string $tag) use (&$r13rOrders): int {
     $_SERVER['REQUEST_METHOD'] = 'POST';
     $_SESSION['csrf_token'] = 'r13r-' . $tag;
     $_POST = ['csrf_token' => 'r13r-' . $tag, 'name' => 'R13R Buyer', 'email' => 'r13r-' . $tag . '@example.com', 'country' => 'SK',
-        'street' => 'Refund 1', 'city' => 'Bratislava', 'zip' => '81101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer'];
+        'street' => 'Refund 1', 'city' => 'Bratislava', 'zip' => '81101', 'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer'];
     $result = apiCheckout();
     $_POST = [];
     Cart::clear();
