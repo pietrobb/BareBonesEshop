@@ -307,7 +307,7 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   `Mgr. art.` whole. A Stripe `charge.refunded` whose refunds cannot be listed is explained by an admin refund only once
   its job has reached Stripe; one still queued no longer hides a dashboard refund of the same money.
 - **Admin layout and audit (review round 37):** desktop pages shrink around their scrollable tables instead of widening the window. Checkout radio controls keep their own width. Item-refund audit states describe refunds, not incoming payments, and the checkout-session event has a translated label.
-- **Theme assets:** the default theme is version 2.3.19 (bookshop 1.0.2), so browsers fetch the changed `storefront.css` and
+- **Theme assets:** the default theme is version 2.3.20 (bookshop 1.0.2), so browsers fetch the changed `storefront.css` and
   `storefront.js` (served with a year of cache under `?v=<theme version>`). A theme copied from the default one that
   takes over these changes bumps its own `version`.
 - **Customer sign-in needs a confirmed e-mail address.** A customer who never confirmed the address is sent the
@@ -522,6 +522,16 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
 
 ### Changes
 
+- **Packeta labels, tracking and map widget (not yet verified with live credentials).** Admin → Shipping → Packeta
+  takes the API key, API password (stored encrypted, never shown), sender indication, label format and default weight;
+  `SHIP_PACKETA_API_KEY`, `SHIP_PACKETA_API_PASSWORD` and `SHIP_PACKETA_SENDER` win over them. With key and password,
+  "Create label" creates the Packeta packet for the order's pick-up point (cash on delivery in whole CZK, HUF in
+  multiples of 5) and stores its PDF label ("Download label"), cancelling a parcel cancels the packet, and "Validate
+  with Packeta" checks an order's packet data without creating anything. Optional: the checkout lets the customer pick a
+  point or Z-BOX on Packeta's map (the point is checked on the server; the Content-Security-Policy allows
+  widget.packeta.com only while it is on), and the worker polls shipped parcels every few hours, delivers the order on
+  "delivered" and flags returned or cancelled parcels for the admin. Nothing changes until Packeta is configured. See
+  `docs/PACKETA.md` for the first test with real credentials and what is still unverified.
 - **Stock per warehouse and a domestic IČ DPH VIES calls invalid (round 65).** The warehouse page in Admin → Warehouses
   lists its stock rows (on hand, reserved, free; search by SKU or name) and moves free units of a SKU to another
   warehouse, with a ledger entry each way. An IČ DPH of the seller's own state that VIES answers is invalid stays on a

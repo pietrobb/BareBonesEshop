@@ -1,0 +1,132 @@
+# Packeta (Zasilkovna)
+
+Delivery to Packeta pick-up points and Z-BOX: point choice in the checkout, labels, cancellation and tracking through
+the Packeta Packet API. Written against docs.packeta.com (read 2026-11-30). **Packeta has no sandbox and this code has
+only been run against a mock transport**: the first run with real credentials is a test, see
+[First test with real credentials](#first-test-with-real-credentials). Everything that the documentation does not state
+exactly is listed under [Unverified assumptions](#unverified-assumptions), each kept in one place in the code.
+
+Nothing changes until Packeta is configured: without an API key and API password labels stay unavailable ("book the
+parcel in the Packeta portal", or mock labels with `SHIP_MOCK_LABELS=1` for development), the checkout widget, its
+Content-Security-Policy hosts and the tracking job stay off.
+
+## What is implemented
+
+| Part | Where | What it does |
+| --- | --- | --- |
+| Packet API client | `src/PacketaApi.php`, `src/PacketaApiException.php` | REST/XML over HTTPS POST to `https://www.zasilkovna.cz/api/rest`, no library. `createPacket`, `packetAttributesValid`, `packetLabelPdf`, `packetsLabelsPdf`, `packetStatus`, `cancelPacket`. Values escaped by DOM, control characters dropped; answers parsed with `LIBXML_NONET`, no entity substitution, any DOCTYPE refused (no XXE). Faults (`PacketAttributesFault` with its per-attribute faults, `IncorrectApiPasswordFault`, `CancelNotAllowedFault` …) become one readable admin message. 20 s timeout, no redirects, HTTPS only, 16 MiB answer limit. The API password is only in the request body: never logged, never in an exception. Tests inject a transport (`PacketaApi::setFixtureTransport()`). |
+| Settings | `src/PacketaSettings.php`, Admin → Shipping → Packeta (`src/Entrypoints/Admin/PacketaAdmin.php`) | API key, API password, sender indication ("eshop"), label format (default `A6 on A4`), default parcel weight (1 kg), checkout widget on/off, tracking on/off. Stored in `packeta.json` in the private data directory (mode 0600); the password is encrypted like the SMTP password of `mail.json` (key derived from `admin_identity_key`) and never shown again. Environment variables win. Saving needs `shipping.manage` in every store (the settings apply to all stores), a CSRF token, and is audited without the key or password (only "set"). |
+| Labels | `PacketaShipping::generateLabel()`, Admin → Orders → order → Shipments | "Create label" creates the packet (`createPacket`) and fetches its PDF (`packetLabelPdf`, configured format). The packet barcode (`Z…`) is the AWB and the tracking number of the order and parcel. The PDF is stored with the label and downloaded with "Download label" (`admin.php?p=shipping_label`); a PDF that failed the first time is fetched again on download. Packeta's refusal reasons are shown in the admin. |
+| Validate with Packeta | button next to "Create label" (Packeta order, API connected) | `packetAttributesValid` with exactly the data the label would send: a dry run, nothing is created. |
+| Cancel | cancelling a planned parcel or the order (existing flows) | `cancelPacket`; a packet already handed in stays active (`CancelNotAllowedFault`) and is reported as a label still active, as for other carriers. |
+| Tracking | `src/PacketaTracking.php`, `cli/worker.php` | Off by default. When on (and the API connected), the worker queues one `packeta_tracking` job at most every 3 hours. It asks `packetStatus` for up to 100 shipped Packeta parcels per store that are not final (least recently checked first) and records the status like a tracking webhook: 7 delivered → the label is delivered and the order once its last parcel is; 9 posted back, 10 returned, 11 cancelled, 17/18 rejected, 20 storage time expired → the label ends as `failed`, the admin is told (dashboard incident `shipping.packeta_parcel_<returning|returned|cancelled|rejected|expired>` and an audit row). The order is not moved: receive a return with the existing "returned" transition once the goods are back. |
+| Checkout widget | `PacketaShipping::pickupWidget()`, `CheckoutService::pickupView()`, `themes/default/blocks/storefront/checkout.html`, `themes/default/assets/storefront.js` | Off by default; needs the API key. For the Packeta shipping methods the checkout shows "Choose a pick-up point on the map": `Packeta.Widget.pick(apiKey, callback, {appIdentity, country, language, vendors: Packeta points + Z-BOX of the delivery country, weight, webUrl})`. The library loads on the first click only. The chosen point fills the existing `pickup_point` field (id) and `pickup_point_label` (shown text); a point with an `error` (vacation, full …) or of an external carrier is not taken. Without JS, or when the library cannot load, the stored point list (if any) is used. Both shipped themes (bookshop inherits the checkout). CSP gets `https://widget.packeta.com` in `script-src`, `frame-src` and `connect-src` only while the widget is on. |
+| Point check at order time | `ShippingService::choosePickupPoint()`, `PacketaShipping::verifyPickupPoint()` | A point of the stored feed is accepted from the feed. Any other point (a Z-BOX, or no feed stored) is checked with the widget validate endpoint (`POST https://widget.packeta.com/v6/pps/api/widget/v1/validate`) with the same options the widget used; not valid, reported with an error, or the endpoint unreachable → refused ("the chosen pick-up point is no longer available"). The order keeps the point: id, name, address, street, city, zip, country. |
+| Point feed | `cli/packeta-pickup-points.php` | Unchanged; takes the API key from `SHIP_PACKETA_API_KEY` or the admin settings. Without the widget the feed is required, as before. |
+| Doctor | `Setup::packetaChecks()` | `provider.packeta` (connected / key only / not configured / password unreadable), `provider.packeta_sender` (connected without a sender), `provider.packeta_widget` (widget on without a valid key). |
+
+Only Packeta's own pick-up points and Z-BOX are offered (`addressId` = the point id). Home delivery and external
+carriers' points are not offered in this version.
+
+### Packet data sent with a label
+
+| Attribute | Value |
+| --- | --- |
+| `number` | The order number in letters and digits (`ORD-20261130-ABC123` → `ORD20261130ABC123`); with several parcels `S<shipment id>` is appended. |
+| `name`, `surname` | The delivery name (the order's customer name when empty), cleaned to the allowed characters, last word = surname, max 32 each. |
+| `company` | The delivery company, when any. |
+| `email`, `phone` | The order's e-mail; the delivery or order phone as digits (a leading `+`/`00` kept as `+`). |
+| `addressId` | The order's pick-up point id. An order without one is refused. |
+| `currency` | The order currency. |
+| `cod` | Only for an unpaid cash-on-delivery parcel (the amount the existing COD rules give the parcel): CZK in whole crowns, HUF in multiples of 5 forints, other currencies with two decimals, rounded half up. |
+| `value` | Goods value of the parcel (the order subtotal for a single parcel). |
+| `weight` | The parcel's goods weight in kg (order weight for a single parcel), else the default weight. |
+| `eshop` | The sender indication, when set. |
+
+## Configuration
+
+| Setting | Admin → Shipping → Packeta | Environment (wins) | Default |
+| --- | --- | --- | --- |
+| API key (16 characters, client section → User support) | API key | `SHIP_PACKETA_API_KEY` | none |
+| API password (server calls only; never put it in the widget) | API password (encrypted, never shown) | `SHIP_PACKETA_API_PASSWORD` | none |
+| Sender indication ("eshop", client section → Senders) | Sender indication | `SHIP_PACKETA_SENDER` | none (required when the account has more than one sender) |
+| Label format | Label format | — | `A6 on A4` |
+| Default parcel weight | Default parcel weight (kg) | — | 1 kg |
+| Checkout widget | checkbox | — | off |
+| Tracking | checkbox | — | off |
+
+A field set by the environment is shown read-only with the variable's name. The settings file is `packeta.json` in
+`private_runtime_dir`; the password needs `admin_identity_key` (or `BBE_ADMIN_IDENTITY_KEY`) to be encrypted and
+decrypted — a regenerated key makes it unreadable (the admin and the doctor say so; enter it again).
+A staging clone (`cli/staging-clone.php`) does not copy `packeta.json`, so a staging shop never creates, cancels or
+tracks real packets. The tracking job needs the worker cron (`* * * * * php cli/worker.php`).
+
+## First test with real credentials
+
+Packeta has no sandbox: every call goes to production. A packet costs nothing until it is physically handed in, and
+the account must be approved by Packeta before `createPacket` works.
+
+1. In the Packeta client section (client.packeta.com) create a **dedicated test sender** under Senders (e.g.
+   `bbe-test`) so test packets are easy to find and never mixed with real ones. Copy the API key and API password from
+   User support.
+2. In Admin → Shipping → Packeta enter the API key, the API password and the test sender's indication; keep the
+   label format `A6 on A4`; leave widget and tracking off for now. Save. `php cli/setup.php doctor` should show
+   `provider.packeta` as pass.
+3. Store the point feed: `php cli/packeta-pickup-points.php SK` (and `CZ` …); it prints how many points were stored.
+   Add the cron line from the script's header once this works.
+4. Place a test order in the storefront with a Packeta method and a real pick-up point (use your own name, e-mail and
+   phone). A cash-on-delivery order also checks the COD rounding.
+5. In the admin order, plan a shipment (Shipments), then press **Validate with Packeta** on the planned parcel. Expect
+   "Packeta accepted the packet data. Nothing was created." A refusal lists every attribute Packeta refused
+   (e.g. `eshop: …` = wrong sender indication, `IncorrectApiPasswordFault`, `addressId: …`). Fix and validate again.
+6. Press **Create label**. The parcel shows `Packeta Z…`; **Download label** opens the PDF — print it once to check
+   the format on your printer. The packet now appears under the test sender in the client section.
+7. **Cancel it before anything is handed in**: cancel the planned parcel (or the order) in the admin. This calls
+   `cancelPacket`; check in the client section that the packet is cancelled. If the admin reports the label as still
+   active, cancel it in the client section.
+8. Tracking: check one status by hand, e.g.
+   `php -r 'require "src/autoload.php"; Bootstrap::initStoreContext("/", "", "default"); print_r(ShippingService::trackShipment("packeta", "Z1234567890"));'`
+   (the cancelled test packet should answer status code 11). Then switch tracking on; `php cli/worker.php --once --verbose`
+   prints "Packeta tracking job queued" at most every 3 hours and processes it on the next run. Real progress (in
+   transit → delivered) is seen on the first real shipped parcel.
+9. Widget: switch it on, open the checkout, choose the Packeta method and press "Choose a pick-up point on the map".
+   Watch the browser console for Content-Security-Policy errors (hosts other than `widget.packeta.com`, see below).
+   Pick a Z-BOX (not in the stored branch feed) and place the order: this exercises the widget validate endpoint. If a
+   valid point is refused, the structured log has `packeta.widget_validate_failed` or `packeta.widget_point_refused`
+   with Packeta's error codes, and the request/answer shape below needs adjusting.
+10. Hand the results (and any log lines, never the password) back to development; then replace the test sender with the
+    real one in the settings.
+
+## Unverified assumptions
+
+| # | Assumption | Code |
+| --- | --- | --- |
+| 1 | The REST/XML endpoint takes `Content-Type: text/xml; charset=utf-8` (not documented). | `PacketaApi::REQUEST_CONTENT_TYPE` |
+| 2 | The exact `createPacket` answer: `<result>` holds `id`, `barcode`, `barcodeText` (a `packetIdDetail` wrapper is accepted too); the barcode is `Z` + id when missing. | `PacketaApi::parsePacketDetail()` |
+| 3 | `cancelPacket` takes `<packetId>` (by convention with the other methods). | `PacketaApi::cancelPacket()` |
+| 4 | `packetsLabelsPdf` takes its ids as `<packetIds><id>…</id>…</packetIds>` (no UI uses it yet). | `PacketaApi::packetIdsArgument()` |
+| 5 | `PacketAttributes` children are sent in the documented order; whether the order matters is not stated. | `PacketaShipping::packetAttributes()` |
+| 6 | The stored AWB is the barcode `Z…`; the packet id is the barcode without `Z`. | `PacketaApi::packetId()` |
+| 7 | `packetLabelPdf` answers the PDF as base64 text in `<result>`. | `PacketaApi::pdf()` |
+| 8 | Widget validate request `{"apiKey", "options": {…widget options…}, "point": {"id"}}`. | `PacketaApi::widgetValidateRequest()` |
+| 9 | Widget validate answer `{"isValid": bool, "point": {…}, "errors": […]}`; anything else is "not valid". | `PacketaApi::parseWidgetValidate()` |
+| 10 | The widget needs only `https://widget.packeta.com` in our CSP (map tiles load inside its own frame). | `PacketaSettings::WIDGET_ORIGIN`, `PacketaSettings::cspSources()` |
+| 11 | Widget options: `country` and `vendors` are both sent (the docs prefer `vendors`); `language` falls back to `en`. | `PacketaShipping::widgetOptions()` |
+| 12 | Status code mapping: 12 "collected" counts as in transit; 9/17/18/20 are flagged like 10/11; `isReturning` is "true"/"1". | `PacketaShipping::trackingStatus()`, `PacketaTracking::FLAGGED` |
+| 13 | `number` accepts letters and digits only, so the dashes of the order number are dropped. | `PacketaShipping::packetNumber()` |
+| 14 | A national phone number is sent without a country code (Packeta then assumes the destination's). | `PacketaShipping::phone()` |
+
+## Known gaps and next steps
+
+- **Home delivery** through the carriers feed (`/v5/{key}/carrier/json`): `addressId` = carrier id, address fields,
+  carrier labels via `packetCourierNumberV2` + `packetCourierLabelPdf`. Not offered.
+- **External carriers' pick-up points** (`carrierPickupPoint`, widget vendors with `carrierId`). Not offered; the
+  widget only lists Packeta points and Z-BOX, and the checkout refuses an external point.
+- **Z-BOX feed**: only the branch feed is synced; Z-BOX points come from the widget (checked with the validate
+  endpoint). Syncing `/v5/{key}/box/json` would let them be checked without the endpoint.
+- **ZPL labels** (`packetLabelZpl`) and **bulk label printing** (`packetsLabelsPdf` exists in the client, no admin UI).
+- **CSV import** for the client section: skipped (format not verified).
+- **Backups**: `packeta.json` is not in the backup set (`BackupService`); after a restore enter the settings again.
+- Packet extras not sent: `note`, `adultContent`, `deliverOn`, `size`, customs `attributes`/`items`.
+- Tracking is a poll (Packeta pushes nothing): at most every 3 hours, 100 parcels per store and run; the API's rate
+  limits are not documented.
