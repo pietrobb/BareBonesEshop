@@ -224,6 +224,8 @@ class Logger
 
     /** Keys whose value is a customer's name, phone, bank account or address (first_name, "customerPhone", iban, street…). */
     private const PERSONAL_KEY = '(?<![a-z])(?:(?:first|last|full|given|family|customer|billing|shipping|company|account|holder|recipient|contact|card)[_-]?)?(?:name|phone|telephone|mobile|tel|iban|street|address|city|zip|postcode|postal[_-]?code)(?:[_-]?(?:line)?\d)?(?![a-z])';
+    /** Keys whose value is a person's name: the *name keys of PERSONAL_KEY and a bare holder, payer, buyer, recipient or customer. */
+    private const NAME_KEY = '(?<![a-z])(?:(?:(?:first|last|full|given|family|customer|billing|shipping|company|account|holder|recipient|contact|card|payer|buyer)[_-]?)?name(?:[_-]?\d)?|holder|payer|buyer|recipient|customer)(?![a-z])';
 
     /**
      * R53 (review round 53, low): the personal data a database or payment gateway puts into an exception message — an
@@ -241,8 +243,14 @@ class Logger
             return $rest === 1 ? '[iban]' : $m[0];
         }, $text);
         $text = (string)preg_replace('/((?:Duplicate entry|(?:Truncated )?Incorrect [\w ]+ value:?)\s*)\'(?:[^\'\\\\]|\\\\.|\'\')*\'/i', "\$1'[value]'", $text);
-        $key = self::PERSONAL_KEY;
+        $key = '(?:' . self::PERSONAL_KEY . '|' . self::NAME_KEY . ')';
         $text = (string)preg_replace('/(' . $key . '(?:\\\\*["\'\]])?\s*(?:=>|[=:](?!>))\s*)(\\\\*["\'])(?!\[personal)(?:(?!\2).)*\2/i', '$1$2[personal]$2', $text);
+        // R66 (review 26, low): an unquoted name runs on over its further words whatever their case or letters (jan novak,
+        // de la Cruz, O'Neil), up to five words, a separator or the next "key=". Was: only capitalised words or words with
+        // diacritics continued it, so "billing_name: jan novak" left "novak" in the log.
+        $word = '(?:[^\s"\'&,;}|()\[\]=:]|\'(?=[A-Za-z\x80-\xFF]))+';
+        $text = (string)preg_replace('/((?i:' . self::NAME_KEY . ')\s*(?:=>|[=:](?!>))\s*)(?![\["\'\\\\])' . $word
+            . '(?:[ \t]+(?![\w.-]+["\']?\s*(?:=>|[=:]))' . $word . '){0,4}/', '$1[personal]', $text);
         // Unquoted, the value runs on over further capitalised words (Ján Novák) or digit groups (0905 123 456).
         $text = (string)preg_replace('/((?i:' . $key . ')\s*(?:=>|[=:](?!>))\s*)(?![\["\'\\\\])[^\s"\'&,;}]+(?:[ \t]+(?:[A-Z\x80-\xFF][^\s"\'&,;}|]*|\+?\d[\d-]*(?![^\s"\'&,;}|])))*/', '$1[personal]', $text);
         return (string)preg_replace_callback('/(?<![\w+.\/:-])(?:\+|00)[1-9](?:[ .\/-]?\(?\d\)?){7,16}(?![\w]|[.\/-]\d)/', static function (array $m): string {

@@ -17,7 +17,9 @@ test('admin orders list exports CSV and prints delivery notes for selected order
     page.getByRole('button', { name: /Export CSV|Exportovať CSV/ }).click(),
   ]);
   const csv = fs.readFileSync(await download.path(), 'utf8');
-  expect(csv.split('\n')[0]).toContain('order_number,created_at,status');
+  // R66: ";"-separated with a UTF-8 BOM, so Excel in SK/CZ/DE opens it in columns.
+  expect(csv.startsWith('\uFEFF')).toBe(true);
+  expect(csv.split('\n')[0]).toContain('order_number;created_at;status');
   expect(csv.split('\n').filter(Boolean).length).toBeGreaterThan(1);
 
   await boxes.nth(0).check();

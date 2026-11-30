@@ -41,8 +41,8 @@ $a112Env = (string)file_get_contents($a112Root . '/.env.example');
 preg_match_all('/^#?\s*([A-Z][A-Z0-9_]+)=/m', $a112Env, $a112Vars);
 $a112Unread = [];
 foreach (array_unique($a112Vars[1]) as $a112Var) {
-    // Direct getenv() or the SMTP/SES adapters' getenv-first `$env('NAME', default)` helper.
-    $direct = str_contains($a112Source, "getenv('{$a112Var}')") || str_contains($a112Source, "\$env('{$a112Var}'");
+    // Direct getenv(), Env::get() (R66: getenv() that a staging copy hides) or the SMTP/SES adapters' getenv-first `$env('NAME', default)` helper.
+    $direct = str_contains($a112Source, "getenv('{$a112Var}')") || str_contains($a112Source, "Env::get('{$a112Var}')") || str_contains($a112Source, "\$env('{$a112Var}'");
     $pattern = preg_match('/^SHIP_[A-Z0-9]+_WEBHOOK_SECRET$/', $a112Var) === 1 && str_contains($a112Source, "'SHIP_' . strtoupper(str_replace('-', '_', \$carrierId)) . '_WEBHOOK_SECRET'");
     if (!$direct && !$pattern) $a112Unread[] = $a112Var;
 }

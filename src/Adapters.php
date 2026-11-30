@@ -172,6 +172,9 @@ class Adapters {
 
     /** Returns null when no ERP integration adapter is configured. */
     public static function integration(?string $code = null): ?IntegrationAdapter {
+        // R66 (review 26, medium 7): an extension's ERP/PIM/WMS provider keeps its own credentials (the staging reset of
+        // integrations does not reach them): a staging copy sent its test orders and stock to live's ERP. None there.
+        if (Env::stagingCopy()) return null;
         if ($code !== null) return self::provider('erp', $code);
         if (isset(self::$instances['integration'])) return self::$instances['integration'];
         $definitions = self::availableRegistry('erp');
@@ -182,12 +185,14 @@ class Adapters {
     }
 
     public static function pim(?string $code = null): ?PimAdapter {
+        if (Env::stagingCopy()) return null;
         if ($code !== null) return self::provider('pim', $code);
         $definitions = self::availableRegistry('pim');
         return $definitions === [] ? null : self::provider('pim', self::defaultProviderCode('pim'));
     }
 
     public static function wms(?string $code = null): ?WmsAdapter {
+        if (Env::stagingCopy()) return null;
         if ($code !== null) return self::provider('wms', $code);
         $definitions = self::availableRegistry('wms');
         return $definitions === [] ? null : self::provider('wms', self::defaultProviderCode('wms'));
@@ -228,7 +233,7 @@ class Adapters {
         $cfg = self::cfg();
         if ($type === 'mail') {
             // R26: trimmed, as MailSettings::providerCode() reads it ("smtp " threw here while the admin showed smtp).
-            $environmentCode = strtolower(trim((string)(getenv('MAIL_ADAPTER') ?: '')));
+            $environmentCode = strtolower(trim((string)(Env::get('MAIL_ADAPTER') ?: '')));
             if ($environmentCode !== '') {
                 self::assertProviderCode($environmentCode);
                 if (!isset(self::registry('mail')[$environmentCode])) {

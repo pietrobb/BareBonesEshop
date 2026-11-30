@@ -209,6 +209,7 @@ class Warehouse {
             $count += $applied;
             $oversold += $below;
             array_push($skipped, ...$invalid);
+            if (count($batches) > 1) Db::yieldWriteLock();
         }
         if ($oversold > 0) IncidentMonitor::report('inventory.feed_below_reserved', 'inventory', 'warning', ['count' => $oversold]);
         if ($skipped !== []) IncidentMonitor::report('inventory.feed_invalid_rows', 'inventory', 'warning', ['count' => count($skipped)]);
@@ -478,18 +479,27 @@ class Warehouse {
      * R65 (review round 25, medium 9): move $qty free units of $sku from one warehouse of the catalog to another, in one
      * transaction under checkout's lock order: a transfer_out and a transfer_in movement, each naming the other
      * warehouse; what the shop can sell in total does not change. Reserved units stay where they are.
+     * R66 (review round 26, low): $requestKey (the transfer form's one-time key) books it once — a resubmitted form or
+     * a double click returns false and moves nothing. Was: each submit moved the units again.
      */
-    public static function transfer(int $fromId, int $toId, string $sku, int $qty): void {
+    public static function transfer(int $fromId, int $toId, string $sku, int $qty, ?string $requestKey = null): bool {
         if ($qty <= 0) throw new InvalidArgumentException('Transfer quantity must be positive');
         if ($fromId === $toId) throw new InvalidArgumentException('Source and target warehouse must differ');
         if (!self::byId($fromId) || !self::byId($toId)) throw new RuntimeException('Warehouse not found in active store');
-        self::transactional(static function () use ($fromId, $toId, $sku, $qty): void {
+        $keys = $requestKey !== null ? ['transfer:' . $requestKey . ':out', 'transfer:' . $requestKey . ':in'] : [null, null];
+        return self::transactional(static function () use ($fromId, $toId, $sku, $qty, $keys): bool {
             Inventory::lockStockSkus([$sku]);
+            if ($keys[0] !== null) {
+                $seen = Db::get()->prepare('SELECT COUNT(*) FROM stock_movements WHERE store_id = ? AND idempotency_key = ?');
+                $seen->execute([StoreContext::current()->id(), $keys[0]]);
+                if ((int)$seen->fetchColumn() > 0) return false;
+            }
             $from = self::stockRow($fromId, $sku, false);
             $free = $from === null ? 0 : (int)$from['qty'] - (int)$from['reserved'];
             if ($free < $qty) throw new RuntimeException("Only {$free} free units of SKU {$sku} in the source warehouse");
-            self::applyAdjustment($fromId, $sku, -$qty, 'transfer_out', 'warehouse_transfer', $toId, null);
-            self::applyAdjustment($toId, $sku, $qty, 'transfer_in', 'warehouse_transfer', $fromId, null);
+            self::applyAdjustment($fromId, $sku, -$qty, 'transfer_out', 'warehouse_transfer', $toId, $keys[0]);
+            self::applyAdjustment($toId, $sku, $qty, 'transfer_in', 'warehouse_transfer', $fromId, $keys[1]);
+            return true;
         });
     }
 

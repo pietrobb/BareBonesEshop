@@ -132,14 +132,15 @@ try {
 } catch (Throwable $e) { $r65oFail('COD fee', $e); }
 
 // 4. Products CSV: a UTF-8 BOM, the category path and each variant as a row after its product; importing the file back
-//    updates the product, skips the variant row and keeps the category.
+//    updates the product, does not turn the variant row into a product and keeps the category.
 $r65oCsv = static function (callable $write): array {
     $out = fopen('php://memory', 'w+b');
     $write($out);
     rewind($out);
     $raw = (string)stream_get_contents($out);
     fclose($out);
-    $rows = array_map(static fn(string $line): array => str_getcsv($line, ',', '"', ''), array_values(array_filter(preg_split('/\r?\n/', substr($raw, 3)), 'strlen')));
+    // R66: ";"-separated (CsvExport::DELIMITER, AuditRound66UxOpsRegression).
+    $rows = array_map(static fn(string $line): array => str_getcsv($line, ';', '"', ''), array_values(array_filter(preg_split('/\r?\n/', substr($raw, 3)), 'strlen')));
     return [str_starts_with($raw, "\xEF\xBB\xBF"), $rows ? array_map(static fn(array $row): array => array_combine($rows[0], $row), array_slice($rows, 1)) : [], $raw];
 };
 try {
@@ -157,7 +158,8 @@ try {
     $r65oImport = Import::csv($r65oFile);
     @unlink($r65oFile);
     $r65oAfter = $pdo->query("SELECT name, category_id FROM products WHERE sku = 'R65O-BOOK'")->fetch(PDO::FETCH_ASSOC);
-    assert_equals([1, [], 'R65 Ops Book 2', $r65oCategory, 0], [$r65oImport['imported'], $r65oImport['errors'], $r65oAfter['name'], (int)$r65oAfter['category_id'],
+    // R66: the variant row now updates its variant (AuditRound66UxOpsRegression), so both rows count as imported.
+    assert_equals([2, [], 'R65 Ops Book 2', $r65oCategory, 0], [$r65oImport['imported'], $r65oImport['errors'], $r65oAfter['name'], (int)$r65oAfter['category_id'],
         (int)$pdo->query("SELECT COUNT(*) FROM products WHERE sku = 'R65O-BOOK-HB'")->fetchColumn()],
         'R65 CSV: the export imports back: the product is updated, its category kept, the variant row is no new product');
 } catch (Throwable $e) { $r65oFail('products CSV', $e); }

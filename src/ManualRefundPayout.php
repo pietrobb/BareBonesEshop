@@ -15,9 +15,9 @@ final class ManualRefundPayout {
         return trim((string)($order['payment_id'] ?? '')) === '';
     }
 
-    /** An IBAN as typed (spaces, hyphens, lower case) in its compact upper-case form. */
+    /** An IBAN as typed (spaces, hyphens, dots, lower case) in its compact upper-case form. */
     public static function normalizeIban(string $iban): string {
-        return strtoupper((string)preg_replace('/[\s-]+/u', '', $iban));
+        return strtoupper((string)preg_replace('/[\s.\-]+/u', '', $iban));
     }
 
     /** Country, check digits and the last four characters only ("SK31 **** 1234"), for lists and the customer's account. */
@@ -32,9 +32,13 @@ final class ManualRefundPayout {
         return trim(chunk_split(self::normalizeIban($iban), 4, ' '));
     }
 
-    /** $text with every valid IBAN in it masked (an admin's note that names the account goes to the audit log). */
+    /**
+     * $text with every valid IBAN in it masked (an admin's note that names the account goes to the audit log). R66
+     * (review round 26, low): also one written with double spaces, non-breaking spaces or dots between its groups, and
+     * one glued to "IBAN" ("IBANSK31…"); before, those stayed in the log in full.
+     */
     public static function maskIbansIn(string $text): string {
-        return (string)preg_replace_callback('/\b[A-Za-z]{2}\d{2}(?:[ -]?[A-Za-z0-9]){11,30}\b/', static function (array $m): string {
+        return (string)preg_replace_callback('/(?:(?<=iban)|(?<![a-z0-9]))[a-z]{2}\d{2}(?:[\s.\-]{0,3}[a-z0-9]){11,30}(?![a-z0-9])/iu', static function (array $m): string {
             // The run may go on past the IBAN ("SK31 … 7541 ref 42"): the longest valid start is the IBAN.
             for ($end = strlen($m[0]); $end >= 15; $end--) {
                 if (ctype_alnum($m[0][$end - 1]) && BankTransferInstructions::validIban(self::normalizeIban(substr($m[0], 0, $end)))) return self::maskIban(substr($m[0], 0, $end)) . substr($m[0], $end);
@@ -72,17 +76,81 @@ final class ManualRefundPayout {
      */
     public static function confirm(int $orderId, int $refundId, string $actor, string $note): bool {
         $note = trim($note);
-        $order = Orders::byId($orderId);
-        $refund = Rma::refundById($refundId);
-        if ($note === '' || !$order || !self::paidBackByHand($order) || !$refund || (int)$refund['order_id'] !== $orderId
-            || $refund['status'] !== 'pending' || !Rma::completeRefund($refundId, 'manual-admin')) {
-            return false;
-        }
-        $amount = (int)$refund['amount'];
-        AuditLog::log('order_refund', $orderId, 'pending', 'succeeded', 'Item refund of ' . AuditLogLabels::amount($amount, (string)($order['currency'] ?? 'eur'))
-            . " paid out by hand by {$actor}: " . self::maskIbansIn($note));
-        PaymentService::mailManualItemRefund($orderId, $amount, (int)$refund['credit_note_id']);
-        PaymentService::settleManualItemRefund($orderId, $actor);
+        if ($note === '') return false;
+        // R66 (review round 26, low): the refund, its audit entry, the payment's settlement and the erased IBAN in one
+        // transaction. Was: the refund committed first, so a failure after it (a deadlock settling the payment) left it
+        // paid out with the payment still "Paid" and nothing to click again; the customer's e-mail went before both.
+        $done = self::pendingRefundWithin($orderId, $refundId, static function (array $order, array $refund) use ($orderId, $refundId, $actor, $note): ?bool {
+            if (!Rma::completeRefund($refundId, 'manual-admin')) return null;
+            AuditLog::log('order_refund', $orderId, 'pending', 'succeeded', 'Item refund of ' . AuditLogLabels::amount((int)$refund['amount'], (string)($order['currency'] ?? 'eur'))
+                . " paid out by hand by {$actor}: " . self::maskIbansIn($note));
+            $closed = PaymentService::settleManualItemRefundWithin($orderId, $actor);
+            self::forgetErasedIban((int)$refund['rma_id']);
+            return $closed;
+        });
+        if ($done === null) return false;
+        [$closed, $refund] = $done;
+        if ($closed) PaymentService::closeRefundedOrder($orderId, 'Returns refunded by hand');
+        PaymentService::mailManualItemRefund($orderId, (int)$refund['amount'], (int)$refund['credit_note_id']);
         return true;
+    }
+
+    /**
+     * Runs $work(order, refund) in a transaction holding the order's lock, when $refundId is a pending item refund of
+     * this order paid back by hand (read again under the lock: a double click finds it done). A deadlock is retried.
+     * @param callable(array, array): ?bool $work null: nothing done (rolled back)
+     * @return array{0: bool, 1: array}|null [$work's result, the refund] or null
+     */
+    private static function pendingRefundWithin(int $orderId, int $refundId, callable $work): ?array {
+        $db = Db::get();
+        if ($db->inTransaction()) throw new LogicException('ManualRefundPayout runs in its own transaction');
+        for ($attempt = 1; ; $attempt++) {
+            $db->beginTransaction();
+            try {
+                Orders::lockWithin($orderId);
+                $order = Orders::byId($orderId);
+                $refund = Rma::refundById($refundId);
+                $result = $order && self::paidBackByHand($order) && $refund && (int)$refund['order_id'] === $orderId && $refund['status'] === 'pending'
+                    ? $work($order, $refund) : null;
+                if ($result === null) {
+                    $db->rollBack();
+                    return null;
+                }
+                $db->commit();
+                return [$result, $refund];
+            } catch (Throwable $e) {
+                if (Db::transactionOpen($db)) $db->rollBack();
+                if ($attempt >= 3 || !Db::deadlocked($e)) throw $e;
+                usleep(random_int(5_000, 40_000) * $attempt);
+            }
+        }
+    }
+
+    /**
+     * R66 (review round 26, medium 9): the admin will not send this payout (the transfer came back, "Refunded" was a
+     * wrong click; $note says why). The item refund fails as a declined provider refund does (Rma::failRefund()): its
+     * credit note is reversed and the returned units count as not refunded, so the return offers "Refunded" again. The
+     * customer is not e-mailed. Was: no way out but a false "Payout sent", which e-mailed the customer that money was sent.
+     * False when it is not a pending refund of this order paid back by hand, or the note is missing.
+     */
+    public static function cancel(int $orderId, int $refundId, string $actor, string $note): bool {
+        $note = trim($note);
+        if ($note === '') return false;
+        return self::pendingRefundWithin($orderId, $refundId, static function (array $order, array $refund) use ($refundId, $actor, $note): ?bool {
+            if (!Rma::failRefund($refundId, "Payout of item refund #{$refundId} cancelled by {$actor}: " . self::maskIbansIn($note))) return null;
+            self::forgetErasedIban((int)$refund['rma_id']);
+            return true;
+        }) !== null;
+    }
+
+    /**
+     * R66: the IBAN an erasure kept for a payout still owed (GdprService) goes once nothing of the return awaits one.
+     * Others stay for the retention period of closed returns (data-retention.json rma_requests_text).
+     */
+    private static function forgetErasedIban(int $rmaId): void {
+        if ($rmaId <= 0) return;
+        Db::get()->prepare("UPDATE rma_requests SET refund_iban = NULL WHERE id = :rma AND store_id = :store AND refund_iban IS NOT NULL
+            AND reason LIKE :erased AND NOT EXISTS (SELECT 1 FROM order_refunds r WHERE r.rma_id = rma_requests.id AND r.status = 'pending')")
+            ->execute([':rma' => $rmaId, ':store' => StoreContext::current()->id(), ':erased' => GdprService::ERASURE_MARKER_PREFIX . '%']);
     }
 }

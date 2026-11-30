@@ -106,7 +106,12 @@ $stores['stores']['a055'] = array_replace($base, ['id'=>'a055', 'url_prefix'=>'/
 $stores['stores']['sk2'] = array_replace($base, ['id'=>'sk2', 'url_prefix'=>'/sk2', 'domains'=>[], 'catalog_scope'=>'default', 'provider_scope'=>'default']);
 StoreContext::activate(StoreContext::resolve($stores, '/', '', $store));
 I18n::setLocale('en');
-$_SESSION = ['admin_role'=>'manager', 'admin_identity_id'=>1, 'admin_store_permissions'=>[$store=>['products.view','products.edit','shipping.manage','payments.manage']]];
+// R66: shipping/payment writes need the permission in every store of the provider scope (AdminStoreScope::canEveryProviderStore).
+$a055Grants = [$store => ['products.view','products.edit','shipping.manage','payments.manage']];
+foreach ($stores['stores'] as $a055Id => $a055Store) {
+    if ((string)($a055Store['provider_scope'] ?? $a055Id) === StoreContext::current()->providerId()) $a055Grants[(string)$a055Id] ??= ['shipping.manage','payments.manage'];
+}
+$_SESSION = ['admin_role'=>'manager', 'admin_identity_id'=>1, 'admin_store_permissions'=>$a055Grants];
 ob_start();
 register_shutdown_function(static function() use ($snapshot): void {
     $output = ob_get_contents();

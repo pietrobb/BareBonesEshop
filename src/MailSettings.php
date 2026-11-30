@@ -51,7 +51,7 @@ final class MailSettings
     /** The mail provider in use: MAIL_ADAPTER, else the saved mode, else config provider_defaults.mail, else log. */
     public static function providerCode(?array $config = null): string
     {
-        $environment = strtolower(trim((string)(getenv('MAIL_ADAPTER') ?: '')));
+        $environment = strtolower(trim((string)(Env::get('MAIL_ADAPTER') ?: '')));
         if ($environment !== '') return $environment;
         $mode = self::mode($config);
         if ($mode !== null) return $mode;
@@ -95,7 +95,7 @@ final class MailSettings
     {
         $out = [];
         foreach (self::ENV as $field => $name) {
-            if (getenv($name) !== false && getenv($name) !== '') $out[$field] = $name;
+            if (Env::get($name) !== false && Env::get($name) !== '') $out[$field] = $name;
         }
         return $out;
     }

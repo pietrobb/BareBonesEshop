@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="cs"><body style="font-family:Arial,sans-serif;color:#111">
+<!-- R66 the decision on a return request. -->
+<h2>Vrácení zboží jsme schválili</h2>
+<p>Vaši žádost o vrácení zboží <strong>{{rma_number}}</strong> k objednávce <strong>{{order_number}}</strong> jsme schválili. Zboží nám pošlete na adresu:</p>
+<p><strong>{{seller_name}}</strong>, {{seller_address}}</p>
+{{#if admin_note}}<p>Poznámka: {{admin_note}}</p>{{/if}}
+<p>Prodávající: {{seller_name}} {{#if seller_email}}— {{seller_email}}{{/if}}</p>
+</body></html>

@@ -36,9 +36,9 @@ class ComgatePayment implements HostedCheckoutAdapter, PullVerifiedNotificationA
     private $transport;
 
     public function __construct(array $cfg, ?callable $transport = null) {
-        $this->merchant = trim((string)(getenv('PAY_COMGATE_MERCHANT') ?: ($cfg['comgate_merchant'] ?? '')));
-        $this->secret = (string)(getenv('PAY_COMGATE_SECRET') ?: ($cfg['comgate_secret'] ?? ''));
-        $test = getenv('PAY_COMGATE_TEST');
+        $this->merchant = trim((string)(Env::get('PAY_COMGATE_MERCHANT') ?: ($cfg['comgate_merchant'] ?? '')));
+        $this->secret = (string)(Env::get('PAY_COMGATE_SECRET') ?: ($cfg['comgate_secret'] ?? ''));
+        $test = Env::get('PAY_COMGATE_TEST');
         // Production unless test mode is asked for explicitly: with live credentials a test payment would mark orders paid without money.
         $test = $test !== false && $test !== '' ? $test : ($cfg['comgate_test'] ?? false);
         $this->test = filter_var($test, FILTER_VALIDATE_BOOLEAN);

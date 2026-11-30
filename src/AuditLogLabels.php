@@ -28,13 +28,13 @@ final class AuditLogLabels {
         'order_backorder_allocated' => 'orders.view', 'payment_status' => 'orders.view', 'payment_link' => 'orders.view',
         'payment_link_sent' => 'orders.view', 'payment_webhook_ignored' => 'orders.view', 'payment_duplicate_capture' => 'orders.view',
         'payment_reference' => 'orders.view', 'shipment' => 'orders.view', 'invoice' => 'orders.view', 'invoice_cancelled' => 'orders.view',
-        'credit_note' => 'orders.view', 'withdrawal' => 'orders.view', 'digital_delivery' => 'orders.view',
+        'credit_note' => 'orders.view', 'withdrawal' => 'orders.view', 'digital_delivery' => 'orders.view', 'orders_export' => 'orders.export',
         'complaint' => 'rma.manage', 'rma_receipt' => 'rma.manage', 'rma_status' => 'rma.manage',
         'customer' => 'customers.view', 'company' => 'customers.view', 'customer_group' => 'customers.view',
         'admin_account' => 'admins.manage',
         // R49 (low): every other entity follows its page too — the SMTP host and login of the mail settings, suppliers'
         // contacts, purchase orders, store settings, payment and shipping setup were readable with reports.view alone.
-        'mail_settings' => 'mail.manage', 'store_settings' => 'stores.manage', 'legal_text' => 'stores.manage', 'email_template' => 'emails.manage',
+        'mail_settings' => 'mail.manage', 'operations_settings' => 'mail.manage', 'store_settings' => 'stores.manage', 'legal_text' => 'stores.manage', 'email_template' => 'emails.manage',
         'supplier' => 'import', 'purchase_order' => 'import', 'warehouse' => 'import', 'feed' => 'import', 'import' => 'import',
         'promotion' => 'pricing.manage', 'price_list' => 'pricing.manage', 'review' => 'products.edit', 'digital_asset' => 'products.edit',
         'shipping_methods' => 'shipping.manage', 'shipping_zones' => 'shipping.manage', 'shipping_zone_countries' => 'shipping.manage', 'shipping_rates' => 'shipping.manage',
@@ -221,6 +221,7 @@ final class AuditLogLabels {
         // R29: notes the R23 list missed (pages, warehouses, feeds, store config, credit notes, mail settings, admin accounts).
         'Content updated' => 'saved', 'Content created' => 'created', 'Cancellation credit issued' => 'cancellation_credit',
         'Refund credit issued' => 'refund_credit', 'E-mail delivery settings changed' => 'mail_settings',
+        'Alerts and integrations changed' => 'operations_settings', 'Staging copy requested' => 'staging_requested', 'Admin stock transfer' => 'stock_transfer', 'Admin orders export' => 'orders_export', // R66
         'Admin account created' => 'created', 'Admin lifecycle changed' => 'status', 'Admin login succeeded' => 'login',
         'Admin password rotated and sessions revoked' => 'password_rotated', 'Admin device revoked' => 'device_revoked',
         // R30: two-factor sign-in and store permissions of admin accounts.

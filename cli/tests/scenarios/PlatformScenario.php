@@ -1493,8 +1493,8 @@ $rtOut = fopen($rtFile, 'w');
 exportProductsCsv($rtOut, 'SA-BOOK');
 fclose($rtOut);
 $rtCsv = (string)file_get_contents($rtFile);
-assert_true(str_starts_with($rtCsv, "\xEF\xBB\xBFsku,name,slug,product_type,price,compare_price,stock,status,summary,weight_g,stock_low_threshold,stock_critical_threshold,vat_class,category,variant,variant_of\n")
-    && str_contains($rtCsv, ',23.98,29.99,'), 'CSV export: thresholds are exported and prices use the import format (euros)');
+assert_true(str_starts_with($rtCsv, "\xEF\xBB\xBFsku;name;slug;product_type;price;compare_price;stock;status;summary;weight_g;stock_low_threshold;stock_critical_threshold;vat_class;category;variant;variant_of\n")
+    && str_contains($rtCsv, ';23.98;29.99;'), 'CSV export: thresholds are exported and prices use the import format (euros)');
 $rtResult = Import::csv($rtFile);
 assert_true($rtResult['success'] && !$rtResult['errors'] && $rtResult['imported'] === 2, 'CSV round trip: the unchanged export imports cleanly');
 assert_equals($rtBefore, $rtRow('SA-BOOK'), 'CSV round trip: unchanged export leaves the product byte-identical (price, description, images, tags, category, attrs)');
@@ -1503,13 +1503,13 @@ assert_equals($rtMovesBefore, $rtMoves(), 'CSV round trip: unchanged stock books
 
 $rtIn = fopen($rtFile, 'r');
 $rtLines = [];
-while (($rtLine = fgetcsv($rtIn, 0, ',', '"', '')) !== false) $rtLines[] = $rtLine;
+while (($rtLine = fgetcsv($rtIn, 0, CsvExport::DELIMITER, '"', '')) !== false) $rtLines[] = $rtLine;
 fclose($rtIn);
 foreach ($rtLines as $i => $rtLine) {
     if (($rtLine[0] ?? '') === 'SA-BOOK') { $rtLines[$i][6] = '9'; $rtLines[$i][10] = '10'; }
 }
 $rtOut = fopen($rtFile, 'w');
-foreach ($rtLines as $rtLine) fputcsv($rtOut, $rtLine, ',', '"', '');
+foreach ($rtLines as $rtLine) fputcsv($rtOut, $rtLine, CsvExport::DELIMITER, '"', '');
 fclose($rtOut);
 $rtResult = Import::csv($rtFile);
 @unlink($rtFile);

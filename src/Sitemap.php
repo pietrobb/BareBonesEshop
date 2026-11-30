@@ -59,7 +59,7 @@ class Sitemap {
     private static function stores(): array {
         $config = Bootstrap::stores();
         // R59 (review round 24, finding 6): the hreflang code of each store's own language (de-AT next to de-DE).
-        $hreflang = Bootstrap::hreflangAlternates('/');
+        $hreflang = Bootstrap::hreflangAlternates('/', false);
         $codes = [];
         foreach (array_keys($hreflang['alternates']) as $code) $codes[(string)$hreflang['stores'][(string)$code]] = (string)$code;
         $stores = [];
@@ -75,6 +75,8 @@ class Sitemap {
                 // R65 (review round 25, medium 6): null for a store without an hreflang code of its own (a second store of
                 // one language and country), as its pages. Was: its locale ("de"), a code no page announces.
                 'code' => $codes[(string)$storeId] ?? null,
+                // R66: that store's pages announce themselves under the shared code (Bootstrap::hreflangAlternates()).
+                'self_code' => $hreflang['shadowed'][(string)$storeId] ?? null,
                 'prefix' => (string)($store->config()['url_prefix'] ?? ''),
                 'catalog' => $store->catalogId(),
                 'id' => $store->id(),
@@ -202,19 +204,27 @@ class Sitemap {
                     $languageUrls[$storeId][] = $alternates[$code] ??= $bases[$storeId] . Bootstrap::withLang($stores[$storeId]['prefix'] . $pathIn($locale), $locale);
                 }
             }
-            $links = '';
-            foreach ($alternates as $altLocale => $altUrl) {
-                $links .= '    <xhtml:link rel="alternate" hreflang="' . $e((string)$altLocale)
-                    . '" href="' . $e($altUrl) . "\"/>\n";
-            }
-            if (isset($urls[$defaultStore])) {
-                $links .= '    <xhtml:link rel="alternate" hreflang="x-default" href="' . $e($urls[$defaultStore]) . "\"/>\n";
-            }
+            $linksOf = static function (array $alternates) use ($e, $urls, $defaultStore): string {
+                $links = '';
+                foreach ($alternates as $altLocale => $altUrl) {
+                    $links .= '    <xhtml:link rel="alternate" hreflang="' . $e((string)$altLocale)
+                        . '" href="' . $e($altUrl) . "\"/>\n";
+                }
+                if (isset($urls[$defaultStore])) {
+                    $links .= '    <xhtml:link rel="alternate" hreflang="x-default" href="' . $e($urls[$defaultStore]) . "\"/>\n";
+                }
+                return $links;
+            };
+            $links = $linksOf($alternates);
             $locs = [];
-            foreach ($urls as $storeId => $url) if ($bases[$storeId] === $base) $locs[] = $url;
-            foreach ($languageUrls as $storeId => $list) if ($bases[$storeId] === $base) array_push($locs, ...$list);
-            foreach ($locs as $url) {
-                $entry = "  <url>\n" . '    <loc>' . $e($url) . "</loc>\n" . $links . "  </url>\n";
+            foreach ($urls as $storeId => $url) {
+                if ($bases[$storeId] !== $base) continue;
+                $selfCode = $stores[$storeId]['self_code'] ?? null;
+                $locs[] = [$url, $selfCode === null ? $links : $linksOf(array_replace($alternates, [$selfCode => $url]))];
+            }
+            foreach ($languageUrls as $storeId => $list) if ($bases[$storeId] === $base) foreach ($list as $url) $locs[] = [$url, $links];
+            foreach ($locs as [$url, $urlLinks]) {
+                $entry = "  <url>\n" . '    <loc>' . $e($url) . "</loc>\n" . $urlLinks . "  </url>\n";
                 if ($count > 0 && ($count >= self::$maxUrls || $bytes + strlen($entry) > self::$maxBytes)) {
                     [$number, $count, $bytes] = [$number + 1, 0, $wrapper];
                 }
@@ -235,7 +245,7 @@ class Sitemap {
      */
     private static function languageVersions(array $stores): array {
         // R23: by store id, not url_prefix: two stores on their own domains may both have the empty prefix.
-        $hreflang = Bootstrap::hreflangAlternates('/');
+        $hreflang = Bootstrap::hreflangAlternates('/', false);
         $versions = [];
         foreach ($hreflang['secondary'] as $locale => $prefix) {
             $storeId = $hreflang['stores'][(string)$locale] ?? null;

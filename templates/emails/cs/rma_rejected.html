@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="cs"><body style="font-family:Arial,sans-serif;color:#111">
+<!-- R66 the decision on a return request. -->
+<h2>Žádost o vrácení zboží jsme neschválili</h2>
+<p>Je nám líto, vaši žádost o vrácení zboží <strong>{{rma_number}}</strong> k objednávce <strong>{{order_number}}</strong> jsme neschválili.</p>
+{{#if admin_note}}<p>Důvod: {{admin_note}}</p>{{/if}}
+<p>Prodávající: {{seller_name}} {{#if seller_email}}— {{seller_email}}{{/if}}</p>
+</body></html>

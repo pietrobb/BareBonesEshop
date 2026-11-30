@@ -328,10 +328,11 @@ class OrderWorkflow {
      * amount (it then counts as revenue); a later carrier report or a repeated delivery records nothing twice.
      */
     private static function handleDelivered(array $order): array {
-        if (!self::isUnpaidCashOnDelivery($order)) return [];
+        $jobs = self::withdrawnReturnJob($order);
+        if (!self::isUnpaidCashOnDelivery($order)) return $jobs;
         $collected = PaymentService::transitionPayment((int)$order['id'], 'paid', 'cod.collected', (int)$order['total'],
             'cod_collected_' . (int)$order['id'], ['source' => 'delivery']);
-        return $collected ? FulfillmentDispatcher::dispatch('payment_settled', ['payment_status' => 'paid'] + $order) : [];
+        return array_merge($jobs, $collected ? FulfillmentDispatcher::dispatch('payment_settled', ['payment_status' => 'paid'] + $order) : []);
     }
 
     /**
@@ -347,7 +348,16 @@ class OrderWorkflow {
     private static function handleReturn(array $order): array {
         Orders::restoreStock($order['id'], 'return');
         // R15 high 4: a refused cash-on-delivery parcel came back unpaid: its invoice gets a cancellation credit note.
-        return [['closure_credit_note', ['order_id' => $order['id']], 3]];
+        return array_merge([['closure_credit_note', ['order_id' => $order['id']], 3]], self::withdrawnReturnJob($order));
+    }
+
+    /**
+     * R66: goods withdrawn from on their way with an IBAN for the refund, then delivered or refused (back as "returned"):
+     * the return of the withdrawn lines carrying the IBAN is opened after commit (Withdrawal::openWithdrawnReturn()).
+     */
+    private static function withdrawnReturnJob(array $order): array {
+        return ManualRefundPayout::paidBackByHand($order) && Withdrawal::pendingRefundIban((int)$order['id']) !== ''
+            ? [[Withdrawal::RETURN_JOB, ['order_id' => (int)$order['id']], 4]] : [];
     }
 
     /**

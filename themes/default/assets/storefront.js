@@ -231,7 +231,7 @@
     }
     if (request !== paymentRequest) return;
     // Pickup can change the goods VAT too; only a buyer change should trigger a server re-price.
-    if (userChange === true && repriceCheckout(result.vat_scenario)) return;
+    if (userChange === true && repriceCheckout(result.vat_scenario, undefined, result.vat_id_notice)) return;
     const methods = Array.isArray(result.methods) ? result.methods : [];
     if (!methods.length) {
       box.innerHTML = `<div class="payment-empty">${escapeHtml(result.unavailable || text.paymentUnavailable)}</div>`;
@@ -284,11 +284,15 @@
 
   // Another VAT scenario (export, reverse charge) re-prices the whole order: let the server re-render it. R37: so does
   // another rate within OSS when the store keeps the net abroad (AT 20 % → HU 27 %): the goods cost another gross.
-  function repriceCheckout(scenario, goodsSubtotal) {
+  // R66: so does another VAT ID warning in the same scenario (a domestic IČ DPH VIES calls invalid), which the page
+  // showed only after a submit; a theme without data-vat-id-notice keeps the old behaviour.
+  function repriceCheckout(scenario, goodsSubtotal, vatIdNotice) {
     const subtotalElement = document.getElementById('checkout-subtotal');
     const rendered = subtotalElement ? subtotalElement.dataset.vatScenario : '';
     const otherGoods = Number.isInteger(goodsSubtotal) && subtotalElement && goodsSubtotal !== parseInt(subtotalElement.value || '0', 10);
-    if (!rendered || !scenario || (rendered === scenario && !otherGoods)) return false;
+    const renderedNotice = subtotalElement ? subtotalElement.dataset.vatIdNotice : undefined;
+    const otherNotice = typeof vatIdNotice === 'string' && typeof renderedNotice === 'string' && vatIdNotice !== renderedNotice;
+    if (!rendered || !scenario || (rendered === scenario && !otherGoods && !otherNotice)) return false;
     const button = document.querySelector('form[data-checkout-form] [name="checkout_refresh"]');
     if (!button) return false;
     submitCheckoutRefresh(button);
@@ -345,7 +349,7 @@
       return;
     }
     if (request !== shippingRequest) return;
-    if (userChange === true && repriceCheckout(result.vat_scenario, result.goods_subtotal)) return;
+    if (userChange === true && repriceCheckout(result.vat_scenario, result.goods_subtotal, result.vat_id_notice)) return;
     const methods = Array.isArray(result.methods) ? result.methods : [];
     const freeHint = document.getElementById('free-shipping-hint');
     if (freeHint) {

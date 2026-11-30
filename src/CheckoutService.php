@@ -246,26 +246,34 @@ class CheckoutService {
         if ($reason !== '' && $residence !== '' && !in_array($scenario, [VatService::SCENARIO_REVERSE_CHARGE, VatService::SCENARIO_EXPORT], true)) {
             $reason .= ' ' . sprintf(I18n::t('checkout.vat_reason.digital'), $name($residence));
         }
-        // R40 (low): a VAT ID VIES registers to another name was charged VAT without a word (vatIdHolderMismatch()).
-        // R41 (low 8): only when VAT is charged; an export (no VAT whatever the VAT ID) told the buyer VAT was charged for it.
-        if ($reason !== '' && str_starts_with((string)($vat['vat_id_status'] ?? ''), 'mismatch_') && !in_array($scenario, [VatService::SCENARIO_REVERSE_CHARGE, VatService::SCENARIO_EXPORT], true)) {
-            $reason .= ' ' . I18n::t('checkout.vat_reason.vat_id_holder');
-        }
-        // R49 (low): VIES could not answer for the VAT ID (down, rate-limited): VAT was charged without a word.
-        if ($reason !== '' && in_array((string)($vat['vat_id_status'] ?? ''), ['unverified', 'unavailable', 'error'], true) && !in_array($scenario, [VatService::SCENARIO_REVERSE_CHARGE, VatService::SCENARIO_EXPORT], true)) {
-            $reason .= ' ' . I18n::t('checkout.vat_reason.vat_id_unverified');
-        }
-        // R65 (review round 25, medium 9): a domestic IČ DPH VIES answers is invalid stays on the order, as unverified.
-        if (($vat['vat_id_status'] ?? '') === 'invalid' && !empty($vat['vat_id_of_seller'])) {
-            $reason = trim($reason . ' ' . I18n::t('checkout.vat_reason.vat_id_invalid_domestic'));
-        }
+        $notice = self::vatIdNotice($vat, $scenario);
+        if ($notice !== '') $reason = trim($reason . ' ' . $notice);
         return [
-            'vat_reason' => $reason,
+            'vat_reason' => $reason, 'vat_id_notice' => $notice,
             'residence_label' => I18n::t('checkout.residence.label'), 'residence_hint' => I18n::t('checkout.residence.hint'),
             'residence_invalid' => ($placed['error_code'] ?? '') === 'checkout.error.residence_required',
             'residence_options' => array_map(static fn(string $code): array => ['code' => $code, 'name' => $name($code), 'selected' => $code === $declared],
                 (array)($vat['residence_choices'] ?? [])),
         ];
+    }
+
+    /**
+     * The VAT ID's part of the VAT reason ('' when none). R66 (review round 26, medium 10): also returned by the quote
+     * APIs, so the JavaScript checkout re-renders when it changes within the same scenario (a domestic IČ DPH VIES calls
+     * invalid stays domestic, and the warning was shown only after a full submit).
+     */
+    public static function vatIdNotice(array $vat, string $scenario): string {
+        $status = (string)($vat['vat_id_status'] ?? '');
+        $charged = in_array($scenario, [VatService::SCENARIO_OSS, VatService::SCENARIO_DOMESTIC, VatService::SCENARIO_DOMESTIC_SUBTHRESH], true);
+        $parts = [];
+        // R40 (low): a VAT ID VIES registers to another name was charged VAT without a word (vatIdHolderMismatch()).
+        // R41 (low 8): only when VAT is charged; an export (no VAT whatever the VAT ID) told the buyer VAT was charged for it.
+        if ($charged && str_starts_with($status, 'mismatch_')) $parts[] = I18n::t('checkout.vat_reason.vat_id_holder');
+        // R49 (low): VIES could not answer for the VAT ID (down, rate-limited): VAT was charged without a word.
+        if ($charged && in_array($status, ['unverified', 'unavailable', 'error'], true)) $parts[] = I18n::t('checkout.vat_reason.vat_id_unverified');
+        // R65 (review round 25, medium 9): a domestic IČ DPH VIES answers is invalid stays on the order, as unverified.
+        if ($status === 'invalid' && !empty($vat['vat_id_of_seller'])) $parts[] = I18n::t('checkout.vat_reason.vat_id_invalid_domestic');
+        return implode(' ', $parts);
     }
 
     /**

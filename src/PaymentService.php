@@ -1553,7 +1553,16 @@ class PaymentService {
      * (was: it stayed "Paid"), on the payout the admin confirmed (ManualRefundPayout::confirm()).
      */
     public static function settleManualItemRefund(int $orderId, string $actor = ''): void {
-        $moved = self::withLockedOrder($orderId, static function (array $order) use ($orderId, $actor): bool {
+        if (self::settleManualItemRefundWithin($orderId, $actor)) self::closeRefundedOrder($orderId, 'Returns refunded by hand');
+    }
+
+    /**
+     * settleManualItemRefund() inside the caller's open transaction (R66: ManualRefundPayout::confirm() completes the
+     * refund and settles the payment in one). True when the payment moved to refunded: the caller closes the order
+     * (closeRefundedOrder(), its own transaction) after the commit.
+     */
+    public static function settleManualItemRefundWithin(int $orderId, string $actor = ''): bool {
+        return self::withLockedOrder($orderId, static function (array $order) use ($orderId, $actor): bool {
             if (!in_array((string)($order['payment_status'] ?? ''), ['paid', 'partially_refunded'], true)) return false;
             $byHand = self::offLedgerCredits($order);
             if (self::refundedAmount($orderId) + $byHand < (int)$order['total']) {
@@ -1566,7 +1575,6 @@ class PaymentService {
             return self::applyTransition($order, 'refunded', 'refund.manual_item_completed', 0, 'manual_item_refunded_' . $orderId,
                 ['actor' => $actor !== '' ? $actor : 'admin'] + ($byHand > 0 ? ['refunded_by_hand' => $byHand] : []));
         });
-        if ($moved) self::closeRefundedOrder($orderId, 'Returns refunded by hand');
     }
 
     /** Whether the ledger holds the refund row a refund mail announces (it was committed). */

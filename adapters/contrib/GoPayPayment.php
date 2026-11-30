@@ -35,10 +35,10 @@ class GoPayPayment implements HostedCheckoutAdapter, PullVerifiedNotificationAda
     private int $tokenExpiry = 0;
 
     public function __construct(array $cfg, ?callable $transport = null) {
-        $this->goid = trim((string)(getenv('PAY_GOPAY_GOID') ?: ($cfg['gopay_goid'] ?? '')));
-        $this->clientId = (string)(getenv('PAY_GOPAY_CLIENT_ID') ?: ($cfg['gopay_client_id'] ?? ''));
-        $this->clientSecret = (string)(getenv('PAY_GOPAY_CLIENT_SECRET') ?: ($cfg['gopay_client_secret'] ?? ''));
-        $this->production = (getenv('PAY_GOPAY_ENV') ?: ($cfg['gopay_env'] ?? 'sandbox')) === 'production';
+        $this->goid = trim((string)(Env::get('PAY_GOPAY_GOID') ?: ($cfg['gopay_goid'] ?? '')));
+        $this->clientId = (string)(Env::get('PAY_GOPAY_CLIENT_ID') ?: ($cfg['gopay_client_id'] ?? ''));
+        $this->clientSecret = (string)(Env::get('PAY_GOPAY_CLIENT_SECRET') ?: ($cfg['gopay_client_secret'] ?? ''));
+        $this->production = (Env::get('PAY_GOPAY_ENV') ?: ($cfg['gopay_env'] ?? 'sandbox')) === 'production';
         $this->transport = $transport ?? [self::class, 'curlTransport'];
     }
 

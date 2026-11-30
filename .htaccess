@@ -8,7 +8,7 @@ RewriteEngine On
 
 # Deny private/runtime/source trees before the generic existing-file bypass.
 # cache/ is read only through PHP; matched on the decoded path, so /c%61che/ is denied as well.
-RewriteRule ^(?:storage|db|jobs|logs|config|cli|src|migrations|adapters|extensions|lang|demo|docs|forms|blocks|data|templates|releases|tests|deploy|cache|node_modules|test-results|playwright-report|parity-report)(?:/|$) - [F,L,NC]
+RewriteRule ^(?:storage|db|jobs|logs|config|cli|src|migrations|adapters|extensions|lang|demo|docs|forms|blocks|data|templates|releases|tests|deploy|cache|node_modules|test-results|playwright-report|parity-report|live-report)(?:/|$) - [F,L,NC]
 RewriteRule ^themes/[^/]+/(?:theme\.json|blocks(?:/|$)) - [F,L,NC]
 
 # Only BBF's browser assets are public; all other vendor code stays private. The shop

@@ -158,6 +158,30 @@ function cli_not_root_only(string $root): ?string
     return null;
 }
 
+/**
+ * R66 (review 26, low): every step answers --help and -h alike — its usage (the leading comment of the script) on stdout,
+ * exit 0, nothing run. Was: seven steps printed a usage, the others ignored the flag and did their work (worker.php --help
+ * ran the worker, gdpr-gc.php --help a retention pass). A step with a usage of its own (it handles --help) keeps it.
+ */
+function cli_help_text(string $script): ?string
+{
+    $source = is_file($script) ? (string)file_get_contents($script) : '';
+    if ($source === '' || str_contains($source, "'--help'") || str_contains($source, "'help'")) return null;
+    $name = 'cli/' . basename($script);
+    if (preg_match('#^<\?php\s*(?:(?:require|declare)[^\n]*\n\s*)*(/\*\*.*?\*/|(?://[^\n]*\n\s*)+)#s', $source, $m) !== 1) return "Usage: php {$name}\n";
+    $lines = array_map(static fn(string $line): string => (string)preg_replace('#^\s*(?:/\*\*|\*/|\*(?: |$)|// ?)#', '', rtrim($line)), explode("\n", trim($m[1])));
+    $text = trim(implode("\n", array_filter($lines, static fn(string $line): bool => trim($line) !== '/' && trim($line) !== '*/')), "\n");
+    return (str_contains($text, 'php cli/') ? '' : "Usage: php {$name} [options]\n\n") . $text . "\n";
+}
+
+if (PHP_SAPI === 'cli' && !defined('BBE_WEB_WORKER') && array_intersect(array_slice((array)($_SERVER['argv'] ?? []), 1), ['--help', '-h']) !== []) {
+    $help = cli_help_text((string)($_SERVER['SCRIPT_FILENAME'] ?? ''));
+    if ($help !== null) {
+        echo $help;
+        exit(0);
+    }
+}
+
 if (PHP_OS_FAMILY !== 'Windows' && !defined('BBE_WEB_WORKER') && !defined('BBE_CLI_KEEP_ROOT')) cli_drop_root(dirname(__DIR__));
 
 /**

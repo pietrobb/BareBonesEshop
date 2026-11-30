@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="de"><body style="font-family:Arial,sans-serif;color:#111">
+<!-- R66 the decision on a return request. -->
+<h2>Ihre Rücksendung wurde genehmigt</h2>
+<p>Ihre Rücksendeanfrage <strong>{{rma_number}}</strong> zur Bestellung <strong>{{order_number}}</strong> wurde genehmigt. Bitte senden Sie die Ware an:</p>
+<p><strong>{{seller_name}}</strong>, {{seller_address}}</p>
+{{#if admin_note}}<p>Hinweis: {{admin_note}}</p>{{/if}}
+<p>Verkäufer: {{seller_name}} {{#if seller_email}}— {{seller_email}}{{/if}}</p>
+</body></html>

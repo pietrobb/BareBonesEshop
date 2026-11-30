@@ -475,7 +475,7 @@ function pageShipping(): void {
     // R33: a rate's method by its name in the admin's language (gls → "GLS kuriér"); the code stays the value and tooltip.
     $shippingName = static fn(array $m): string => MethodLabels::name('shipping', (string)$m['code'], trim((string)($m['name'] ?? '')) ?: (string)$m['code']);
     ?>
-    <h1><?= esc(I18n::t('admin.title.shipping')) ?></h1><p class="muted"><?= esc(I18n::format('admin.shipping.help_rates', ['currency' => strtoupper(StoreContext::current()->providerCurrency())])) ?></p><p class="muted"><?= esc(I18n::t('admin.shipping.help_legacy')) ?></p>
+    <h1><?= esc(I18n::t('admin.title.shipping')) ?></h1><p class="muted"><?= esc(I18n::format('admin.shipping.help_rates', ['currency' => strtoupper(StoreContext::current()->providerCurrency())])) ?></p><p class="muted"><?= esc(I18n::t('admin.shipping.help_legacy')) ?></p><?php if (!AdminStoreScope::canEveryProviderStore('shipping.manage', StoreContext::current()->providerId(), Bootstrap::stores(), $_SESSION)): ?><p class="muted" data-provider-every-store><?= esc(I18n::t('admin.common.provider_every_store')) ?></p><?php endif; ?>
     <?php shippingFileMethods(); ?>
     <div class="card">
         <h3><?= esc(I18n::t('admin.shipping.methods')) ?></h3>
@@ -532,7 +532,7 @@ function pageShipping(): void {
     <?php
 }
 function handleShippingMethodSave(): void {
-    Security::adminRequire('shipping.manage');
+    providerSettingsRequire('shipping.manage', 'admin.php?p=shipping');
     $db = Db::get();
     $id = Security::int($_POST['id'] ?? 0);
     $code = Security::code($_POST['code'] ?? '');
@@ -553,9 +553,9 @@ function handleShippingMethodSave(): void {
     StoreConfig::audit('shipping_methods', $id, $old);
     header('Location: admin.php?p=shipping'); exit;
 }
-function handleShippingMethodDelete(): void { Security::adminRequire('shipping.manage'); storeConfigDelete('shipping_methods', I18n::t('admin.shipping.method_deleted')); header('Location: admin.php?p=shipping'); exit; }
+function handleShippingMethodDelete(): void { providerSettingsRequire('shipping.manage', 'admin.php?p=shipping'); storeConfigDelete('shipping_methods', I18n::t('admin.shipping.method_deleted')); header('Location: admin.php?p=shipping'); exit; }
 function handleShippingZoneSave(): void {
-    Security::adminRequire('shipping.manage');
+    providerSettingsRequire('shipping.manage', 'admin.php?p=shipping');
     $db = Db::get(); $id = Security::int($_POST['id'] ?? 0); $code = Security::code($_POST['code'] ?? ''); $name = postedMethodName();
     if (!$code || !$name) { setFlash('err', methodSaveError('admin.common.code_name_required')); header('Location: admin.php?p=shipping'); exit; }
     $data = [':code'=>$code, ':name'=>$name, ':description'=>trim(Security::str($_POST['description'] ?? '')), ':active'=>(int)!empty($_POST['active']), ':sort_order'=>Security::int($_POST['sort_order'] ?? 100)];
@@ -568,23 +568,23 @@ function handleShippingZoneSave(): void {
     StoreConfig::audit('shipping_zones', $id, $old);
     header('Location: admin.php?p=shipping'); exit;
 }
-function handleShippingZoneDelete(): void { Security::adminRequire('shipping.manage'); storeConfigDelete('shipping_zones', I18n::t('admin.shipping.zone_deleted')); header('Location: admin.php?p=shipping'); exit; }
+function handleShippingZoneDelete(): void { providerSettingsRequire('shipping.manage', 'admin.php?p=shipping'); storeConfigDelete('shipping_zones', I18n::t('admin.shipping.zone_deleted')); header('Location: admin.php?p=shipping'); exit; }
 function handleShippingCountrySave(): void {
-    Security::adminRequire('shipping.manage');
+    providerSettingsRequire('shipping.manage', 'admin.php?p=shipping');
     $db = Db::get(); $zoneCode = Security::code($_POST['zone_code'] ?? ''); $country = strtoupper(trim(Security::str($_POST['country'] ?? '')));
-    if (!$zoneCode || !preg_match('/^[A-Z]{2}$/', $country) || StoreConfig::value('shipping_zones', 'code', $zoneCode) === null) { setFlash('err', I18n::t('admin.shipping.country_required')); header('Location: admin.php?p=shipping'); exit; }
+    if (!$zoneCode || !CountryCodes::isAssigned($country) || StoreConfig::value('shipping_zones', 'code', $zoneCode) === null) { setFlash('err', I18n::t('admin.shipping.country_required')); header('Location: admin.php?p=shipping'); exit; }
     $stmt = $db->prepare(Db::insertIgnore() . " INTO shipping_zone_countries (store_id, zone_code, country, postal_min, postal_max) VALUES (:store, :zone, :country, :min, :max)");
     $stmt->execute([':store'=>StoreContext::current()->providerId(), ':zone'=>$zoneCode, ':country'=>$country, ':min'=>trim(Security::str($_POST['postal_min'] ?? '')), ':max'=>trim(Security::str($_POST['postal_max'] ?? ''))]);
     if ($stmt->rowCount() > 0) StoreConfig::audit('shipping_zone_countries', 0, null);
     setFlash('ok', I18n::t('admin.shipping.country_added')); header('Location: admin.php?p=shipping'); exit;
 }
-function handleShippingCountryDelete(): void { Security::adminRequire('shipping.manage'); storeConfigDelete('shipping_zone_countries', I18n::t('admin.common.country_deleted')); header('Location: admin.php?p=shipping'); exit; }
+function handleShippingCountryDelete(): void { providerSettingsRequire('shipping.manage', 'admin.php?p=shipping'); storeConfigDelete('shipping_zone_countries', I18n::t('admin.common.country_deleted')); header('Location: admin.php?p=shipping'); exit; }
 function handleShippingRateSave(): void {
-    Security::adminRequire('shipping.manage');
+    providerSettingsRequire('shipping.manage', 'admin.php?p=shipping');
     $db = Db::get(); $id = Security::int($_POST['id'] ?? 0); $methodCode = Security::code($_POST['method_code'] ?? ''); $zoneCode = Security::code($_POST['zone_code'] ?? ''); $country = strtoupper(trim(Security::str($_POST['country'] ?? '')));
     $from = max(0, Security::int($_POST['weight_from_g'] ?? 0)); $to = max(0, Security::int($_POST['weight_to_g'] ?? 0));
     $carrier = $methodCode ? StoreConfig::value('shipping_methods', 'code', $methodCode, 'carrier') : null;
-    if ($carrier === null || !$zoneCode || StoreConfig::value('shipping_zones', 'code', $zoneCode) === null || ($country !== '' && !preg_match('/^[A-Z]{2}$/', $country)) || $to < $from) { setFlash('err', I18n::t('admin.shipping.rate_invalid')); header('Location: admin.php?p=shipping'); exit; }
+    if ($carrier === null || !$zoneCode || StoreConfig::value('shipping_zones', 'code', $zoneCode) === null || ($country !== '' && !CountryCodes::isAssigned($country)) || $to < $from) { setFlash('err', I18n::t('admin.shipping.rate_invalid')); header('Location: admin.php?p=shipping'); exit; }
     // R60 (review round 25, low): delivery days as Admin → Shipping takes them for Standard/Express ("2", "2-3"); was any text.
     // R61 (review round 26, low 8): a text saved before that stays as it is (was: refused, so the rate could not even be turned off).
     $days = trim(Security::str($_POST['delivery_days'] ?? ''));
@@ -599,7 +599,7 @@ function handleShippingRateSave(): void {
     StoreConfig::audit('shipping_rates', $id, $old);
     header('Location: admin.php?p=shipping'); exit;
 }
-function handleShippingRateDelete(): void { Security::adminRequire('shipping.manage'); storeConfigDelete('shipping_rates', I18n::t('admin.shipping.rate_deleted')); header('Location: admin.php?p=shipping'); exit; }
+function handleShippingRateDelete(): void { providerSettingsRequire('shipping.manage', 'admin.php?p=shipping'); storeConfigDelete('shipping_rates', I18n::t('admin.shipping.rate_deleted')); header('Location: admin.php?p=shipping'); exit; }
 /** R17: a shipping/payment amount typed in the providers' store's currency (R19) as cents, '' = $empty; a bad one → $back. */
 function postedMoney(string $key, ?int $empty, string $back): ?int {
     $currency = strtoupper(StoreContext::current()->providerCurrency());
@@ -638,6 +638,7 @@ function pagePayments(): void {
     $shippingName = static fn(string $code, string $name): string => MethodLabels::name('shipping', $code, trim($name) ?: $code);
     ?>
     <h1><?= esc(I18n::t('admin.title.payments')) ?></h1>
+    <?php if (!AdminStoreScope::canEveryProviderStore('payments.manage', StoreContext::current()->providerId(), Bootstrap::stores(), $_SESSION)): ?><p class="muted" data-provider-every-store><?= esc(I18n::t('admin.common.provider_every_store')) ?></p><?php endif; ?>
     <?php if (BankTransferInstructions::storeIban() === '' && array_filter($methods, static fn(array $m): bool => !empty($m['active']) && ($m['service_type'] ?? '') === 'bank_transfer')): ?><div class="flash flash-err" role="alert" data-bank-transfer-hidden><?= esc(I18n::t('admin.payments.bank_transfer_hidden')) ?></div><?php endif; ?>
     <div class="card">
         <h3><?= esc(I18n::t('admin.payments.methods')) ?></h3>
@@ -667,7 +668,7 @@ function pagePayments(): void {
     <?php
 }
 function handlePaymentMethodSave(): void {
-    Security::adminRequire('payments.manage');
+    providerSettingsRequire('payments.manage', 'admin.php?p=payments');
     $db = Db::get(); $id = Security::int($_POST['id'] ?? 0); $code = Security::code($_POST['code'] ?? ''); $provider = Security::code($_POST['provider'] ?? ''); $name = postedMethodName();
     $postedType = (string)($_POST['service_type'] ?? ''); $serviceType = isset(PaymentService::SERVICE_TYPE_LABELS[$postedType]) ? $postedType : 'offline';
     $min = postedMoney('min_amount', 0, 'admin.php?p=payments'); $max = postedMoney('max_amount', null, 'admin.php?p=payments');
@@ -691,19 +692,19 @@ function handlePaymentMethodSave(): void {
     $consumerFeeWaived = in_array($serviceType, PaymentService::NO_CONSUMER_SURCHARGE, true) && ($data[':fixed_fee'] > 0 || $data[':percent_fee_bps'] > 0);
     setFlash('ok', I18n::t($consumerFeeWaived ? 'admin.payments.saved_consumer_fee' : 'admin.payments.saved')); header('Location: admin.php?p=payments'); exit;
 }
-function handlePaymentMethodDelete(): void { Security::adminRequire('payments.manage'); storeConfigDelete('payment_methods', I18n::t('admin.payments.deleted')); header('Location: admin.php?p=payments'); exit; }
+function handlePaymentMethodDelete(): void { providerSettingsRequire('payments.manage', 'admin.php?p=payments'); storeConfigDelete('payment_methods', I18n::t('admin.payments.deleted')); header('Location: admin.php?p=payments'); exit; }
 function handlePaymentCountrySave(): void {
-    Security::adminRequire('payments.manage');
+    providerSettingsRequire('payments.manage', 'admin.php?p=payments');
     $methodCode = Security::code($_POST['method_code'] ?? ''); $country = strtoupper(trim(Security::str($_POST['country'] ?? '')));
-    if (!$methodCode || !preg_match('/^[A-Z]{2}$/', $country) || StoreConfig::value('payment_methods', 'code', $methodCode) === null) { setFlash('err', I18n::t('admin.payments.country_required')); header('Location: admin.php?p=payments'); exit; }
+    if (!$methodCode || !CountryCodes::isAssigned($country) || StoreConfig::value('payment_methods', 'code', $methodCode) === null) { setFlash('err', I18n::t('admin.payments.country_required')); header('Location: admin.php?p=payments'); exit; }
     $stmt = Db::get()->prepare(Db::insertIgnore() . " INTO payment_method_countries (store_id, method_code, country) VALUES (:store, :method, :country)");
     $stmt->execute([':store'=>StoreContext::current()->providerId(), ':method'=>$methodCode, ':country'=>$country]);
     if ($stmt->rowCount() > 0) StoreConfig::audit('payment_method_countries', 0, null);
     setFlash('ok', I18n::t('admin.payments.country_added')); header('Location: admin.php?p=payments'); exit;
 }
-function handlePaymentCountryDelete(): void { Security::adminRequire('payments.manage'); storeConfigDelete('payment_method_countries', I18n::t('admin.common.country_deleted')); header('Location: admin.php?p=payments'); exit; }
+function handlePaymentCountryDelete(): void { providerSettingsRequire('payments.manage', 'admin.php?p=payments'); storeConfigDelete('payment_method_countries', I18n::t('admin.common.country_deleted')); header('Location: admin.php?p=payments'); exit; }
 function handlePaymentShippingSave(): void {
-    Security::adminRequire('payments.manage');
+    providerSettingsRequire('payments.manage', 'admin.php?p=payments');
     $methodCode = Security::code($_POST['method_code'] ?? ''); $shippingCode = Security::code($_POST['shipping_method_code'] ?? '');
     if (!$methodCode || !$shippingCode || StoreConfig::value('payment_methods', 'code', $methodCode) === null || StoreConfig::value('shipping_methods', 'code', $shippingCode) === null) { setFlash('err', I18n::t('admin.payments.shipping_required')); header('Location: admin.php?p=payments'); exit; }
     $stmt = Db::get()->prepare(Db::insertIgnore() . " INTO payment_method_shipping (store_id, method_code, shipping_method_code) VALUES (:store, :method, :shipping)");
@@ -711,7 +712,7 @@ function handlePaymentShippingSave(): void {
     if ($stmt->rowCount() > 0) StoreConfig::audit('payment_method_shipping', 0, null);
     setFlash('ok', I18n::t('admin.payments.shipping_added')); header('Location: admin.php?p=payments'); exit;
 }
-function handlePaymentShippingDelete(): void { Security::adminRequire('payments.manage'); storeConfigDelete('payment_method_shipping', I18n::t('admin.payments.shipping_deleted')); header('Location: admin.php?p=payments'); exit; }
+function handlePaymentShippingDelete(): void { providerSettingsRequire('payments.manage', 'admin.php?p=payments'); storeConfigDelete('payment_method_shipping', I18n::t('admin.payments.shipping_deleted')); header('Location: admin.php?p=payments'); exit; }
 function paymentServiceTypeOptions(string $current): string {
     $html = $current !== '' && !isset(PaymentService::SERVICE_TYPE_LABELS[$current]) ? '<option value="' . esc($current) . '" selected>' . esc($current) . '</option>' : '';
     foreach (PaymentService::SERVICE_TYPE_LABELS as $type => $label) $html .= '<option value="' . esc($type) . '"' . ($type === $current ? ' selected' : '') . '>' . esc(I18n::t($label)) . '</option>';
@@ -732,6 +733,18 @@ function methodTranslationFields(array $method): string {
     return $html . '</details>';
 }
 
+/**
+ * R66 (review round 26, medium 6): shipping and payment methods, zones, rates and fees belong to the provider scope, which
+ * stores added in the admin share ('default'): writing them needs $permission in every store of that scope. Was: in the
+ * active store only, so a manager of "sk" changed the CZ store's pickup price and turned its cash on delivery off.
+ */
+function providerSettingsRequire(string $permission, string $back): void {
+    Security::adminRequire($permission);
+    if (AdminStoreScope::canEveryProviderStore($permission, StoreContext::current()->providerId(), Bootstrap::stores(), $_SESSION)) return;
+    setFlash('err', I18n::t('admin.common.provider_every_store'));
+    header('Location: ' . $back);
+    exit;
+}
 function storeConfigDelete(string $table, string $message): void {
     $id = Security::int($_POST['id'] ?? 0);
     if (!$id) return;

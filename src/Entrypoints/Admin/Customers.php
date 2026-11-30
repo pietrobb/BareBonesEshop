@@ -329,7 +329,9 @@ function handleGdprAnonymize(): void {
             'note' => $guestEmail !== '' ? 'Admin anonymized a guest' : 'Admin anonymized customer #' . $customerId,
         ]);
         // What went and what stays: the retained orders still show the name, address and e-mail.
+        // R66: and the IBANs kept for refunds still awaiting their payout (dropped once paid out or cancelled).
         setFlash('ok', isset($result['rows']) ? I18n::format('admin.gdpr.anonymized_summary', ['erased' => array_sum($result['rows']), 'retained' => $result['retained_orders']])
+            . (($result['retained_refund_ibans'] ?? 0) > 0 ? ' ' . I18n::format('admin.gdpr.refund_iban_kept', ['count' => (string)$result['retained_refund_ibans']]) : '')
             : I18n::t('admin.gdpr.anonymized_ok'));
     } catch (Throwable $e) {
         setFlash('err', I18n::t('admin.gdpr.anonymized_failed') . ': ' . $e->getMessage());

@@ -130,9 +130,16 @@ class FeedImport {
         // checkout's order (Inventory::lockStockSkus()) and run again in full after a deadlock (Db::retryDeadlocks()).
         // Was: one transaction for the whole feed, products locked in feed order: after a deadlock MariaDB had rolled it
         // all back, ROLLBACK TO SAVEPOINT failed (1305) and the sync died; 18 000 items outlasted the 50 s lock wait.
-        foreach (array_chunk($items, self::ITEM_BATCH, true) as $batch) {
-            $state = Db::retryDeadlocks(static fn(): array => self::applyBatch($batch, $fieldMap, $itemMap, $importMode, $state, $db), $db);
-            if ($state['cut_short']) break;
+        try {
+            foreach (array_chunk($items, self::ITEM_BATCH, true) as $batch) {
+                $state = Db::retryDeadlocks(static fn(): array => self::applyBatch($batch, $fieldMap, $itemMap, $importMode, $state, $db), $db);
+                if ($state['cut_short']) break;
+                Db::yieldWriteLock();
+            }
+        } catch (Throwable $e) {
+            // R66 (review round 26, low): the batches before the failing one stay committed: their pages must not stay cached.
+            if ($state['result']['imported'] > 0) Import::catalogWritten($db, $startedAt);
+            throw $e;
         }
         ['result' => $result, 'stock' => $stockMap, 'listed' => $listed, 'cut_short' => $cutShort] = $state;
         if ($cutShort) $complete = false;

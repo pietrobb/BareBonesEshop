@@ -27,6 +27,13 @@ function renderOrderRefundPayouts(array $order): void {
                         <input name="note" aria-label="<?= esc(I18n::t('admin.order.manual_refund_note')) ?>" placeholder="<?= esc(I18n::t('admin.order.payout_note')) ?>" required>
                         <button class="btn btn-sm btn-primary" type="submit"><?= esc(I18n::t('admin.order.payout_confirm')) ?></button>
                     </form>
+                    <?php /* R66: or not sent at all (wrong click, the transfer came back): the refund is reversed, no e-mail. */ ?>
+                    <form method="post" action="admin.php?p=order&id=<?= $id ?>&action=refund_payout_cancel" style="display:inline" data-refund-payout-cancel data-confirm="<?= esc(I18n::t('admin.order.payout_cancel_confirm')) ?>">
+                        <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
+                        <input type="hidden" name="refund_id" value="<?= (int)$payout['refund_id'] ?>">
+                        <input name="note" aria-label="<?= esc(I18n::t('admin.order.payout_cancel_note')) ?>" placeholder="<?= esc(I18n::t('admin.order.payout_cancel_note')) ?>" required>
+                        <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.order.payout_cancel')) ?></button>
+                    </form>
                     <?php endif; ?>
                 </td>
             </tr>
@@ -57,6 +64,22 @@ function handleOrderRefundPayout(): void {
         setFlash($confirmed ? 'ok' : 'err', I18n::t($confirmed ? 'admin.order.msg.payout_confirmed' : 'admin.order.msg.payout_refused'));
     } catch (\Throwable $e) {
         Logger::phpLog("Refund payout error [{$orderId}]: " . $e->getMessage());
+        setFlash('err', I18n::t('admin.order.msg.refund_error'));
+    }
+    header("Location: admin.php?p=order&id={$orderId}");
+    exit;
+}
+
+/** POST ?p=order&id=N&action=refund_payout_cancel — the admin will not send it (ManualRefundPayout::cancel()). */
+function handleOrderRefundPayoutCancel(): void {
+    Security::adminRequire('orders.refund');
+    $orderId = Security::int($_GET['id'] ?? 0);
+    $note = trim(Security::str($_POST['note'] ?? ''));
+    try {
+        $cancelled = ManualRefundPayout::cancel($orderId, Security::int($_POST['refund_id'] ?? 0), Security::adminUser(), $note);
+        setFlash($cancelled ? 'ok' : 'err', I18n::t($cancelled ? 'admin.order.msg.payout_cancelled' : 'admin.order.msg.payout_refused'));
+    } catch (\Throwable $e) {
+        Logger::phpLog("Refund payout cancel error [{$orderId}]: " . $e->getMessage());
         setFlash('err', I18n::t('admin.order.msg.refund_error'));
     }
     header("Location: admin.php?p=order&id={$orderId}");

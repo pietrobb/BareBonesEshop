@@ -34,10 +34,10 @@ class ThePayPayment implements HostedCheckoutAdapter, PullVerifiedNotificationAd
     private $transport;
 
     public function __construct(array $cfg, ?callable $transport = null) {
-        $this->merchantId = trim((string)(getenv('PAY_THEPAY_MERCHANT_ID') ?: ($cfg['thepay_merchant_id'] ?? '')));
-        $this->projectId = trim((string)(getenv('PAY_THEPAY_PROJECT_ID') ?: ($cfg['thepay_project_id'] ?? '')));
-        $this->password = (string)(getenv('PAY_THEPAY_PASSWORD') ?: ($cfg['thepay_password'] ?? ''));
-        $this->production = (getenv('PAY_THEPAY_ENV') ?: ($cfg['thepay_env'] ?? 'demo')) === 'production';
+        $this->merchantId = trim((string)(Env::get('PAY_THEPAY_MERCHANT_ID') ?: ($cfg['thepay_merchant_id'] ?? '')));
+        $this->projectId = trim((string)(Env::get('PAY_THEPAY_PROJECT_ID') ?: ($cfg['thepay_project_id'] ?? '')));
+        $this->password = (string)(Env::get('PAY_THEPAY_PASSWORD') ?: ($cfg['thepay_password'] ?? ''));
+        $this->production = (Env::get('PAY_THEPAY_ENV') ?: ($cfg['thepay_env'] ?? 'demo')) === 'production';
         $this->transport = $transport ?? [self::class, 'curlTransport'];
     }
 

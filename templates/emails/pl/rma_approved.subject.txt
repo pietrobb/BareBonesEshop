@@ -1,0 +1,1 @@
+Zwrot zaakceptowany — zamówienie {{order_number}}

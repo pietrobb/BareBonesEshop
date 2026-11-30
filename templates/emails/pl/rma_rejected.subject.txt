@@ -1,0 +1,1 @@
+Zgłoszenie zwrotu odrzucone — zamówienie {{order_number}}

@@ -24,6 +24,10 @@ class GdprService {
     // Carts are keyed by e-mail only: unverified accounts own just the carts that became their orders.
     private const CUSTOMER_CARTS = "LOWER(customer_email) = LOWER(:cart_email) AND (store_id = :cart_store OR store_id IS NULL)
               AND (:cart_verified = '1' OR order_id IN (" . self::CUSTOMER_ORDERS . "))";
+    /** Start of the marker an erasure writes into scrubbed free text ("[erased per GDPR Art.17 at 2026-11-30]"). */
+    public const ERASURE_MARKER_PREFIX = '[erased per GDPR Art.17 at ';
+    /** R66: IBANs of refunds still awaiting their payout that the last erasure kept (anonymizeCustomer()/anonymizeGuest()). */
+    private static int $keptRefundIbans = 0;
 
     /**
      * PII registry: every table holding a customer's personal data, what erasure does with it and
@@ -72,8 +76,9 @@ class GdprService {
         'rma_items'                    => ['columns' => ['name'], 'erase' => 'retain', 'export' => 'rma_requests', 'reason' => 'product lines of the retained RMA (credit-note trail)'],
         'return_receipts'              => ['columns' => ['note'], 'erase' => 'scrub', 'export' => 'rma_requests'],
         // Name, e-mail, items and receipt time prove the withdrawal statement (Directive 2011/83/EU art. 11a) and stay with the
-        // retained order; the optional free-text reason is no proof and is erased.
-        'withdrawal_requests'          => ['columns' => ['customer_name', 'customer_email', 'reason'], 'erase' => 'scrub', 'export' => 'withdrawals'],
+        // retained order; the optional free-text reason is no proof and is erased. R66: so is the refund's IBAN, unless the
+        // order's money is still owed (eraseSubject()).
+        'withdrawal_requests'          => ['columns' => ['customer_name', 'customer_email', 'reason', 'refund_iban'], 'erase' => 'scrub', 'export' => 'withdrawals'],
         'complaints'                   => ['columns' => ['customer_name', 'customer_email', 'defect', 'decision_note'], 'erase' => 'retain', 'export' => 'complaints',
             'reason' => 'complaint record and the written decision for the 24-month liability (Directive (EU) 2019/771): kept with the retained order for legal claims (GDPR Art.17(3)(e))'],
         'event_outbox'                 => ['columns' => ['payload'], 'erase' => 'scrub', 'export' => 'events'],
@@ -585,7 +590,7 @@ class GdprService {
         $origEmail = (string)$customer['email'];
         $ownership = self::ownershipParams($customer);
         $placeholder = "deleted-{$customerId}@anonymized.local";
-        $erasureMarker = '[erased per GDPR Art.17 at ' . gmdate('Y-m-d') . ']';
+        $erasureMarker = self::ERASURE_MARKER_PREFIX . gmdate('Y-m-d') . ']';
 
         $db->beginTransaction();
         try {
@@ -628,6 +633,7 @@ class GdprService {
             'customer_id' => $customerId,
             'rows' => $rows,
             'retained_orders' => $retained,
+            'retained_refund_ibans' => self::$keptRefundIbans,
         ];
     }
 
@@ -642,7 +648,7 @@ class GdprService {
         $ownership = self::guestOwnership($db, $email);
         $email = (string)$ownership[':owner_email'];
         $placeholder = 'deleted-guest@anonymized.local';
-        $erasureMarker = '[erased per GDPR Art.17 at ' . gmdate('Y-m-d') . ']';
+        $erasureMarker = self::ERASURE_MARKER_PREFIX . gmdate('Y-m-d') . ']';
         $db->beginTransaction();
         try {
             $rows = ['customers' => 0, 'customer_addresses' => 0]
@@ -656,7 +662,7 @@ class GdprService {
             throw $e;
         }
         self::logErasure(null, $email, $actor, $rows);
-        return ['status' => 'anonymized', 'customer_id' => null, 'rows' => $rows, 'retained_orders' => $retained];
+        return ['status' => 'anonymized', 'customer_id' => null, 'rows' => $rows, 'retained_orders' => $retained, 'retained_refund_ibans' => self::$keptRefundIbans];
     }
 
     /**
@@ -988,9 +994,20 @@ class GdprService {
 
         // Staff notes are free text that often quotes the customer: redacted like the reason, never kept.
         $rmaScope = "store_id = :rma_store AND (customer_id = :rma_customer OR order_id IN (" . self::CUSTOMER_ORDERS . "))";
+        // R66 (review round 26, medium 9): the IBAN of a refund still awaiting its payout stays until it is paid out or
+        // cancelled (Art.17(3)(b): the shop owes the money; ManualRefundPayout drops it then) and the erasure says so.
+        // Was: erased silently, and the merchant found a payout with no account to pay to.
+        $owed = "EXISTS (SELECT 1 FROM order_refunds r WHERE r.rma_id = rma_requests.id AND r.status = 'pending')";
+        $hasIban = in_array('refund_iban', self::tableColumns($db, 'rma_requests'), true);
+        self::$keptRefundIbans = 0;
+        if ($hasIban) {
+            $stmt = self::prepare($db, "SELECT COUNT(*) FROM rma_requests WHERE {$rmaScope} AND refund_iban IS NOT NULL AND refund_iban <> '' AND {$owed}");
+            $stmt->execute($ownership + [':rma_store' => $store, ':rma_customer' => $customerId]);
+            self::$keptRefundIbans = (int)$stmt->fetchColumn();
+        }
         $stmt = self::prepare($db, "UPDATE rma_requests SET reason = :marker,
                 admin_note = CASE WHEN admin_note IS NULL OR admin_note = '' THEN admin_note ELSE :note_marker END,
-                " . (in_array('refund_iban', self::tableColumns($db, 'rma_requests'), true) ? 'refund_iban = NULL, ' : '') . "updated_at = " . Db::now() . "
+                " . ($hasIban ? "refund_iban = CASE WHEN {$owed} THEN refund_iban ELSE NULL END, " : '') . "updated_at = " . Db::now() . "
             WHERE {$rmaScope}");
         $stmt->execute($ownership + [':marker' => $marker, ':note_marker' => $marker, ':rma_store' => $store, ':rma_customer' => $customerId]);
         $rows['rma_requests'] = $stmt->rowCount();
@@ -1007,6 +1024,17 @@ class GdprService {
             $stmt = self::prepare($db, "UPDATE withdrawal_requests SET reason = ? WHERE store_id = ? AND reason IS NOT NULL AND reason <> ''" . self::inList(' AND order_id', $orderIds));
             $stmt->execute(array_merge([$marker, $store], $orderIds));
             $rows['withdrawal_requests'] = $stmt->rowCount();
+            // R66: a withdrawal's IBAN no return took over yet stays while the order's money is with the shop (paid by hand,
+            // not refunded): the payout still needs it. Otherwise it is erased.
+            if (in_array('refund_iban', self::tableColumns($db, 'withdrawal_requests'), true)) {
+                $owing = "order_id IN (SELECT o.id FROM orders o WHERE (o.payment_id IS NULL OR o.payment_id = '') AND o.payment_status IN ('paid', 'partially_refunded'))";
+                $stmt = self::prepare($db, "SELECT COUNT(*) FROM withdrawal_requests WHERE store_id = ? AND refund_iban IS NOT NULL AND refund_iban <> '' AND {$owing}" . self::inList(' AND order_id', $orderIds));
+                $stmt->execute(array_merge([$store], $orderIds));
+                self::$keptRefundIbans += (int)$stmt->fetchColumn();
+                $stmt = self::prepare($db, "UPDATE withdrawal_requests SET refund_iban = NULL WHERE store_id = ? AND refund_iban IS NOT NULL AND NOT ({$owing})" . self::inList(' AND order_id', $orderIds));
+                $stmt->execute(array_merge([$store], $orderIds));
+                $rows['withdrawal_requests'] += $stmt->rowCount();
+            }
         }
 
         $rows['order_consents'] = $rows['shipping_labels'] = $rows['return_labels'] = 0;

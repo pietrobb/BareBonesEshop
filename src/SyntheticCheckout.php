@@ -157,26 +157,19 @@ final class SyntheticCheckout
     /** Release a synthetic order the moment the smoke test has its gateway redirect. */
     public static function close(int $orderId): bool
     {
-        $db = Db::get();
-        $db->beginTransaction();
-        try {
+        // R66 (review round 26, low): a deadlock with a checkout of the same goods (stock rows) runs it again, as checkout does.
+        return Db::retryDeadlocks(static function () use ($orderId): bool {
+            $db = Db::get();
             $claim = $db->prepare("UPDATE orders
                 SET status = 'cancelled', payment_status = 'cancelled', updated_at = " . Db::now() . "
                 WHERE id = :id AND store_id = :store AND is_synthetic = 1 AND status = 'pending'");
             $claim->execute([':id' => $orderId, ':store' => StoreContext::current()->id()]);
-            if ($claim->rowCount() !== 1) {
-                $db->rollBack();
-                return false;
-            }
+            if ($claim->rowCount() !== 1) return false;
             Orders::restoreStock($orderId, 'release');
             $db->prepare("UPDATE checkout_sessions SET status = 'expired', updated_at = " . Db::now() . " WHERE order_id = :id AND status = 'pending'")
                ->execute([':id' => $orderId]);
             AuditLog::log('order_status', $orderId, 'pending', 'cancelled', 'Synthetic smoke checkout closed');
-            $db->commit();
             return true;
-        } catch (\Throwable $e) {
-            if ($db->inTransaction()) $db->rollBack();
-            throw $e;
-        }
+        });
     }
 }
