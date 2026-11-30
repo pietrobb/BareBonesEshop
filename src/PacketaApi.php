@@ -32,7 +32,7 @@ final class PacketaApi
     /** Largest answer read (a page of labels as base64). */
     private const MAX_RESPONSE_BYTES = 16 * 1048576;
 
-    /** @var null|callable(string $url, string $body, list<string> $headers, int $timeout): array{status:int, body:string} */
+    /** @var null|callable(string $url, string $body, list<string> $headers, int $timeout): array<string, mixed> a test transport: {status, body} */
     private static $fixtureTransport = null;
 
     public function __construct(private readonly string $apiPassword, private readonly int $timeout = 20)
