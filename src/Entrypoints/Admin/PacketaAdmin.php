@@ -84,7 +84,8 @@ function renderPacketaHomeCarriers(array $values): void {
         $adapter = Adapters::provider('shipping', 'packeta');
         $list = $adapter instanceof PacketaShipping ? $adapter->homeCarrierList() : [];
     } catch (Throwable $e) {
-        $list = [];
+        Logger::exception('packeta.home_carrier_list_failed', $e);
+        $list = []; // the card falls back to a carrier id per country
     }
     $byCountry = [];
     foreach ($list as $carrier) $byCountry[$carrier['country']][$carrier['id']] = $carrier['name'];

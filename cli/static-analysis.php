@@ -310,7 +310,9 @@ $architectureBudgets = [
     // "Validate with Packeta" next to the label form and Packeta's refusal reasons shown to the admin.
     'src/Entrypoints/Admin/ShipmentLabels.php' => ['lines' => 121, 'functions' => 7, 'max_function_lines' => 28, 'coupling' => 6],
     // Packeta settings card (Admin → Shipping, PacketaSettings) and "Validate with Packeta" (packetAttributesValid dry run).
-    'src/Entrypoints/Admin/PacketaAdmin.php' => ['lines' => 139, 'functions' => 7, 'max_function_lines' => 53, 'coupling' => 9],
+    // +47 lines, +1 function, +2 max_function_lines, +3 coupling: home delivery (packeta_home) — the carrier per destination
+    // country, chosen from the synced Packeta carrier list (renderPacketaHomeCarriers), and validation of home-delivery parcels.
+    'src/Entrypoints/Admin/PacketaAdmin.php' => ['lines' => 186, 'functions' => 8, 'max_function_lines' => 55, 'coupling' => 12],
     // A15.3: store switcher and per-request store activation, limited to the admin's granted stores (AdminStoreScope).
     'src/Entrypoints/Admin/StoreScope.php' => ['lines' => 70, 'functions' => 4, 'max_function_lines' => 23, 'coupling' => 5],
     'src/Entrypoints/Admin/Suppliers.php' => ['lines' => 175, 'functions' => 8, 'max_function_lines' => 75, 'coupling' => 5],
