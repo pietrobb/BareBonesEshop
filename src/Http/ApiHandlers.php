@@ -852,6 +852,10 @@ function checkoutExecute(array $input, ?array $runtimeConfig = null): array {
         $pickup = ShippingService::choosePickupPoint($selectedRate, $country, $deliveryZip, is_string($pickupInput) ? $pickupInput : '',
             ['weight_g' => $totalWeight, 'label' => is_string($pickupLabel) ? mb_substr($pickupLabel, 0, 200) : '']);
         if ($pickup['error'] !== null) return checkoutRefusal((string)$pickup['error']);
+        if ($pickup['point'] !== null && ($selectedRate['carrier'] ?? '') === 'packeta' && PaymentService::isCashOnDelivery($paymentMethod)
+            && !PacketaSettings::codAllowedAt($pickup['point'])) {
+            return checkoutRefusal('checkout.error.cod_zbox');
+        }
         if ($pickup['point'] !== null) $selectedRate['pickup_point'] = $pickup['point'];
     }
     // Free shipping waives the carriage, not the cash-on-delivery surcharge, which is billed as part of the COD fee.

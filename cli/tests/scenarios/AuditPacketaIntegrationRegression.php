@@ -212,6 +212,40 @@ try {
     $pkFail('client and settings', $e);
 }
 
+// 3b. The live v5 point feed is 1.7 MB for SK and 5.7 MB for CZ (measured 2026-11-30): the download must not stop at 1 MiB.
+try {
+    $pkFeedUrls = [];
+    $pkBig = [];
+    for ($i = 0; $i < 3500; $i++) {
+        $pkBig[] = ['id' => (string)(920000 + $i), 'name' => "PK Bod {$i}", 'street' => "Ulica {$i}", 'city' => 'Bratislava', 'zip' => '811 01', 'country' => 'sk',
+            'status' => ['statusId' => '1', 'description' => 'V prevádzke'], 'displayFrontend' => '1', 'directions' => str_repeat('Vchod z dvora, 2. poschodie. ', 50)];
+    }
+    $pkBigBody = json_encode($pkBig, JSON_UNESCAPED_UNICODE);
+    JsonHttpClient::setFixtureTransport(static function (string $method, string $url) use (&$pkFeedUrls, $pkBigBody): array {
+        $pkFeedUrls[] = $url;
+        return ['status' => 200, 'body' => $pkBigBody];
+    });
+    try {
+        $pkStored = $pkAdapter->syncPickupPoints('SK');
+    } finally {
+        JsonHttpClient::setFixtureTransport(null);
+    }
+    assert_equals([true, 3500, 1], [strlen($pkBigBody) > 5 * 1048576, $pkStored, count($pkFeedUrls)],
+        'Packeta feed: a point feed the size of the live CZ one (over 5 MiB) is downloaded and stored, not refused at 1 MiB');
+    $pkTooBig = '';
+    JsonHttpClient::setFixtureTransport(static fn(): array => ['status' => 200, 'body' => '"' . str_repeat('x', 1048576) . '"']);
+    try {
+        JsonHttpClient::request('https://example.test', '/ops', 'GET');
+    } catch (RuntimeException $e) {
+        $pkTooBig = $e->getMessage();
+    } finally {
+        JsonHttpClient::setFixtureTransport(null);
+    }
+    assert_equals('Integration response exceeds 1 MiB', $pkTooBig, 'Other integrations keep the 1 MiB answer limit');
+} catch (Throwable $e) {
+    $pkFail('point feed size', $e);
+}
+
 // 4. Labels: a COD order to a stored point; createPacket with the documented attributes, AWB = barcode, PDF stored.
 $pkOrderIds = [];
 $pkCod = $pkPrepaid = $pkReturned = 0;
@@ -359,7 +393,7 @@ try {
     $pkNameless = ShippingService::choosePickupPoint($pkRate, 'SK', '81101', '920006', ['label' => "Z-BOX Ružinov\x07"]);
     assert_equals([
         '910001', null,
-        ['id' => '920002', 'name' => 'Z-BOX Bratislava Eurovea', 'address' => 'Pribinova 8, 811 09 Bratislava', 'street' => 'Pribinova 8', 'city' => 'Bratislava', 'zip' => '811 09', 'country' => 'SK'],
+        ['id' => '920002', 'name' => 'Z-BOX Bratislava Eurovea', 'address' => 'Pribinova 8, 811 09 Bratislava', 'street' => 'Pribinova 8', 'city' => 'Bratislava', 'zip' => '811 09', 'country' => 'SK', 'group' => 'zbox'],
         [$pkKey, '920002', 'sk', 0.6, [['country' => 'sk'], ['country' => 'sk', 'group' => 'zbox']]],
         'pickup_point_invalid', 'pickup_point_invalid', 'pickup_point_invalid', 'Z-BOX Ružinov', 'pickup_point_required',
         ['widget', 'widget', 'widget', 'widget', 'widget'],
@@ -369,6 +403,30 @@ try {
         $pkVacation['error'], $pkInvalidPoint['error'], $pkUnreachable['error'], $pkNameless['point']['name'] ?? '',
         ShippingService::choosePickupPoint($pkRate, 'SK', '81101', '')['error'], array_column($pkCalls, 'method'),
     ], 'Packeta widget: a point of the stored feed needs no call; another (a Z-BOX) is checked with the validate endpoint and kept with its address; invalid, on vacation or unreachable is refused');
+
+    // Cash on delivery to a Z-BOX only when the sender allows it. Live 2026-11-30: COD to a branch validated, to a Z-BOX
+    // "COD cannot be entered for this pick-up point due to your sender's settings" — the shop took such an order anyway.
+    Security::setRateDbForTesting(new PDO('sqlite::memory:'));
+    $pkCheckout = static function (string $point, string $payment) use ($pdo): string {
+        Cart::clear();
+        Cart::add((int)$pdo->query("SELECT id FROM products WHERE sku = 'PKT-INT-BOOK'")->fetchColumn(), null, 1);
+        $result = checkoutExecute(['name' => 'Ján Novák', 'email' => 'pk-zbox-' . bin2hex(random_bytes(3)) . '@example.test', 'phone' => '0905123456',
+            'country' => 'SK', 'street' => 'Hlavná 9', 'city' => 'Bratislava', 'zip' => '81101', 'shipping_method' => 'packeta', 'payment_method' => $payment, 'pickup_point' => $point]);
+        http_response_code(200);
+        Cart::clear();
+        return !empty($result['success']) ? 'ordered' : (string)($result['error_code'] ?? $result['error'] ?? 'other');
+    };
+    $pkAnswers['widget'] = '{"isValid":true,"point":{"name":"Z-BOX","address":{"street":"Landererova 12","city":"Bratislava","zip":"811 09","country":"sk"},"country":"sk","group":"zbox"},"errors":[]}';
+    $pkCodRows = [$pkCheckout('920002', 'cod'), $pkCheckout('920002', 'bank_transfer'), $pkCheckout('910001', 'cod')];
+    packetaSettingsSave(['api_key' => $pkKey, 'sender' => 'PK test sender', 'label_format' => 'A6 on A4', 'widget' => '1', 'cod_zbox' => '1']);
+    $pkCodRows[] = $pkCheckout('920002', 'cod');
+    $pkCodRows[] = (bool)(PacketaSettings::raw()['cod_zbox'] ?? false);
+    packetaSettingsSave(['api_key' => $pkKey, 'sender' => 'PK test sender', 'label_format' => 'A6 on A4', 'widget' => '1']);
+    I18n::setLocale('sk');
+    $pkCodRows[] = I18n::t('checkout.error.cod_zbox') !== 'checkout.error.cod_zbox';
+    I18n::setLocale('en');
+    assert_equals(['checkout.error.cod_zbox', 'ordered', 'ordered', 'ordered', true, true], $pkCodRows,
+        'Packeta: cash on delivery to a Z-BOX is refused at checkout unless "COD to Z-BOX" is on; prepaid to a Z-BOX and COD to a branch are ordered');
 
     // Without a stored feed the widget alone offers Packeta: the rate stays, a missing point asks to choose one.
     rename($pkFeed, $pkFeed . '.widget');

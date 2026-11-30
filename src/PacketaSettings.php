@@ -131,6 +131,16 @@ final class PacketaSettings
     }
 
     /**
+     * Cash on delivery can go to this pick-up point. A Z-BOX (group "zbox" in the widget validate answer) takes it only
+     * when switched on: whether a sender may send COD to a Z-BOX is a setting of the sender at Packeta, and a sender
+     * without it gets "COD cannot be entered for this pick-up point due to your sender's settings" (live, 2026-11-30).
+     */
+    public static function codAllowedAt(array $point, ?array $config = null): bool
+    {
+        return ($point['group'] ?? '') !== 'zbox' || !empty(self::raw($config)['cod_zbox']);
+    }
+
+    /**
      * Content-Security-Policy sources the checkout widget needs, only while it is enabled (Security::contentSecurityPolicy()).
      * @return array{script: list<string>, frame: list<string>, connect: list<string>}
      */
@@ -163,6 +173,7 @@ final class PacketaSettings
             'default_weight_g' => $weight === '' ? self::DEFAULT_WEIGHT_G : (is_numeric($weight) ? (int)round((float)$weight * 1000) : -1),
             'widget' => !empty($input['widget']),
             'tracking' => !empty($input['tracking']),
+            'cod_zbox' => !empty($input['cod_zbox']),
         ];
         $errors = [];
         if ($v['api_key'] !== '' && !preg_match('/^[A-Za-z0-9]{8,64}$/', $v['api_key'])) $errors['api_key'] = 'api_key';
@@ -194,7 +205,7 @@ final class PacketaSettings
         $data = [
             'api_key' => (string)$v['api_key'], 'api_password' => $encrypted, 'sender' => (string)$v['sender'],
             'label_format' => (string)$v['label_format'], 'default_weight_g' => (int)$v['default_weight_g'],
-            'widget' => (bool)$v['widget'], 'tracking' => (bool)$v['tracking'],
+            'widget' => (bool)$v['widget'], 'tracking' => (bool)$v['tracking'], 'cod_zbox' => !empty($v['cod_zbox']),
             'updated_at' => gmdate('Y-m-d H:i:s'), 'updated_by' => $actor,
         ];
         $dir = dirname($path);
@@ -218,7 +229,7 @@ final class PacketaSettings
     {
         $set = static fn(string $field): string => (string)($data[$field] ?? '') !== '' ? 'set' : '';
         return ['api_key' => $set('api_key'), 'api_password' => $set('api_password')]
-            + array_intersect_key($data, array_flip(['sender', 'label_format', 'default_weight_g', 'widget', 'tracking']));
+            + array_intersect_key($data, array_flip(['sender', 'label_format', 'default_weight_g', 'widget', 'tracking', 'cod_zbox']));
     }
 
     private static function encrypt(string $plain, ?array $config): ?string

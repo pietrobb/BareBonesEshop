@@ -62,6 +62,7 @@ function renderPacketaSettings(): void {
                 <input id="packeta-default-weight-kg" name="default_weight_kg" inputmode="decimal" value="<?= esc(rtrim(rtrim(number_format($weight / 1000, 3, '.', ''), '0'), '.')) ?>" style="width:6rem"></div>
             <label><input type="checkbox" name="widget" value="1"<?= !empty($values['widget']) ? ' checked' : '' ?>> <?= esc(I18n::t('admin.packeta.widget')) ?></label>
             <label><input type="checkbox" name="tracking" value="1"<?= !empty($values['tracking']) ? ' checked' : '' ?>> <?= esc(I18n::t('admin.packeta.tracking')) ?></label>
+            <label><input type="checkbox" name="cod_zbox" value="1"<?= !empty($values['cod_zbox']) ? ' checked' : '' ?>> <?= esc(I18n::t('admin.packeta.cod_zbox')) ?></label>
             <p><button class="btn btn-primary" type="submit"><?= esc(I18n::t('admin.btn.save')) ?></button></p>
             </fieldset>
         </form>

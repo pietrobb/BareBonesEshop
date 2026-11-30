@@ -13,6 +13,7 @@ class PacketaShipping implements ShippingLifecycleAdapter
 {
     /** Pick-up points offered at once in the checkout list, nearest postal codes first. */
     private const PICKUP_LIST_LIMIT = 50;
+    private const FEED_MAX_BYTES = 32 * 1048576;
     /** appIdentity the widget reports to Packeta. */
     private const APP_IDENTITY = 'bareboneseshop';
 
@@ -268,7 +269,7 @@ class PacketaShipping implements ShippingLifecycleAdapter
      * endpoint, with the options the widget used. A point Packeta reports with an error (vacation, full, closing,
      * technical) or answers anything but valid for is refused (null). $context: weight_g, label (the chosen point's name
      * as the browser showed it, kept only when Packeta's answer has no name).
-     * @return array{id: string, name: string, address: string, street: string, city: string, zip: string, country: string}|null
+     * @return array{id: string, name: string, address: string, street: string, city: string, zip: string, country: string, group: string}|null
      */
     public function verifyPickupPoint(string $country, string $pointId, array $context = []): ?array
     {
@@ -292,8 +293,10 @@ class PacketaShipping implements ShippingLifecycleAdapter
         $street = $field('street');
         $city = $field('city');
         $zip = $field('zip', 20);
+        // group "zbox" marks a Z-BOX (cash on delivery there depends on the sender, PacketaSettings::codAllowedAt()).
         return ['id' => $pointId, 'name' => $name, 'address' => trim($street . ', ' . trim($zip . ' ' . $city), ', '),
-            'street' => $street, 'city' => $city, 'zip' => $zip, 'country' => strtoupper($field('country', 2) ?: $country)];
+            'street' => $street, 'city' => $city, 'zip' => $zip, 'country' => strtoupper($field('country', 2) ?: $country),
+            'group' => $field('group', 20) === 'zbox' ? 'zbox' : ''];
     }
 
     /**
@@ -382,7 +385,9 @@ class PacketaShipping implements ShippingLifecycleAdapter
         $apiKey = PacketaSettings::validApiKey();
         if ($apiKey === '') throw new \RuntimeException('Packeta API key is not configured (SHIP_PACKETA_API_KEY or Admin → Shipping → Packeta)');
         $country = $this->assertCountry($country);
-        $feed = JsonHttpClient::request('https://pickup-point.api.packeta.com', '/v5/' . $apiKey . '/branch/json?country=' . strtolower($country) . '&lang=sk', 'GET', null, [], 120);
+        // The live feed is 1.7 MB for SK and 5.7 MB for CZ (2026-11-30): the 1 MiB default of other integrations is too small.
+        $feed = JsonHttpClient::request('https://pickup-point.api.packeta.com', '/v5/' . $apiKey . '/branch/json?country=' . strtolower($country) . '&lang=sk',
+            'GET', null, [], 120, [], self::FEED_MAX_BYTES);
         return $this->storePickupPoints($country, $feed);
     }
 
