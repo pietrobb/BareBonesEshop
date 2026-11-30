@@ -22,7 +22,7 @@ Content-Security-Policy hosts and the tracking job stay off.
 | Tracking | `src/PacketaTracking.php`, `cli/worker.php` | Off by default. When on (and the API connected), the worker queues one `packeta_tracking` job at most every 3 hours. It asks `packetStatus` for up to 100 shipped Packeta parcels per store that are not final (least recently checked first) and records the status like a tracking webhook: 7 delivered → the label is delivered and the order once its last parcel is; 9 posted back, 10 returned, 11 cancelled, 17/18 rejected, 20 storage time expired → the label ends as `failed`, the admin is told (dashboard incident `shipping.packeta_parcel_<returning|returned|cancelled|rejected|expired>` and an audit row). The order is not moved: receive a return with the existing "returned" transition once the goods are back. |
 | Checkout widget | `PacketaShipping::pickupWidget()`, `CheckoutService::pickupView()`, `themes/default/blocks/storefront/checkout.html`, `themes/default/assets/storefront.js` | Off by default; needs the API key. For the Packeta shipping methods the checkout shows "Choose a pick-up point on the map": `Packeta.Widget.pick(apiKey, callback, {appIdentity, country, language, vendors: Packeta points + Z-BOX of the delivery country, weight, webUrl})`. The library loads on the first click only. The chosen point fills the existing `pickup_point` field (id) and `pickup_point_label` (shown text); a point with an `error` (vacation, full …) or of an external carrier is not taken. Without JS, or when the library cannot load, the stored point list (if any) is used. Both shipped themes (bookshop inherits the checkout). CSP gets `https://widget.packeta.com` in `script-src`, `frame-src` and `connect-src` only while the widget is on. |
 | Point check at order time | `ShippingService::choosePickupPoint()`, `PacketaShipping::verifyPickupPoint()` | A point of the stored feed is accepted from the feed. Any other point (a Z-BOX, or no feed stored) is checked with the widget validate endpoint (`POST https://widget.packeta.com/v6/pps/api/widget/v1/validate`) with the same options the widget used; not valid, reported with an error, or the endpoint unreachable → refused ("the chosen pick-up point is no longer available"). The order keeps the point: id, name, address, street, city, zip, country. |
-| Point feed | `cli/packeta-pickup-points.php` | Unchanged; takes the API key from `SHIP_PACKETA_API_KEY` or the admin settings. Without the widget the feed is required, as before. |
+| Point feed | `cli/packeta-pickup-points.php`, the worker (`OperationsTasks::refreshPickupPoints()`) | Takes the API key from `SHIP_PACKETA_API_KEY`, Admin → Shipping → Packeta, or Admin → Alerts & integrations (one key for everything, in that order). The worker refreshes it 4 times a day; Alerts & integrations also refreshes it at once. Without the widget the feed is required, as before. |
 | Doctor | `Setup::packetaChecks()` | `provider.packeta` (connected / key only / not configured / password unreadable), `provider.packeta_sender` (connected without a sender), `provider.packeta_widget` (widget on without a valid key). |
 
 Only Packeta's own pick-up points and Z-BOX are offered (`addressId` = the point id). Home delivery and external
@@ -58,8 +58,8 @@ carriers' points are not offered in this version.
 A field set by the environment is shown read-only with the variable's name. The settings file is `packeta.json` in
 `private_runtime_dir`; the password needs `admin_identity_key` (or `BBE_ADMIN_IDENTITY_KEY`) to be encrypted and
 decrypted — a regenerated key makes it unreadable (the admin and the doctor say so; enter it again).
-A staging clone (`cli/staging-clone.php`) does not copy `packeta.json`, so a staging shop never creates, cancels or
-tracks real packets. The tracking job needs the worker cron (`* * * * * php cli/worker.php`).
+A staging clone (`cli/staging-clone.php`) does not copy `packeta.json` and reads the `SHIP_PACKETA_*` variables as
+unset, so a staging shop never creates, cancels or tracks real packets. The tracking job needs the worker cron (`* * * * * php cli/worker.php`).
 
 ## First test with real credentials
 
@@ -72,8 +72,8 @@ the account must be approved by Packeta before `createPacket` works.
 2. In Admin → Shipping → Packeta enter the API key, the API password and the test sender's indication; keep the
    label format `A6 on A4`; leave widget and tracking off for now. Save. `php cli/setup.php doctor` should show
    `provider.packeta` as pass.
-3. Store the point feed: `php cli/packeta-pickup-points.php SK` (and `CZ` …); it prints how many points were stored.
-   Add the cron line from the script's header once this works.
+3. Store the point feed: `php cli/packeta-pickup-points.php SK` (and `CZ` …), or "Refresh pick-up points" in Admin →
+   Alerts & integrations; it reports how many points were stored. The worker then refreshes them 4 times a day.
 4. Place a test order in the storefront with a Packeta method and a real pick-up point (use your own name, e-mail and
    phone). A cash-on-delivery order also checks the COD rounding.
 5. In the admin order, plan a shipment (Shipments), then press **Validate with Packeta** on the planned parcel. Expect
