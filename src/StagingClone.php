@@ -19,7 +19,8 @@ final class StagingClone
     private const NEVER_COPIED = ['config.php', '.env', '.maintenance', '.maintenance.lock', '.maintenance.lock.held'];
     /** Private runtime data rebuilt or not wanted on staging (its own database, queue, logs, backups and updates). */
     // mail.json: SMTP saved in Admin → E-mail delivery wins over provider_defaults.mail; run() writes a log-only one instead.
-    private const PRIVATE_SKIPPED = ['db', 'backups', 'updates', 'jobs', 'logs', 'cache', 'restore-recovery', MailSettings::FILE];
+    // packeta.json: the Packeta API login; a staging copy must not create, cancel or track real packets.
+    private const PRIVATE_SKIPPED = ['db', 'backups', 'updates', 'jobs', 'logs', 'cache', 'restore-recovery', MailSettings::FILE, PacketaSettings::FILE];
     public const MARKER = '.bbe-staging.json';
 
     /**

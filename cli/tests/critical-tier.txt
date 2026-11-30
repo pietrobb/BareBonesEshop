@@ -13,6 +13,7 @@ AuditCheckoutCompanyRegression.php
 AuditCheckoutBankTransferRegression.php
 AuditCheckoutCodRegression.php
 AuditCheckoutPickupRegression.php
+AuditPacketaIntegrationRegression.php   # Packeta: pick-up point checked in checkout (feed or widget), labels, COD, CSP, settings permissions
 AuditCouponRaceRegression.php
 AuditCrFollowupCheckoutRegression.php
 CheckoutPaymentRedirectRegression.php

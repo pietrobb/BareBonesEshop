@@ -199,7 +199,92 @@
     });
   }
 
+  // Packeta pick-up point widget (Admin → Shipping → Packeta): Packeta's map replaces the point list for the shipping
+  // methods it serves. Its library loads on the first click only; when it cannot load, the list (if any) stays usable.
+  let packetaLibrary = null;
+  let packetaFailed = false;
+  function loadPacketaLibrary(src) {
+    if (window.Packeta && window.Packeta.Widget) return Promise.resolve();
+    if (!packetaLibrary) {
+      packetaLibrary = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = src;
+        script.async = true;
+        script.onload = () => (window.Packeta && window.Packeta.Widget ? resolve() : reject(new Error('packeta')));
+        script.onerror = () => reject(new Error('packeta'));
+        document.head.appendChild(script);
+      }).catch((error) => {
+        packetaLibrary = null;
+        throw error;
+      });
+    }
+    return packetaLibrary;
+  }
+
+  function syncPacketaWidget() {
+    const box = document.querySelector('[data-packeta-widget]');
+    if (!box) return;
+    const checked = document.querySelector('form[data-checkout-form] input[name="shipping_method"]:checked');
+    const active = !!checked && (box.dataset.methods || '').split(' ').includes(checked.value);
+    box.hidden = !active;
+    box.querySelectorAll('input[type="hidden"]').forEach((input) => { input.disabled = !active || packetaFailed; });
+    ['checkout-pickup-point', 'checkout-pickup-search'].forEach((id) => {
+      const field = document.getElementById(id);
+      if (!field) return;
+      field.hidden = active && !packetaFailed;
+      field.disabled = field.hidden;
+    });
+  }
+
+  function bindPacketaWidget() {
+    const box = document.querySelector('[data-packeta-widget]');
+    if (!box) return;
+    const pointInput = box.querySelector('[data-packeta-point]');
+    const labelInput = box.querySelector('[data-packeta-label]');
+    const chosen = box.querySelector('[data-packeta-chosen]');
+    let options = {};
+    try {
+      options = JSON.parse(box.dataset.options || '{}');
+    } catch {
+      options = {};
+    }
+    const show = (message, error) => {
+      chosen.textContent = message;
+      chosen.classList.toggle('pickup-widget-error', error);
+    };
+    box.querySelector('[data-packeta-pick]').addEventListener('click', async () => {
+      try {
+        await loadPacketaLibrary(box.dataset.library);
+        packetaFailed = false;
+      } catch {
+        packetaFailed = true;
+        syncPacketaWidget();
+        show(box.dataset.failed || '', true);
+        return;
+      }
+      syncPacketaWidget();
+      window.Packeta.Widget.pick(box.dataset.apiKey, (point) => {
+        if (!point) return; // closed without a choice
+        // A point that cannot take parcels now (vacation, full, closing) or of another carrier is not taken.
+        if (point.error || (point.pickupPointType && point.pickupPointType !== 'internal')) {
+          show(box.dataset.refused || '', true);
+          return;
+        }
+        const place = [point.street, [point.zip, point.city].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+        const label = [point.name, place].filter(Boolean).join(' — ');
+        pointInput.value = String(point.id);
+        labelInput.value = label;
+        show(label, false);
+      }, options);
+    });
+    document.addEventListener('change', (event) => {
+      if (event.target && event.target.name === 'shipping_method') syncPacketaWidget();
+    });
+    syncPacketaWidget();
+  }
+
   async function refreshCheckoutPayments(shippingMethod, userChange = false) {
+    syncPacketaWidget();
     const country = document.getElementById('checkout-country');
     const box = document.getElementById('payment-options');
     const subtotalElement = document.getElementById('checkout-subtotal');
@@ -687,6 +772,7 @@
       const residence = document.getElementById('checkout-residence');
       if (residence) residence.addEventListener('change', reprice);
     }
+    bindPacketaWidget();
     restoreCheckoutFocus();
     const renderedTotal = document.getElementById('checkout-total');
     if (renderedTotal && renderedTotal.value !== '') quoteCheckoutTotal(parseInt(renderedTotal.value, 10));

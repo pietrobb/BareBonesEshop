@@ -831,9 +831,42 @@ class Setup
         } catch (\Throwable $e) {
             $add('warn', 'provider.shipping_labels', 'Carrier label readiness could not be checked: ' . $e->getMessage(), 'Run the doctor against the installed database.');
         }
+        foreach (self::packetaChecks($config) as $check) $add(...array_values($check));
         $erp = (array)($config['integrations']['http_erp'] ?? []);
         $erpReady = self::integrationReady($erp);
         $add($erpReady ? 'pass' : 'info', 'provider.erp', $erpReady ? 'HTTP ERP contract configured.' : 'HTTP ERP contract not configured (optional).', 'Configure integrations.http_erp and verify create/status update in staging.');
+    }
+
+    /**
+     * Packeta (docs/PACKETA.md): whether the Packet API is connected (API key and password), the sender of a connected
+     * account, a saved password the admin_identity_key cannot open, and a checkout widget switched on without an API key.
+     * @return list<array{status: string, name: string, message: string, action: string}>
+     */
+    public static function packetaChecks(?array $config = null): array
+    {
+        $settings = PacketaSettings::raw($config);
+        $key = PacketaSettings::apiKey($config);
+        $checks = [];
+        if (PacketaSettings::passwordUnreadable($config)) {
+            $checks[] = ['status' => 'warn', 'name' => 'provider.packeta', 'message' => 'The saved Packeta API password cannot be decrypted (admin_identity_key changed): Packeta labels are not available.',
+                'action' => 'Enter the API password again in Admin → Shipping → Packeta.'];
+        } elseif (PacketaSettings::configured($config)) {
+            $checks[] = ['status' => 'pass', 'name' => 'provider.packeta', 'message' => 'Packeta API connected (labels, cancellation' . (PacketaSettings::trackingEnabled($config) ? ', tracking' : '') . ').', 'action' => ''];
+            if (PacketaSettings::sender($config) === '') {
+                $checks[] = ['status' => 'warn', 'name' => 'provider.packeta_sender', 'message' => 'Packeta sender ("eshop") is not set: an account with more than one sender refuses every packet.',
+                    'action' => 'Enter the sender indication of the Packeta client section (Senders) in Admin → Shipping → Packeta or SHIP_PACKETA_SENDER.'];
+            }
+        } else {
+            $checks[] = ['status' => 'info', 'name' => 'provider.packeta', 'message' => $key !== ''
+                ? 'Packeta API key set without the API password: pick-up points work, labels are booked in the Packeta portal.'
+                : 'Packeta API not configured (optional).',
+                'action' => 'Enter the API key and API password of the Packeta client section in Admin → Shipping → Packeta (see docs/PACKETA.md).'];
+        }
+        if (!empty($settings['widget']) && PacketaSettings::validApiKey($config) === '') {
+            $checks[] = ['status' => 'warn', 'name' => 'provider.packeta_widget', 'message' => 'The Packeta checkout widget is switched on but no valid API key is set: checkout shows the stored point list instead.',
+                'action' => 'Enter the API key in Admin → Shipping → Packeta, or switch the widget off.'];
+        }
+        return $checks;
     }
 
     /** Settings that silently change behaviour after the upgrade (UpgradeChecks, CHANGELOG upgrade notes). */

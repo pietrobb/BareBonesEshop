@@ -5,7 +5,7 @@ require_once __DIR__ . '/cli-only.php';
  * Refresh the Packeta pick-up points offered in checkout from the official v5 branch feed.
  *
  * Usage: php cli/packeta-pickup-points.php SK CZ
- * Needs SHIP_PACKETA_API_KEY. Packeta asks for 1–4 refreshes a day, off the full hour, e.g.:
+ * Needs the Packeta API key (SHIP_PACKETA_API_KEY or Admin → Shipping → Packeta). Packeta asks for 1–4 refreshes a day, off the full hour, e.g.:
  *   23 7,11,15,19 * * * php /path/to/cli/packeta-pickup-points.php SK CZ
  */
 require_once __DIR__ . '/../src/autoload.php';
