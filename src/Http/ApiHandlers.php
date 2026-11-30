@@ -568,7 +568,7 @@ function apiPaymentMethods(): array {
         return ['error' => 'Invalid currency'];
     }
     $amount = Security::int($_GET['amount'] ?? 0);
-    $shippingMethod = Security::slug($_GET['shipping_method'] ?? '');
+    $shippingMethod = Security::code($_GET['shipping_method'] ?? '');
     // Fees as the order charges them in its VAT scenario (country + optional buyer VAT ID).
     $vat = CheckoutService::previewVatContext($country, apiPreviewVatId(), $shippingMethod, apiPreviewBillingCountry(), apiPreviewCompany(), apiPreviewResidence());
     $cart = Cart::enriched($vat['context']);
@@ -696,7 +696,7 @@ function checkoutExecute(array $input, ?array $runtimeConfig = null): array {
     $phone = trim(Security::str($input['phone'] ?? ''));
     $country = strtoupper(trim(Security::str($input['country'] ?? StoreContext::current()->marketCountry())));
     if (!preg_match('/^[A-Z]{2}$/', $country)) return checkoutRefusal('checkout.error.invalid_country');
-    $shippingMethod = Security::slug($input['shipping_method'] ?? '');
+    $shippingMethod = Security::code($input['shipping_method'] ?? '');
     $paymentMethod = $input['payment_method'] ?? 'stripe';
     $loggedInCustomerId = !empty($_SESSION['customer_id']) ? (int)$_SESSION['customer_id'] : null;
 
@@ -857,6 +857,8 @@ function checkoutExecute(array $input, ?array $runtimeConfig = null): array {
             return checkoutRefusal('checkout.error.cod_zbox');
         }
         if ($pickup['point'] !== null) $selectedRate['pickup_point'] = $pickup['point'];
+        $carrierError = ShippingService::checkoutError($selectedRate, $country, $phone);
+        if ($carrierError !== null) return checkoutRefusal($carrierError);
     }
     // Free shipping waives the carriage, not the cash-on-delivery surcharge, which is billed as part of the COD fee.
     $codSurcharge = CheckoutService::rateCodSurcharge($selectedRate, PaymentService::isCashOnDelivery($paymentMethod));

@@ -24,6 +24,7 @@ class Adapters {
         'shipping' => [
             'pickup' => ['class' => 'PersonalPickup', 'capabilities' => ['rates', 'label', 'tracking']],
             'packeta' => ['class' => 'PacketaShipping', 'capabilities' => ['rates', 'label', 'tracking', 'cod']],
+            'packeta_home' => ['class' => 'PacketaHomeShipping', 'capabilities' => ['rates', 'label', 'tracking', 'cod']],
             'gls' => ['class' => 'GlsShipping', 'capabilities' => ['rates', 'label', 'tracking', 'cod']],
             'http-carrier' => ['class' => 'HttpShipping', 'capabilities' => ['rates', 'pickup', 'label', 'cancel', 'tracking'], 'requires_config' => 'http_shipping'],
         ],

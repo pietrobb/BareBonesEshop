@@ -22,6 +22,12 @@ final class PacketaSettings
     /** The widget library and its frame (docs: pudo-delivery/widget). Other hosts it may need are UNVERIFIED. */
     public const WIDGET_ORIGIN = 'https://widget.packeta.com';
     public const WIDGET_LIBRARY = 'https://widget.packeta.com/v6/www/js/library.js';
+    /**
+     * Home delivery by default: Packeta's own address delivery where it has one (SK Packeta Home 131, CZ Zásilkovna domů
+     * 106, and "Doručení na adresu" 4159 HU, 4162 PL, 4161 RO, 13613 DE, which route to a local carrier), Austrian Post
+     * (80) for AT. SK, CZ, AT and HU were created, labelled and cancelled live on 2026-11-30.
+     */
+    public const HOME_CARRIER_DEFAULTS = ['AT' => '80', 'CZ' => '106', 'DE' => '13613', 'HU' => '4159', 'PL' => '4162', 'RO' => '4161', 'SK' => '131'];
 
     /** @var array<string, array> decoded file per path, for one request */
     private static array $cache = [];
@@ -141,6 +147,30 @@ final class PacketaSettings
     }
 
     /**
+     * The home-delivery carrier (Packeta carrier id, the packet's addressId) per destination country: the saved choice
+     * (Admin → Shipping → Packeta), else HOME_CARRIER_DEFAULTS. A country saved as '' gets no home delivery.
+     * @return array<string, string> country => carrier id
+     */
+    public static function homeCarriers(?array $config = null): array
+    {
+        $saved = self::raw($config)['home_carriers'] ?? null;
+        $map = self::HOME_CARRIER_DEFAULTS;
+        if (is_array($saved)) {
+            foreach ($saved as $country => $id) {
+                if (preg_match('/^[A-Z]{2}$/', (string)$country) && preg_match('/^\d{0,9}$/', (string)$id)) $map[(string)$country] = (string)$id;
+            }
+        }
+        ksort($map);
+        return array_filter($map, static fn(string $id): bool => $id !== '');
+    }
+
+    /** The home-delivery carrier id for $country, '' when the country gets no home delivery. */
+    public static function homeCarrier(string $country, ?array $config = null): string
+    {
+        return self::homeCarriers($config)[strtoupper(trim($country))] ?? '';
+    }
+
+    /**
      * Content-Security-Policy sources the checkout widget needs, only while it is enabled (Security::contentSecurityPolicy()).
      * @return array{script: list<string>, frame: list<string>, connect: list<string>}
      */
@@ -174,8 +204,19 @@ final class PacketaSettings
             'widget' => !empty($input['widget']),
             'tracking' => !empty($input['tracking']),
             'cod_zbox' => !empty($input['cod_zbox']),
+            // null = the form had no home-delivery table: the saved choice is kept.
+            'home_carriers' => is_array($input['home_carriers'] ?? null) ? [] : null,
         ];
         $errors = [];
+        foreach (is_array($input['home_carriers'] ?? null) ? $input['home_carriers'] : [] as $country => $id) {
+            $country = strtoupper(trim((string)$country));
+            $id = trim(is_scalar($id) ? (string)$id : '');
+            if (!preg_match('/^[A-Z]{2}$/', $country) || !preg_match('/^\d{0,9}$/', $id)) {
+                $errors['home_carriers'] = 'home_carriers';
+                continue;
+            }
+            $v['home_carriers'][$country] = $id;
+        }
         if ($v['api_key'] !== '' && !preg_match('/^[A-Za-z0-9]{8,64}$/', $v['api_key'])) $errors['api_key'] = 'api_key';
         if ($v['api_password'] !== '' && !preg_match('/^[A-Za-z0-9]{8,64}$/', $v['api_password'])) $errors['api_password'] = 'api_password';
         // The sender indication as named in the client section (letters, digits, - _ . and spaces).
@@ -206,6 +247,7 @@ final class PacketaSettings
             'api_key' => (string)$v['api_key'], 'api_password' => $encrypted, 'sender' => (string)$v['sender'],
             'label_format' => (string)$v['label_format'], 'default_weight_g' => (int)$v['default_weight_g'],
             'widget' => (bool)$v['widget'], 'tracking' => (bool)$v['tracking'], 'cod_zbox' => !empty($v['cod_zbox']),
+            'home_carriers' => is_array($v['home_carriers'] ?? null) ? $v['home_carriers'] : ($old['home_carriers'] ?? []),
             'updated_at' => gmdate('Y-m-d H:i:s'), 'updated_by' => $actor,
         ];
         $dir = dirname($path);
@@ -229,7 +271,7 @@ final class PacketaSettings
     {
         $set = static fn(string $field): string => (string)($data[$field] ?? '') !== '' ? 'set' : '';
         return ['api_key' => $set('api_key'), 'api_password' => $set('api_password')]
-            + array_intersect_key($data, array_flip(['sender', 'label_format', 'default_weight_g', 'widget', 'tracking', 'cod_zbox']));
+            + array_intersect_key($data, array_flip(['sender', 'label_format', 'default_weight_g', 'widget', 'tracking', 'cod_zbox', 'home_carriers']));
     }
 
     private static function encrypt(string $plain, ?array $config): ?string

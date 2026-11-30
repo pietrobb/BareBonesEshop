@@ -63,10 +63,51 @@ function renderPacketaSettings(): void {
             <label><input type="checkbox" name="widget" value="1"<?= !empty($values['widget']) ? ' checked' : '' ?>> <?= esc(I18n::t('admin.packeta.widget')) ?></label>
             <label><input type="checkbox" name="tracking" value="1"<?= !empty($values['tracking']) ? ' checked' : '' ?>> <?= esc(I18n::t('admin.packeta.tracking')) ?></label>
             <label><input type="checkbox" name="cod_zbox" value="1"<?= !empty($values['cod_zbox']) ? ' checked' : '' ?>> <?= esc(I18n::t('admin.packeta.cod_zbox')) ?></label>
+            <?php renderPacketaHomeCarriers($values); ?>
             <p><button class="btn btn-primary" type="submit"><?= esc(I18n::t('admin.btn.save')) ?></button></p>
             </fieldset>
         </form>
     </div>
+    <?php
+}
+
+/**
+ * Home delivery (method "packeta_home"): the Packeta carrier per destination country. A choice among the stored carrier
+ * list (refreshed with the pick-up points, Admin → Integrations), else the carrier id as text; "none" = no home delivery
+ * to that country.
+ */
+function renderPacketaHomeCarriers(array $values): void {
+    $saved = is_array($values['home_carriers'] ?? null) ? $values['home_carriers'] : [];
+    $chosen = $saved + PacketaSettings::HOME_CARRIER_DEFAULTS;
+    ksort($chosen);
+    try {
+        $adapter = Adapters::provider('shipping', 'packeta');
+        $list = $adapter instanceof PacketaShipping ? $adapter->homeCarrierList() : [];
+    } catch (Throwable $e) {
+        $list = [];
+    }
+    $byCountry = [];
+    foreach ($list as $carrier) $byCountry[$carrier['country']][$carrier['id']] = $carrier['name'];
+    ?>
+    <fieldset data-packeta-home-carriers style="border:0;padding:0;margin-top:1rem">
+        <legend><strong><?= esc(I18n::t('admin.packeta.home_heading')) ?></strong></legend>
+        <p class="muted"><?= esc(I18n::t($list === [] ? 'admin.packeta.home_hint_no_list' : 'admin.packeta.home_hint')) ?></p>
+        <?php foreach ($chosen as $country => $id): $country = (string)$country; $id = (string)$id; $fieldId = 'packeta-home-' . strtolower($country); ?>
+        <div class="form-row"><label for="<?= esc($fieldId) ?>"><?= esc(ShippingService::countryName($country)) ?> (<?= esc($country) ?>)</label>
+            <?php if (isset($byCountry[$country]) || ($list !== [] && $id === '')): $options = $byCountry[$country] ?? []; ?>
+            <select id="<?= esc($fieldId) ?>" name="home_carriers[<?= esc($country) ?>]">
+                <option value=""<?= $id === '' ? ' selected' : '' ?>><?= esc(I18n::t('admin.packeta.home_none')) ?></option>
+                <?php if ($id !== '' && !isset($options[$id])): ?><option value="<?= esc($id) ?>" selected><?= esc($id) ?></option><?php endif; ?>
+                <?php foreach ($options as $optionId => $name): ?>
+                <option value="<?= esc((string)$optionId) ?>"<?= (string)$optionId === $id ? ' selected' : '' ?>><?= esc($name . ' (' . $optionId . ')') ?></option>
+                <?php endforeach; ?>
+            </select>
+            <?php else: ?>
+            <input id="<?= esc($fieldId) ?>" name="home_carriers[<?= esc($country) ?>]" value="<?= esc($id) ?>" inputmode="numeric" maxlength="9" style="width:8rem">
+            <?php endif; ?>
+        </div>
+        <?php endforeach; ?>
+    </fieldset>
     <?php
 }
 
@@ -102,7 +143,7 @@ function handlePacketaSettingsSave(): void {
 
 /** "Validate with Packeta" next to the label form of a planned parcel of a Packeta order (Packet API connected). */
 function renderPacketaValidateForm(array $order, array $shipment): void {
-    if (!PacketaSettings::configured() || ShippingService::orderCarrier($order) !== 'packeta') return; ?>
+    if (!PacketaSettings::configured() || !in_array(ShippingService::orderCarrier($order), ['packeta', 'packeta_home'], true)) return; ?>
     <form method="post" action="admin.php?p=order&amp;id=<?= (int)$order['id'] ?>&amp;action=packeta_validate" style="margin-top:.25rem" data-packeta-validate>
         <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
         <input type="hidden" name="shipment_id" value="<?= (int)$shipment['id'] ?>">
@@ -118,7 +159,11 @@ function renderPacketaValidateForm(array $order, array $shipment): void {
 function packetaValidateResult(int $orderId, ?int $shipmentId): array {
     if (!PacketaSettings::configured()) return ['ok' => false, 'message' => I18n::t('admin.packeta.not_configured')];
     try {
-        ShippingService::validateLabel($orderId, 'packeta', $shipmentId);
+        // The order's own Packeta service: pick-up point, or home delivery (packeta_home).
+        $stmt = Db::get()->prepare('SELECT shipping_rate_snapshot FROM orders WHERE id = ? AND store_id = ?');
+        $stmt->execute([$orderId, StoreContext::current()->id()]);
+        $carrier = ShippingService::orderCarrier(['shipping_rate_snapshot' => (string)$stmt->fetchColumn()]) === 'packeta_home' ? 'packeta_home' : 'packeta';
+        ShippingService::validateLabel($orderId, $carrier, $shipmentId);
         return ['ok' => true, 'message' => I18n::t('admin.packeta.validate_ok')];
     } catch (PacketaApiException $e) {
         Logger::info('packeta.validate_refused', ['order_id' => $orderId, 'fault' => $e->fault]);

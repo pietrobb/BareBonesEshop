@@ -23,10 +23,12 @@ Content-Security-Policy hosts and the tracking job stay off.
 | Checkout widget | `PacketaShipping::pickupWidget()`, `CheckoutService::pickupView()`, `themes/default/blocks/storefront/checkout.html`, `themes/default/assets/storefront.js` | Off by default; needs the API key. For the Packeta shipping methods the checkout shows "Choose a pick-up point on the map": `Packeta.Widget.pick(apiKey, callback, {appIdentity, country, language, vendors: Packeta points + Z-BOX of the delivery country, weight, webUrl})`. The library loads on the first click only. The chosen point fills the existing `pickup_point` field (id) and `pickup_point_label` (shown text); a point with an `error` (vacation, full …) or of an external carrier is not taken. Without JS, or when the library cannot load, the stored point list (if any) is used. Both shipped themes (bookshop inherits the checkout). CSP gets `https://widget.packeta.com` in `script-src`, `frame-src` and `connect-src` only while the widget is on. |
 | Point check at order time | `ShippingService::choosePickupPoint()`, `PacketaShipping::verifyPickupPoint()` | A point of the stored feed is accepted from the feed. Any other point (a Z-BOX, or no feed stored) is checked with the widget validate endpoint (`POST https://widget.packeta.com/v6/pps/api/widget/v1/validate`) with the same options the widget used; not valid, reported with an error, or the endpoint unreachable → refused ("the chosen pick-up point is no longer available"). The order keeps the point: id, name, address, street, city, zip, country. |
 | Point feed | `cli/packeta-pickup-points.php`, the worker (`OperationsTasks::refreshPickupPoints()`) | Takes the API key from `SHIP_PACKETA_API_KEY`, Admin → Shipping → Packeta, or Admin → Alerts & integrations (one key for everything, in that order). The worker refreshes it 4 times a day; Alerts & integrations also refreshes it at once. Without the widget the feed is required, as before. |
+| Home delivery | `adapters/contrib/PacketaHomeShipping.php` (method and carrier `packeta_home`), migration `20261201090000_packeta_home_delivery` | The parcel goes to the customer's address. Each destination country has one Packeta carrier (`addressId` = carrier id), chosen in Admin → Shipping → Packeta → "Home delivery: carrier per country"; defaults SK Packeta Home (131), CZ Zásilkovna domů (106), AT Austrian Post (80), HU 4159, PL 4162, RO 4161, DE 13613 (Packeta's own "address delivery" there). The migration adds the method **inactive** to every price list that has Packeta, rates copied from Packeta's (the EUR list also AT/HU/PL/DE) and COD linked as for Packeta: review the prices, then turn it on in Admin → Shipping. Offered only where the country has a carrier and, once the carrier list is stored, within its maximum weight, COD only with a carrier that takes it (AT Post does not), never a carrier needing customs data or dimensions. Checkout requires the phone (every home carrier requires it) and, to HU, a Hungarian one when written internationally. The packet carries `street`, `houseNumber` (split off the street), `city`, `zip`. The label is the carrier's own (`packetCourierNumber` → `packetCourierLabelPdf`, A6); a carrier without API labels gets Packeta's label. Tracking, validation and cancellation as for pick-up points. |
+| Carrier list | `PacketaShipping::syncCarriers()`, the worker, `cli/packeta-pickup-points.php … carriers` | `GET /v5/{key}/carrier/json`: the available carriers without pick-up points, with max weight, COD, label, customs and size flags, stored as `carriers-home.json` next to the point feeds. Refreshed with the point feeds while a home-delivery method is active. |
 | Doctor | `Setup::packetaChecks()` | `provider.packeta` (connected / key only / not configured / password unreadable), `provider.packeta_sender` (connected without a sender), `provider.packeta_widget` (widget on without a valid key). |
 
-Only Packeta's own pick-up points and Z-BOX are offered (`addressId` = the point id). Home delivery and external
-carriers' points are not offered in this version.
+Pick-up delivery offers Packeta's own points and Z-BOX (`addressId` = the point id); home delivery is the separate
+method `packeta_home` (`addressId` = the country's carrier). External carriers' pick-up points are not offered.
 
 ### Packet data sent with a label
 
@@ -36,7 +38,8 @@ carriers' points are not offered in this version.
 | `name`, `surname` | The delivery name (the order's customer name when empty), cleaned to the allowed characters, last word = surname, max 32 each. |
 | `company` | The delivery company, when any. |
 | `email`, `phone` | The order's e-mail; the delivery or order phone as digits (a leading `+`/`00` kept as `+`). |
-| `addressId` | The order's pick-up point id. An order without one is refused. |
+| `addressId` | The order's pick-up point id (an order without one is refused); for home delivery the destination country's carrier. |
+| `street`, `houseNumber`, `city`, `zip` | Home delivery only: the delivery address, the house number split off the end of the street (`Českomoravská 2408/1a` → `Českomoravská` + `2408/1a`), a numeric postal code without spaces. |
 | `currency` | The order currency. |
 | `cod` | Only for an unpaid cash-on-delivery parcel (the amount the existing COD rules give the parcel): CZK in whole crowns, HUF in multiples of 5 forints, other currencies with two decimals, rounded half up. |
 | `value` | Goods value of the parcel (the order subtotal for a single parcel). |
@@ -54,6 +57,8 @@ carriers' points are not offered in this version.
 | Default parcel weight | Default parcel weight (kg) | — | 1 kg |
 | Checkout widget | checkbox | — | off |
 | Tracking | checkbox | — | off |
+| COD to Z-BOX | checkbox | — | off |
+| Home-delivery carrier per country | select per country (text before the carrier list is stored); "none" = no home delivery | — | see "Home delivery" above |
 
 A field set by the environment is shown read-only with the variable's name. The settings file is `packeta.json` in
 `private_runtime_dir`; the password needs `admin_identity_key` (or `BBE_ADMIN_IDENTITY_KEY`) to be encrypted and
@@ -94,7 +99,10 @@ the account must be approved by Packeta before `createPacket` works.
    Pick a Z-BOX (not in the stored branch feed) and place the order: this exercises the widget validate endpoint. If a
    valid point is refused, the structured log has `packeta.widget_validate_failed` or `packeta.widget_point_refused`
    with Packeta's error codes, and the request/answer shape below needs adjusting.
-10. Hand the results (and any log lines, never the password) back to development; then replace the test sender with the
+10. Home delivery: review the "Packeta — home delivery" prices in Admin → Shipping and turn the method on; run
+    `php cli/packeta-pickup-points.php SK carriers` (or Refresh in Alerts & integrations) and check the carrier per
+    country. Order to your own address with your phone, Validate, Create label (the carrier's label), cancel it.
+11. Hand the results (and any log lines, never the password) back to development; then replace the test sender with the
     real one in the settings.
 
 ## Checked with live credentials
@@ -116,11 +124,18 @@ validate endpoint for a branch, a Z-BOX, an unknown point and a Z-BOX without th
 | 7 | `packetLabelPdf` answers the PDF as base64 text in `<result>`. | confirmed (A6 on A4, 130 kB) | `PacketaApi::pdf()` |
 | 8 | Widget validate request `{"apiKey", "options": {…widget options…}, "point": {"id"}}`. | confirmed | `PacketaApi::widgetValidateRequest()` |
 | 9 | Widget validate answer `{"isValid", "point": {"name", "address": {"street", "city", "zip", "country"}, "country", "group"}, "errors": [{"code", "description"}]}` (codes seen: `NotFound`, `InvalidVendor`); the point has no `id`. | **the address is nested** — fixed, the order now keeps it | `PacketaApi::parseWidgetValidate()`, `PacketaShipping::verifyPickupPoint()` |
-| 10 | The widget needs only `https://widget.packeta.com` in our CSP (map tiles load inside its own frame). | **not checked** (needs the checkout in a browser, step 9 above) | `PacketaSettings::WIDGET_ORIGIN`, `PacketaSettings::cspSources()` |
-| 11 | Widget options: `country` and `vendors` are both sent; `language` falls back to `en`. | accepted by the validate endpoint; the widget itself not opened | `PacketaShipping::widgetOptions()` |
+| 10 | The widget needs only `https://widget.packeta.com` in our CSP (map tiles load inside its own frame). | confirmed in Chrome: checkout → map → point chosen → order, no CSP error | `PacketaSettings::WIDGET_ORIGIN`, `PacketaSettings::cspSources()` |
+| 11 | Widget options: `country` and `vendors` are both sent; `language` falls back to `en`. | confirmed (widget opened in the checkout, SK points and Z-BOX listed) | `PacketaShipping::widgetOptions()` |
 | 12 | Status code mapping: 1 received data, 11 cancelled seen; a cancelled packet answers `isReturning` = `"1"` (the flag is chosen by the code, so it is reported as "cancelled"). Codes 2–10, 12–20 not seen yet. | partly | `PacketaShipping::trackingStatus()`, `PacketaTracking::FLAGGED` |
 | 13 | `number` in letters and digits (`BBETEST20261130191313`). | accepted | `PacketaShipping::packetNumber()` |
 | 14 | A national phone number without a country code (`0900123456` to an SK point). | accepted by `packetAttributesValid` | `PacketaShipping::phone()` |
+
+Home delivery, also 2026-11-30, one real packet each (validate → create → courier number → carrier label → status →
+cancel → status 11): SK Packeta Home (131), CZ Zásilkovna domů (106), AT Austrian Post (80), HU (4159, routed to
+Express One). `packetCourierNumber` answers a bare `<result>number</result>`; `packetCourierLabelPdf` the PDF as base64.
+HU refused a Slovak phone: "This carrier requires a valid phone number of the destination country" (hence the checkout
+rule). The carrier list (`/v5/{key}/carrier/json`, 131 carriers, 48 kB) gives flags as the strings `"true"`/`"false"`
+and `maxWeight` in kg.
 
 Faults read as expected: a wrong sender is `PacketAttributesFault` `eshop_id: … Sender is not given`, a wrong point
 `addressId: … Final pick up point is not valid`, a wrong password `IncorrectApiPasswordFault`, an unknown packet
@@ -128,8 +143,9 @@ Faults read as expected: a wrong sender is `PacketAttributesFault` `eshop_id: �
 
 ## Known gaps and next steps
 
-- **Home delivery** through the carriers feed (`/v5/{key}/carrier/json`): `addressId` = carrier id, address fields,
-  carrier labels via `packetCourierNumberV2` + `packetCourierLabelPdf`. Not offered.
+- **Home delivery**: one carrier per country (no choice between two carriers in the checkout); the admin table lists
+  the default countries and those saved; carriers needing customs data or parcel dimensions are not used; per-carrier
+  prices are the store's rates of `packeta_home` per country, not Packeta's price list.
 - **External carriers' pick-up points** (`carrierPickupPoint`, widget vendors with `carrierId`). Not offered; the
   widget only lists Packeta points and Z-BOX, and the checkout refuses an external point.
 - **Z-BOX feed**: only the branch feed is synced; Z-BOX points come from the widget (checked with the validate

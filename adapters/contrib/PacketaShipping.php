@@ -7,7 +7,7 @@
  * Labels, cancellation and tracking call the Packet API (PacketaApi) once an API key and API password are set
  * (PacketaSettings: Admin → Shipping → Packeta, or SHIP_PACKETA_API_KEY / SHIP_PACKETA_API_PASSWORD / SHIP_PACKETA_SENDER).
  * Without them nothing is invented: labels are unavailable, or mock labels with SHIP_MOCK_LABELS=1 for development.
- * Home delivery and external carriers' points are not offered in this version.
+ * Home delivery is PacketaHomeShipping (carrier "packeta_home"); external carriers' points are not offered.
  */
 class PacketaShipping implements ShippingLifecycleAdapter
 {
@@ -131,14 +131,24 @@ class PacketaShipping implements ShippingLifecycleAdapter
      */
     public function packetAttributes(array $order): array
     {
-        $address = json_decode((string)($order['shipping_addr'] ?? ''), true);
-        $address = is_array($address) ? $address : [];
         $pointId = trim((string)($order['pickup_point_id'] ?? ''));
         if (!preg_match('/^\d{1,12}$/', $pointId)) throw new \RuntimeException('Packeta label needs the order\'s Packeta pick-up point (the order has none)');
+        return $this->recipientAttributes($order, $pointId);
+    }
+
+    /**
+     * PacketAttributes of the order's recipient and parcel with $addressId (a pick-up point, or a home-delivery carrier),
+     * then $extra (the delivery address of a home-delivery packet).
+     * @param array<string, ?string> $extra
+     * @return array<string, string>
+     */
+    protected function recipientAttributes(array $order, string $addressId, array $extra = []): array
+    {
+        $address = self::shippingAddress($order);
         [$name, $surname] = self::recipientName(trim((string)($address['name'] ?? '')) ?: (string)($order['customer_name'] ?? ''));
         $currency = strtoupper((string)($order['currency'] ?? '')) ?: strtoupper(StoreContext::current()->currency());
         $email = trim((string)($order['customer_email'] ?? ''));
-        $phone = self::phone((string)(($address['phone'] ?? '') ?: ($order['customer_phone'] ?? '')));
+        $phone = self::recipientPhone($order);
         $company = self::packetText((string)($address['company'] ?? ''), 32);
         $weightG = (int)($order['parcel_weight_g'] ?? 0) > 0 ? (int)$order['parcel_weight_g'] : PacketaSettings::defaultWeightG();
         $cod = (int)($order['cod_amount'] ?? 0);
@@ -150,14 +160,21 @@ class PacketaShipping implements ShippingLifecycleAdapter
             'company' => $company !== '' ? $company : null,
             'email' => filter_var($email, FILTER_VALIDATE_EMAIL) ? $email : null,
             'phone' => $phone !== '' ? $phone : null,
-            'addressId' => $pointId,
+            'addressId' => $addressId,
             'currency' => $currency,
             'cod' => $cod > 0 ? self::codAmount($cod, $currency) : null,
             'value' => Money::decimal(max(0, (int)($order['parcel_value'] ?? $order['subtotal'] ?? 0)), $currency),
             'weight' => rtrim(rtrim(number_format($weightG / 1000, 3, '.', ''), '0'), '.'),
             'eshop' => $sender !== '' ? $sender : null,
-        ];
+        ] + $extra;
         return array_filter($attributes, static fn(?string $value): bool => $value !== null);
+    }
+
+    /** The order's delivery address (orders.shipping_addr JSON). @return array<string, mixed> */
+    protected static function shippingAddress(array $order): array
+    {
+        $address = json_decode((string)($order['shipping_addr'] ?? ''), true);
+        return is_array($address) ? $address : [];
     }
 
     /**
@@ -232,7 +249,13 @@ class PacketaShipping implements ShippingLifecycleAdapter
     public function labelPdf(string $awb): string
     {
         if (!PacketaSettings::configured()) throw new \RuntimeException('Packeta API is not connected');
-        return $this->api()->packetLabelPdf($awb, PacketaSettings::labelFormat());
+        return $this->packetLabel($this->api(), $awb);
+    }
+
+    /** The label PDF of a packet: Packeta's own label of a pick-up point packet, in the configured format. */
+    protected function packetLabel(PacketaApi $api, string $packetId): string
+    {
+        return $api->packetLabelPdf($packetId, PacketaSettings::labelFormat());
     }
 
     /**
@@ -414,6 +437,61 @@ class PacketaShipping implements ShippingLifecycleAdapter
         return count($points);
     }
 
+    /**
+     * Download Packeta's carrier list (v5 carrier feed, docs: pudo-delivery/packeta-pudos "List of carriers") and keep
+     * the home-delivery carriers (available, no pick-up points) with what the shop checks: maximum weight, cash on
+     * delivery, carrier labels, customs and size requirements. 131 carriers, 48 kB (2026-11-30).
+     */
+    public function syncCarriers(): int
+    {
+        $apiKey = PacketaSettings::validApiKey();
+        if ($apiKey === '') throw new \RuntimeException('Packeta API key is not configured (SHIP_PACKETA_API_KEY or Admin → Shipping → Packeta)');
+        return $this->storeCarriers(JsonHttpClient::request('https://pickup-point.api.packeta.com', '/v5/' . $apiKey . '/carrier/json?lang=en',
+            'GET', null, [], 60, [], 4 * 1048576));
+    }
+
+    /** @param array<int, mixed> $carriers carrier objects in the v5 feed format (flags as "true"/"false") */
+    public function storeCarriers(array $carriers): int
+    {
+        $flag = static fn(mixed $value): bool => $value === true || $value === 'true' || $value === 1 || $value === '1';
+        $home = [];
+        foreach ($carriers as $carrier) {
+            if (!is_array($carrier) || !$flag($carrier['available'] ?? false) || $flag($carrier['pickupPoints'] ?? false)) continue;
+            $id = (string)($carrier['id'] ?? '');
+            $country = strtoupper((string)($carrier['country'] ?? ''));
+            if (!preg_match('/^\d{1,9}$/', $id) || !preg_match('/^[A-Z]{2}$/', $country)) continue;
+            $home[$id] = ['id' => $id, 'name' => mb_substr(trim((string)($carrier['name'] ?? '')), 0, 100), 'country' => $country,
+                'max_weight_g' => (int)round((float)($carrier['maxWeight'] ?? 0) * 1000), 'cod' => !$flag($carrier['disallowsCod'] ?? false),
+                'separate_house_number' => $flag($carrier['separateHouseNumber'] ?? false), 'carrier_label' => $flag($carrier['apiAllowed'] ?? false),
+                'customs' => $flag($carrier['customsDeclarations'] ?? false), 'requires_size' => $flag($carrier['requiresSize'] ?? false)];
+        }
+        if ($home === []) throw new \RuntimeException('Packeta carrier list has no home-delivery carrier');
+        if (!is_dir($this->pointsDir) && !mkdir($this->pointsDir, 0750, true) && !is_dir($this->pointsDir)) {
+            throw new \RuntimeException('Cannot create Packeta pick-up point directory');
+        }
+        $file = $this->carriersFile();
+        $tmp = $file . '.' . bin2hex(random_bytes(4)) . '.tmp';
+        file_put_contents($tmp, json_encode($home, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        rename($tmp, $file);
+        return count($home);
+    }
+
+    /**
+     * The stored home-delivery carriers by id ([] before syncCarriers() ran).
+     * @return array<string, array{id: string, name: string, country: string, max_weight_g: int, cod: bool, separate_house_number: bool, carrier_label: bool, customs: bool, requires_size: bool}>
+     */
+    public function homeCarrierList(): array
+    {
+        $file = $this->carriersFile();
+        $list = is_file($file) ? json_decode((string)file_get_contents($file), true) : null;
+        return is_array($list) ? $list : [];
+    }
+
+    private function carriersFile(): string
+    {
+        return $this->pointsDir . '/carriers-home.json';
+    }
+
     public function cancelLabel(string $awb): array
     {
         if (PacketaSettings::configured()) {
@@ -431,7 +509,7 @@ class PacketaShipping implements ShippingLifecycleAdapter
     // ─── Private helpers ───────────────────────────────────────────────────────
 
     /** The Packet API client with the configured password (PacketaSettings). */
-    private function api(): PacketaApi
+    protected function api(): PacketaApi
     {
         return new PacketaApi(PacketaSettings::apiPassword());
     }
@@ -446,11 +524,11 @@ class PacketaShipping implements ShippingLifecycleAdapter
         $packet = $api->createPacket($this->packetAttributes($order));
         $pdf = '';
         try {
-            $pdf = base64_encode($api->packetLabelPdf($packet['id'], PacketaSettings::labelFormat()));
+            $pdf = base64_encode($this->packetLabel($api, $packet['id']));
         } catch (\Throwable $e) {
             Logger::warning('packeta.label_pdf_failed', ['packet_id' => $packet['id'], 'fault' => $e instanceof PacketaApiException ? $e->fault : get_class($e)]);
         }
-        Logger::info('packeta.packet_created', ['packet_id' => $packet['id'], 'order_id' => (int)($order['id'] ?? 0)]);
+        Logger::info('packeta.packet_created', ['packet_id' => $packet['id'], 'order_id' => (int)($order['id'] ?? 0), 'carrier' => $this->carrierId()]);
         return ['awb' => $packet['barcode'], 'label_data' => $pdf, 'carrier' => $this->carrierId(), 'packet_id' => $packet['id']];
     }
 
@@ -474,6 +552,13 @@ class PacketaShipping implements ShippingLifecycleAdapter
     {
         $text = (string)preg_replace("/[^\\p{L}\\p{N} ,.'\\-&()]+/u", ' ', mb_scrub($text, 'UTF-8'));
         return mb_substr(trim((string)preg_replace('/\s+/u', ' ', $text)), 0, $max);
+    }
+
+    /** The recipient's phone as Packeta takes it (delivery address first, then the order's), '' when none. */
+    protected static function recipientPhone(array $order): string
+    {
+        $address = self::shippingAddress($order);
+        return self::phone((string)(($address['phone'] ?? '') ?: ($order['customer_phone'] ?? '')));
     }
 
     /** A phone number as digits with an optional leading "+" (without a country code Packeta assumes the destination's). */
@@ -511,11 +596,11 @@ class PacketaShipping implements ShippingLifecycleAdapter
             $db   = Db::get();
             $stmt = $db->prepare("
                 SELECT price FROM shipping_rates
-                WHERE carrier = 'packeta' AND country = :country AND store_id = :store
+                WHERE carrier = :carrier AND country = :country AND store_id = :store
                   AND :weight BETWEEN weight_from_g AND weight_to_g
                 ORDER BY weight_from_g ASC LIMIT 1
             ");
-            $stmt->execute([':country' => $country, ':weight' => $weightG, ':store' => StoreContext::current()->providerId()]);
+            $stmt->execute([':carrier' => $this->carrierId(), ':country' => $country, ':weight' => $weightG, ':store' => StoreContext::current()->providerId()]);
             $row = $stmt->fetch();
             return $row ? (int)$row['price'] : null;
         } catch (\Throwable $e) {
@@ -530,10 +615,10 @@ class PacketaShipping implements ShippingLifecycleAdapter
             $db   = Db::get();
             $stmt = $db->prepare("
                 SELECT cod_surcharge FROM shipping_rates
-                WHERE carrier = 'packeta' AND country = :country AND store_id = :store
+                WHERE carrier = :carrier AND country = :country AND store_id = :store
                 ORDER BY weight_from_g ASC LIMIT 1
             ");
-            $stmt->execute([':country' => $country, ':store' => StoreContext::current()->providerId()]);
+            $stmt->execute([':carrier' => $this->carrierId(), ':country' => $country, ':store' => StoreContext::current()->providerId()]);
             $row = $stmt->fetch();
             return $row ? (int)$row['cod_surcharge'] : null;
         } catch (\Throwable $e) {

@@ -2491,7 +2491,7 @@ class PaymentService {
             ['code' => 'card', 'provider' => 'stripe', 'name' => 'Kartou online', 'description' => '', 'service_type' => 'online_card', 'fixed_fee' => 0, 'percent_fee_bps' => 0, 'free_above' => null, 'requires_online' => 1],
             ['code' => 'bank_transfer', 'provider' => 'manual', 'name' => 'Bankový prevod', 'description' => '', 'service_type' => 'bank_transfer', 'fixed_fee' => 0, 'percent_fee_bps' => 0, 'free_above' => null, 'requires_online' => 0],
         ];
-        if (in_array($shippingMethod, ['packeta', 'gls'], true)) {
+        if (in_array($shippingMethod, ['packeta', 'packeta_home', 'gls'], true)) {
             $rows[] = ['code' => 'cod', 'provider' => 'manual', 'name' => 'Dobierka', 'description' => '', 'service_type' => 'cod', 'fixed_fee' => 120, 'percent_fee_bps' => 0, 'free_above' => null, 'requires_online' => 0];
         }
         return array_map(fn($row) => self::methodRowToQuote($row, $amount, 'eur'), $rows);

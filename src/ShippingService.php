@@ -161,7 +161,8 @@ class ShippingService
                 // R18: the shipping.json delivery methods stay orderable next to the store's own rates.
                 $dbCodes = array_map(static fn(array $r): string => (string)($r['method_code'] ?? ''), $dbRates);
                 $legacy = self::legacyRates($country, $weightG, $subtotal, strtoupper($currency ?? StoreContext::current()->currency()), $dbCodes);
-                return self::applyFreeShippingRules(self::withoutUnlistedPointRates(array_merge($dbRates, $legacy), $country), $subtotal, $physicalQty);
+                $offered = self::withoutUndeliverableRates(self::withoutUnlistedPointRates(array_merge($dbRates, $legacy), $country), $country, $weightG, $cod);
+                return self::applyFreeShippingRules($offered, $subtotal, $physicalQty);
             }
         }
         // R35: the merchant's method settings (active, weight limit, zones, COD) hold in every charge currency. In the price
@@ -224,7 +225,36 @@ class ShippingService
 
         $rates = array_merge($rates, self::legacyRates($country, $weightG, $subtotal, $currency, $coveredCarriers));
 
-        return self::applyFreeShippingRules(self::withoutUnlistedPointRates($rates, $country), $subtotal, $physicalQty);
+        $offered = self::withoutUndeliverableRates(self::withoutUnlistedPointRates($rates, $country), $country, $weightG, $cod);
+        return self::applyFreeShippingRules($offered, $subtotal, $physicalQty);
+    }
+
+    /**
+     * A rate whose carrier cannot take this parcel to $country is not offered (optional deliversTo(), Packeta home
+     * delivery: no carrier set for the country, over the carrier's weight, or cash on delivery it does not take). Also
+     * the store's own rates of that carrier.
+     */
+    private static function withoutUndeliverableRates(array $rates, string $country, int $weightG, bool $cod): array
+    {
+        $adapters = [];
+        foreach (self::resolveAdapters() as $adapter) $adapters[$adapter->carrierId()] = $adapter;
+        return array_values(array_filter($rates, static function (array $rate) use ($adapters, $country, $weightG, $cod): bool {
+            $adapter = $adapters[(string)($rate['carrier'] ?? '')] ?? null;
+            return $adapter === null || !method_exists($adapter, 'deliversTo') || $adapter->deliversTo($country, $weightG, $cod) === true;
+        }));
+    }
+
+    /**
+     * Why the carrier of $rate refuses this order at checkout (an i18n key), or null (optional checkoutError(): Packeta
+     * home delivery needs the recipient's phone).
+     */
+    public static function checkoutError(array $rate, string $country, string $phone): ?string
+    {
+        foreach (self::resolveAdapters() as $adapter) {
+            if ($adapter->carrierId() !== (string)($rate['carrier'] ?? '')) continue;
+            return method_exists($adapter, 'checkoutError') ? $adapter->checkoutError(strtoupper(trim($country)), $phone) : null;
+        }
+        return null;
     }
 
     /**

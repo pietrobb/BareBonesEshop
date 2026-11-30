@@ -89,9 +89,10 @@ final class PacketaTracking
         $shipped = Db::hasColumn('shipping_labels', 'shipment_id')
             ? "(s.status = 'shipped' OR (l.shipment_id IS NULL AND o.status = 'shipped'))" : "o.status = 'shipped'";
         $join = Db::hasColumn('shipping_labels', 'shipment_id') ? ' LEFT JOIN shipments s ON s.id = l.shipment_id AND s.store_id = l.store_id' : '';
-        $stmt = $db->prepare("SELECT l.id, l.order_id, l.awb, l.status FROM shipping_labels l
+        // Pick-up point and home-delivery packets alike: both are tracked by packetStatus.
+        $stmt = $db->prepare("SELECT l.id, l.order_id, l.awb, l.status, l.carrier FROM shipping_labels l
             JOIN orders o ON o.id = l.order_id AND o.store_id = l.store_id{$join}
-            WHERE l.store_id = ? AND l.carrier = 'packeta' AND l.status IN ({$open}) AND {$shipped}
+            WHERE l.store_id = ? AND l.carrier IN ('packeta', 'packeta_home') AND l.status IN ({$open}) AND {$shipped}
             ORDER BY l.updated_at, l.id LIMIT " . max(1, min(1000, $limit)));
         $stmt->execute([$store, ...self::OPEN_STATUSES]);
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $label) {
@@ -107,7 +108,7 @@ final class PacketaTracking
             $status = PacketaShipping::trackingStatus($code);
             if ($status === null || $status === (string)$label['status']) continue;
             $event = $code . "\0" . (string)($tracking['events'][0]['timestamp'] ?? '');
-            $result = ShippingService::applyPolledTracking('packeta', (string)$label['awb'], $status, $event);
+            $result = ShippingService::applyPolledTracking((string)$label['carrier'], (string)$label['awb'], $status, $event);
             if (empty($result['handled'])) continue;
             $counts['updated']++;
             AuditLog::log('shipping_label', (int)$label['id'], (string)$label['status'], $status . ' (Packeta ' . $code . ')', 'Packeta tracking');

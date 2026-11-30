@@ -447,6 +447,146 @@ try {
         str_contains((string)file_get_contents(dirname(TEST_CLI_DIR) . '/themes/default/assets/storefront.js'), 'window.Packeta.Widget.pick(box.dataset.apiKey'),
     ], 'Packeta widget: without a feed the widget offers Packeta; the checkout gets its key, library, options (language, weight, Z-BOX) and keeps the chosen point');
 
+    // 7. Home delivery (packeta_home): carrier per country, the carrier list (weight, COD), phone at checkout, the packet to
+    // the address with the carrier's own label. Answers as recorded live on 2026-11-30 (SK Home, CZ, AT Post, HU).
+    $pkHome = Adapters::provider('shipping', 'packeta_home');
+    ShippingService::setAdapters(['packeta' => $pkAdapter, 'packeta_home' => $pkHome]);
+    $pkMigrated = $pdo->query("SELECT active, adapter_class, supports_pickup FROM shipping_methods WHERE store_id = 'default' AND code = 'packeta_home'")->fetch(PDO::FETCH_ASSOC) ?: [];
+    $pkHomeCod = (bool)$pdo->query("SELECT 1 FROM payment_method_shipping WHERE store_id = 'default' AND method_code = 'cod' AND shipping_method_code = 'packeta_home'")->fetchColumn();
+    $pkInactive = in_array('packeta_home', array_column(ShippingService::calculateRates('SK', 600, 2490), 'method_code'), true);
+    assert_equals([[0, 'PacketaHomeShipping', 0], true, false],
+        [[(int)($pkMigrated['active'] ?? -1), (string)($pkMigrated['adapter_class'] ?? ''), (int)($pkMigrated['supports_pickup'] ?? -1)], $pkHomeCod, $pkInactive],
+        'Packeta home: the migration adds the method inactive (checkout unchanged until the merchant turns it on), COD goes with it as with Packeta');
+    $pdo->exec("UPDATE shipping_methods SET active = 1 WHERE store_id = 'default' AND code = 'packeta_home'");
+
+    $pkCarrierFeed = [
+        ['id' => '131', 'name' => 'SK Packeta Home HD', 'available' => 'true', 'pickupPoints' => 'false', 'apiAllowed' => 'true', 'separateHouseNumber' => 'false',
+            'customsDeclarations' => 'false', 'requiresSize' => 'false', 'disallowsCod' => 'false', 'country' => 'sk', 'maxWeight' => '10'],
+        ['id' => '106', 'name' => 'CZ Zásilkovna domů HD', 'available' => 'true', 'pickupPoints' => 'false', 'apiAllowed' => 'true', 'disallowsCod' => 'false', 'country' => 'cz', 'maxWeight' => '15'],
+        ['id' => '80', 'name' => 'AT Austrian Post HD', 'available' => 'true', 'pickupPoints' => 'false', 'apiAllowed' => 'true', 'disallowsCod' => 'true', 'country' => 'at', 'maxWeight' => '30'],
+        ['id' => '4159', 'name' => 'HU Doručení na adresu', 'available' => 'true', 'pickupPoints' => 'false', 'apiAllowed' => 'false', 'disallowsCod' => 'false', 'country' => 'hu', 'maxWeight' => '20'],
+        ['id' => '14052', 'name' => 'PL Polská pošta PP', 'available' => 'true', 'pickupPoints' => 'true', 'apiAllowed' => 'true', 'country' => 'pl', 'maxWeight' => '20'],
+        ['id' => '13613', 'name' => 'DE Doručení na adresu', 'available' => 'false', 'pickupPoints' => 'false', 'country' => 'de', 'maxWeight' => '30'],
+    ];
+    $pkCarrierUrls = [];
+    JsonHttpClient::setFixtureTransport(static function (string $method, string $url) use (&$pkCarrierUrls, $pkCarrierFeed): array {
+        $pkCarrierUrls[] = $url;
+        // Only SK's feed answers (as stored above): no other country's point file is written by this test.
+        if (!str_contains($url, '/carrier/') && !str_contains($url, 'country=sk')) return ['status' => 503, 'body' => '{}'];
+        return ['status' => 200, 'body' => json_encode(str_contains($url, '/carrier/') ? $pkCarrierFeed
+            : [['id' => '910001', 'name' => 'PK Bratislava Hlavná', 'street' => 'Hlavná 1', 'city' => 'Bratislava', 'zip' => '811 01', 'country' => 'sk', 'status' => ['statusId' => '1'], 'displayFrontend' => '1']])];
+    });
+    try {
+        $pkSynced = OperationsTasks::refreshPickupPoints(true);
+    } finally {
+        JsonHttpClient::setFixtureTransport(null);
+    }
+    $pkCarrierUrl = array_values(array_filter($pkCarrierUrls, static fn(string $u): bool => str_contains($u, '/carrier/')))[0] ?? '';
+    assert_equals([4, ['106', '131', '4159', '80'], true, false, true], [
+        $pkSynced['carriers'] ?? null, (static function (array $ids): array { sort($ids, SORT_STRING); return $ids; })(array_map('strval', array_keys($pkHome->homeCarrierList()))),
+        str_contains($pkCarrierUrl, '/v5/' . $pkKey . '/carrier/json'), $pkHome->homeCarrierList()['4159']['carrier_label'] ?? null, $pkHome->homeCarrierList()['131']['cod'] ?? null,
+    ], 'Packeta home: the pick-up point refresh also stores the home-delivery carriers (available, no points) with weight, COD and label flags');
+
+    assert_equals([true, false, false, true, false, false, false, true], [
+        $pkHome->deliversTo('SK', 600, true), $pkHome->deliversTo('SK', 12000, false), $pkHome->deliversTo('AT', 600, true), $pkHome->deliversTo('AT', 600, false),
+        $pkHome->deliversTo('DE', 600, false), $pkHome->deliversTo('FR', 600, false), $pkHome->deliversTo('PL', 600, false), $pkHome->deliversTo('HU', 600, true),
+    ], 'Packeta home: a parcel goes only with a carrier for the country, within its weight, COD only where it takes it; a carrier gone from the list delivers nothing');
+    $pkHomeRates = static fn(string $country, bool $cod): bool => in_array('packeta_home', array_column(ShippingService::calculateRates($country, 600, 2490, $cod), 'method_code'), true);
+    assert_equals([true, true, true, false, true], [$pkHomeRates('SK', false), $pkHomeRates('SK', true), $pkHomeRates('AT', false), $pkHomeRates('AT', true), $pkHomeRates('HU', true)],
+        'Packeta home: the store\'s own rates are offered where the carrier delivers; AT Post takes no cash on delivery, so COD to Austria is not offered');
+
+    assert_equals([['Hlavná', '12'], ['Českomoravská', '2408/1a'], ['Andrássy út', '1'], ['Námestie SNP', ''], ['Ulica 9. mája', '14b'], ['Hlavná', '5']], [
+        PacketaHomeShipping::splitStreet('Hlavná 12'), PacketaHomeShipping::splitStreet('Českomoravská 2408/1a'), PacketaHomeShipping::splitStreet('Andrássy út 1'),
+        PacketaHomeShipping::splitStreet('Námestie SNP'), PacketaHomeShipping::splitStreet('Ulica 9. mája 14b'), PacketaHomeShipping::splitStreet('Hlavná, 5'),
+    ], 'Packeta home: the house number is split off the street when it ends in one');
+    assert_equals(['checkout.error.phone_required_home', null, 'checkout.error.phone_country_home', null, null, null], [
+        $pkHome->checkoutError('SK', ''), $pkHome->checkoutError('SK', '+420 777 123 456'), $pkHome->checkoutError('HU', '+421 905 123 456'),
+        $pkHome->checkoutError('HU', '+36 30 123 4567'), $pkHome->checkoutError('HU', '0036301234567'), $pkHome->checkoutError('HU', '06 30 123 4567'),
+    ], 'Packeta home: checkout needs a phone; to Hungary an international number must be Hungarian (live: "requires a valid phone number of the destination country")');
+
+    $pkHomeCheckout = static function (string $country, string $street, string $zip, string $phone, string $payment) use ($pdo): array {
+        Cart::clear();
+        Cart::add((int)$pdo->query("SELECT id FROM products WHERE sku = 'PKT-INT-BOOK'")->fetchColumn(), null, 1);
+        $result = checkoutExecute(['name' => 'Ján Novák', 'email' => 'pk-home-' . bin2hex(random_bytes(3)) . '@example.test', 'phone' => $phone,
+            'country' => $country, 'street' => $street, 'city' => $country === 'HU' ? 'Budapest' : 'Bratislava', 'zip' => $zip, 'shipping_method' => 'packeta_home', 'payment_method' => $payment]);
+        http_response_code(200);
+        Cart::clear();
+        return [!empty($result['success']) ? 'ordered' : (string)($result['error_code'] ?? $result['error'] ?? 'other'), (int)($result['order_id'] ?? 0)];
+    };
+    [$pkNoPhone] = $pkHomeCheckout('SK', 'Hlavná 9', '81101', '', 'cod');
+    [$pkForeign] = $pkHomeCheckout('HU', 'Andrássy út 1', '1061', '+421905123456', 'bank_transfer');
+    [$pkSkHome, $pkSkOrder] = $pkHomeCheckout('SK', 'Hlavná 9', '811 01', '0905 123 456', 'cod');
+    [$pkHuHome, $pkHuOrder] = $pkHomeCheckout('HU', 'Andrássy út 1', '1061', '+36 30 123 4567', 'bank_transfer');
+    $pkSkSnapshot = json_decode((string)$pdo->query("SELECT shipping_rate_snapshot FROM orders WHERE id = {$pkSkOrder}")->fetchColumn(), true) ?: [];
+    assert_equals(['checkout.error.phone_required_home', 'checkout.error.phone_country_home', 'ordered', 'ordered', 'packeta_home', 'packeta_home', null], [
+        $pkNoPhone, $pkForeign, $pkSkHome, $pkHuHome, (string)$pdo->query("SELECT shipping_method FROM orders WHERE id = {$pkSkOrder}")->fetchColumn(),
+        $pkSkSnapshot['carrier'] ?? '', $pkSkSnapshot['pickup_point'] ?? null,
+    ], 'Packeta home: checkout refuses it without a phone (and a foreign phone to Hungary); with one the order is placed for home delivery, no pick-up point');
+
+    $pkCourierPdf = "%PDF-1.7\n% carrier label\n";
+    $pkCalls = [];
+    $pkAnswers['createPacket'] = $pkCreated('4100000001');
+    $pkAnswers['packetCourierNumber'] = '<response><status>ok</status><result>0293460958</result></response>';
+    $pkAnswers['packetCourierLabelPdf'] = '<response><status>ok</status><result>' . base64_encode($pkCourierPdf) . '</result></response>';
+    $pkHomeLabel = ShippingService::generateLabel($pkSkOrder, 'packeta_home');
+    $pkHomeSent = $pkAttributes($pkCalls[0]['body'] ?? '');
+    $pkHomeRow = $pdo->query("SELECT * FROM shipping_labels WHERE order_id = {$pkSkOrder} ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC) ?: [];
+    assert_equals([['createPacket', 'packetCourierNumber', 'packetCourierLabelPdf'], '131', 'Hlavná', '9', 'Bratislava', '81101', true, 'Z4100000001', 'packeta_home', base64_encode($pkCourierPdf), true], [
+        array_column($pkCalls, 'method'), $pkHomeSent['addressId'] ?? '', $pkHomeSent['street'] ?? '', $pkHomeSent['houseNumber'] ?? '', $pkHomeSent['city'] ?? '', $pkHomeSent['zip'] ?? '',
+        isset($pkHomeSent['cod'], $pkHomeSent['phone']), $pkHomeLabel['awb'] ?? '', $pkHomeRow['carrier'] ?? '', $pkHomeRow['label_data'] ?? '',
+        str_contains($pkCalls[2]['body'] ?? '', '<packetId>4100000001</packetId><courierNumber>0293460958</courierNumber>'),
+    ], 'Packeta home: the packet goes to the country\'s carrier with street, house number, city and postal code; the label is the carrier\'s own (courier number, then its PDF)');
+    $pkCalls = [];
+    $pkAnswers['createPacket'] = $pkCreated('4100000002');
+    ShippingService::generateLabel($pkHuOrder, 'packeta_home');
+    $pkHuSent = $pkAttributes($pkCalls[0]['body'] ?? '');
+    $pkHomeValid = packetaValidateResult($pkSkOrder, null);
+    $pkValidSent = $pkAttributes($pkCalls[2]['body'] ?? '');
+    assert_equals([['createPacket', 'packetLabelPdf', 'packetAttributesValid'], '4159', 'Andrássy út', '1', '+36301234567', false, true, '131'], [
+        array_column($pkCalls, 'method'), $pkHuSent['addressId'] ?? '', $pkHuSent['street'] ?? '', $pkHuSent['houseNumber'] ?? '', $pkHuSent['phone'] ?? '', isset($pkHuSent['cod']),
+        $pkHomeValid['ok'], $pkValidSent['addressId'] ?? '',
+    ], 'Packeta home: a carrier without API labels gets Packeta\'s label; "Validate with Packeta" checks the home-delivery packet');
+
+    $pdo->exec("UPDATE orders SET status = 'shipped' WHERE id = {$pkSkOrder}");
+    $pkCodes['4100000001'] = 7;
+    $pkCalls = [];
+    PacketaTracking::pollStore($pkAdapter);
+    $pkCalls = [];
+    $pkHomeCancel = ShippingService::cancelLabel($pkHuOrder, 'packeta_home');
+    assert_equals(['delivered', 'delivered', 'cancelled', true], [
+        $pkLabelStatus($pkSkOrder), (string)(Orders::byId($pkSkOrder)['status'] ?? ''), $pkHomeCancel['status'] ?? '',
+        str_contains($pkCalls[0]['body'] ?? '', '<cancelPacket><apiPassword>' . $pkPassword . '</apiPassword><packetId>4100000002</packetId></cancelPacket>'),
+    ], 'Packeta home: tracking polls home-delivery packets too (7 delivers the order); cancelling cancels the packet at Packeta');
+
+    [$pkHomeValues, $pkHomeErrors] = PacketaSettings::validate(['api_key' => $pkKey, 'home_carriers' => ['sk' => '131', 'AT' => '', 'HU' => 'x1']]);
+    packetaSettingsSave(['api_key' => $pkKey, 'sender' => 'PK test sender', 'label_format' => 'A6 on A4', 'widget' => '1', 'home_carriers' => ['SK' => '131', 'AT' => '']]);
+    ob_start();
+    renderPacketaSettings();
+    $pkHomeForm = (string)ob_get_clean();
+    $pkHomeKept = PacketaSettings::homeCarrier('SK');
+    packetaSettingsSave(['api_key' => $pkKey, 'sender' => 'PK test sender', 'label_format' => 'A6 on A4', 'widget' => '1']);
+    assert_equals([['home_carriers' => 'home_carriers'], '131', '', '106', '131', true, true, true], [
+        array_intersect_key($pkHomeErrors, ['home_carriers' => 1]), $pkHomeValues['home_carriers']['SK'] ?? '', $pkHomeValues['home_carriers']['AT'] ?? 'x',
+        PacketaSettings::homeCarrier('CZ'), $pkHomeKept, PacketaSettings::homeCarrier('AT') === '',
+        str_contains($pkHomeForm, 'name="home_carriers[SK]"') && str_contains($pkHomeForm, '<option value="131" selected>SK Packeta Home HD (131)</option>'),
+        str_contains($pkHomeForm, '<select id="packeta-home-at" name="home_carriers[AT]">'),
+    ], 'Packeta home settings: a carrier per country chosen from the stored list ("none" turns the country off), invalid ids refused, a save without the table keeps the choice');
+
+    $pkHomeKeys = [];
+    foreach (['en', 'sk', 'cs', 'de', 'pl', 'hu', 'es'] as $pkLang) {
+        I18n::setLocale($pkLang);
+        foreach (['carrier.packeta_home', 'carrier_name.packeta_home', 'methods.shipping.packeta_home', 'checkout.error.phone_required_home', 'checkout.error.phone_country_home',
+            'admin.packeta.home_heading', 'admin.packeta.home_hint', 'admin.packeta.home_hint_no_list', 'admin.packeta.home_none', 'admin.packeta.error.home_carriers'] as $pkName) {
+            if (I18n::t($pkName) === $pkName) $pkHomeKeys[] = "{$pkLang}:{$pkName}";
+        }
+    }
+    I18n::setLocale('en');
+    assert_equals([[], 'Packeta (home delivery)', 'https://tracking.packeta.com/en/Z4100000001'], [$pkHomeKeys, MethodLabels::carrier('packeta_home'),
+        Fulfillment::trackingUrl('packeta_home', 'Z4100000001', null, 'en')],
+        'Packeta home: every text exists in every language; the parcel has its carrier name and Packeta tracking link');
+    $pdo->exec("UPDATE shipping_methods SET active = 0 WHERE store_id = 'default' AND code = 'packeta_home'");
+    ShippingService::setAdapters(['packeta' => $pkAdapter]);
+
     // Doctor: connected; the widget on without a key warns and stays off.
     $pkConnected = array_column(Setup::packetaChecks(), 'status', 'name');
     packetaSettingsSave(['api_key' => $pkKey, 'sender' => '', 'label_format' => 'A6 on A4', 'widget' => '1']);
@@ -477,6 +617,7 @@ try {
     @unlink($pkLog);
     $pkAdaptersProp->setValue(null, $pkAdaptersBefore);
     @unlink($pkFeed);
+    @unlink($pkPointsDir . '/carriers-home.json');
     if ($pkHadFeed && is_file($pkFeed . '.pk')) rename($pkFeed . '.pk', $pkFeed);
     foreach ($pkEnv as $pkName => [$pkValue, $pkEnvValue]) {
         putenv($pkValue === false ? $pkName : "{$pkName}={$pkValue}");

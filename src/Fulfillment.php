@@ -371,6 +371,7 @@ class Fulfillment {
     /** R65: public tracking pages of the bundled carriers ({number} URL-encoded, {lang} a language the page offers). */
     private const TRACKING_PAGES = [
         'packeta' => 'https://tracking.packeta.com/{lang}/{number}',
+        'packeta_home' => 'https://tracking.packeta.com/{lang}/{number}',
         'gls' => 'https://gls-group.eu/EU/en/parcel-tracking?match={number}',
     ];
 

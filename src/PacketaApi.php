@@ -77,6 +77,25 @@ final class PacketaApi
     }
 
     /**
+     * The number of a home-delivery packet in its carrier's system (needed for the carrier label). Answered as a bare
+     * <result>number</result> (checked live 2026-11-30: SK Packeta Home, CZ, AT Post, HU).
+     */
+    public function packetCourierNumber(string $packetId): string
+    {
+        $number = $this->call('packetCourierNumber', ['packetId' => self::packetId($packetId)]);
+        if (!is_string($number) || !preg_match('/^[A-Za-z0-9\-]{1,64}$/', trim($number))) {
+            throw new PacketaApiException('InvalidResponse', 'Packeta packetCourierNumber answer has no courier number');
+        }
+        return trim($number);
+    }
+
+    /** The carrier's own label of a home-delivery packet as PDF bytes (A6 only, docs: label-printing/carrier-label). */
+    public function packetCourierLabelPdf(string $packetId, string $courierNumber): string
+    {
+        return self::pdf($this->call('packetCourierLabelPdf', ['packetId' => self::packetId($packetId), 'courierNumber' => $courierNumber]));
+    }
+
+    /**
      * Current status of a packet: dateTime, statusCode, codeText, statusText, branchId, destinationBranchId,
      * externalTrackingCode, isReturning, storedUntil, carrierId, carrierName (strings as answered).
      * @return array<string, mixed>

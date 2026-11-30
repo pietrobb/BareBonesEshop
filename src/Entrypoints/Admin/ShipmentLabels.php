@@ -78,7 +78,7 @@ function renderShipmentLabelForm(array $order, array $shipment, array $labels, a
         <span class="muted"><?= $cod > 0 ? esc(I18n::format('admin.shipment.label_cod', ['amount' => I18n::price($cod, (string)$order['currency'])])) : esc(I18n::t('admin.shipment.label_prepaid')) ?></span>
         <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.shipment.label_create')) ?></button>
     </form>
-    <?php if (in_array('packeta', $ready, true) && function_exists('renderPacketaValidateForm')) renderPacketaValidateForm($order, $shipment); ?>
+    <?php if (array_intersect(['packeta', 'packeta_home'], $ready) && function_exists('renderPacketaValidateForm')) renderPacketaValidateForm($order, $shipment); ?>
     <?php endif;
 }
 

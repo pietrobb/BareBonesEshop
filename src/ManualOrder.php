@@ -329,7 +329,7 @@ final class ManualOrder {
         return self::withShopperSession($lines, $customerId, static function () use ($lines, $buyer, $customerId, $vatIdStatus): array {
             $country = strtoupper(trim(Security::str($buyer['country'] ?? '')));
             if (!preg_match('/^[A-Z]{2}$/', $country)) return ['error' => 'checkout.error.invalid_country'];
-            $shippingMethod = Security::slug($buyer['shipping_method'] ?? '');
+            $shippingMethod = Security::code($buyer['shipping_method'] ?? '');
             $paymentMethod = Security::str($buyer['payment_method'] ?? '');
             // R18: the admin picks both; the form preselects neither, an empty choice is never replaced by a default.
             if ($paymentMethod === '') return ['error' => 'admin.order.manual.choose_methods'];
