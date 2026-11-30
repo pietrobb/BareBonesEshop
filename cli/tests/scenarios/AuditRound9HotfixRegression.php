@@ -218,6 +218,10 @@ foreach ($r9mDrivers as $r9mDriver => $r9mTarget) {
         // 6. CZ price list: a run failing half-way leaves nothing behind and the next run seeds it in full.
         Db::init($r9mDb, $r9mDriver);
         (new Migrator($r9mDb, dirname(TEST_CLI_DIR) . '/migrations', test_fixture_path("r9-migrate-{$r9mDriver}.lock")))->apply();
+        // Only the price-list migration is re-run below: the later home-delivery migration's rows are not its own.
+        $r9mDb->exec("DELETE FROM shipping_methods WHERE store_id = 'cz' AND code = 'packeta_home'");
+        $r9mDb->exec("DELETE FROM shipping_rates WHERE store_id = 'cz' AND method_code = 'packeta_home'");
+        $r9mDb->exec("DELETE FROM payment_method_shipping WHERE store_id = 'cz' AND shipping_method_code = 'packeta_home'");
         $r9mTables = ['shipping_methods', 'payment_methods', 'shipping_rates', 'shipping_zones', 'shipping_zone_countries', 'payment_method_countries', 'payment_method_shipping'];
         $r9mCounts = static function () use ($r9mDb, $r9mTables): array {
             $counts = [];

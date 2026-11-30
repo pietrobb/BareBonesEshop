@@ -451,6 +451,9 @@ try {
     // the address with the carrier's own label. Answers as recorded live on 2026-11-30 (SK Home, CZ, AT Post, HU).
     $pkHome = Adapters::provider('shipping', 'packeta_home');
     ShippingService::setAdapters(['packeta' => $pkAdapter, 'packeta_home' => $pkHome]);
+    // In the full suite an earlier scenario seeds this database's Packeta method after the migrations ran, so the
+    // migration is applied here (a second run leaves a migrated price list alone).
+    (require dirname(TEST_CLI_DIR) . '/migrations/20261201090000_packeta_home_delivery.php')->up($pdo, Db::driver() === 'sqlite');
     $pkMigrated = $pdo->query("SELECT active, adapter_class, supports_pickup FROM shipping_methods WHERE store_id = 'default' AND code = 'packeta_home'")->fetch(PDO::FETCH_ASSOC) ?: [];
     $pkHomeCod = (bool)$pdo->query("SELECT 1 FROM payment_method_shipping WHERE store_id = 'default' AND method_code = 'cod' AND shipping_method_code = 'packeta_home'")->fetchColumn();
     $pkInactive = in_array('packeta_home', array_column(ShippingService::calculateRates('SK', 600, 2490), 'method_code'), true);

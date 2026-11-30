@@ -99,6 +99,10 @@ try {
     try {
         $r11oRepairFile = TEST_CLI_DIR . '/../migrations/20261101150000_price_list_repair.php';
         assert_true(is_file($r11oRepairFile), 'R11 price lists: a migration repairs a partially seeded scope by itself');
+        // A run remainder predates the later home-delivery migration (it runs after the repair), so its rows go.
+        $r11oDb->exec("DELETE FROM shipping_methods WHERE store_id = 'cz' AND code = 'packeta_home'");
+        $r11oDb->exec("DELETE FROM shipping_rates WHERE store_id = 'cz' AND method_code = 'packeta_home'");
+        $r11oDb->exec("DELETE FROM payment_method_shipping WHERE store_id = 'cz' AND shipping_method_code = 'packeta_home'");
         $r11oFull = [
             'rates' => $r11oCount("SELECT COUNT(*) FROM shipping_rates WHERE store_id = 'cz'"),
             'countries' => $r11oCount("SELECT COUNT(*) FROM payment_method_countries WHERE store_id = 'cz'"),
