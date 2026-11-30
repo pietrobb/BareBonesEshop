@@ -648,7 +648,7 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
 
 ### Changes
 
-- **Packeta labels, tracking and map widget (not yet verified with live credentials).** Admin → Shipping → Packeta
+- **Packeta labels, tracking and map widget (API client checked against production; widget in a browser not yet).** Admin → Shipping → Packeta
   takes the API key, API password (stored encrypted, never shown), sender indication, label format and default weight;
   `SHIP_PACKETA_API_KEY`, `SHIP_PACKETA_API_PASSWORD` and `SHIP_PACKETA_SENDER` win over them. With key and password,
   "Create label" creates the Packeta packet for the order's pick-up point (cash on delivery in whole CZK, HUF in
@@ -657,7 +657,8 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   point or Z-BOX on Packeta's map (the point is checked on the server; the Content-Security-Policy allows
   widget.packeta.com only while it is on), and the worker polls shipped parcels every few hours, delivers the order on
   "delivered" and flags returned or cancelled parcels for the admin. Nothing changes until Packeta is configured. See
-  `docs/PACKETA.md` for the first test with real credentials and what is still unverified. One API key serves the
+  `docs/PACKETA.md` for what was checked live and what is still to test. A point chosen in the widget keeps its street,
+  city and zip on the order (Packeta's validate answer nests them under `address`). One API key serves the
   pick-up point feed, labels and the widget: without one here, the key saved in Admin → Alerts & integrations is used.
   On a staging copy the `SHIP_PACKETA_*` variables read as unset and `packeta.json` is not copied, so staging creates,
   cancels and tracks no real packets. Default theme 2.3.21.

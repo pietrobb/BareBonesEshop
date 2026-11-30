@@ -345,7 +345,8 @@ try {
 
     $pkCalls = [];
     $pkFromFeed = ShippingService::choosePickupPoint($pkRate, 'SK', '81101', '910001', ['weight_g' => 600]);
-    $pkAnswers['widget'] = '{"isValid":true,"point":{"id":"920002","name":"Z-BOX Bratislava Eurovea","street":"Pribinova 8","city":"Bratislava","zip":"811 09","country":"sk","error":null}}';
+    // The live answer (recorded 2026-11-30): the address is nested under point.address, the point has no id.
+    $pkAnswers['widget'] = '{"isValid":true,"point":{"name":"Z-BOX Bratislava Eurovea","address":{"street":"Pribinova 8","city":"Bratislava","zip":"811 09","country":"sk"},"country":"sk","group":"zbox"},"errors":[]}';
     $pkZbox = ShippingService::choosePickupPoint($pkRate, 'SK', '81101', '920002', ['weight_g' => 600, 'label' => 'shown label']);
     $pkRequest = json_decode((string)($pkCalls[0]['body'] ?? ''), true) ?: [];
     $pkAnswers['widget'] = '{"isValid":true,"point":{"id":"920003","name":"On vacation","error":"vacation"}}';

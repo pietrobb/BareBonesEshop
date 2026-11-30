@@ -1,10 +1,10 @@
 # Packeta (Zasilkovna)
 
 Delivery to Packeta pick-up points and Z-BOX: point choice in the checkout, labels, cancellation and tracking through
-the Packeta Packet API. Written against docs.packeta.com (read 2026-11-30). **Packeta has no sandbox and this code has
-only been run against a mock transport**: the first run with real credentials is a test, see
-[First test with real credentials](#first-test-with-real-credentials). Everything that the documentation does not state
-exactly is listed under [Unverified assumptions](#unverified-assumptions), each kept in one place in the code.
+the Packeta Packet API. Written against docs.packeta.com (read 2026-11-30). Packeta has no sandbox; the API client was
+checked against production on 2026-11-30, see [Checked with live credentials](#checked-with-live-credentials) (what the
+documentation does not state exactly, each kept in one place in the code). The checkout widget in a browser and the
+admin flow with a real order are still to be run, see [First test with real credentials](#first-test-with-real-credentials).
 
 Nothing changes until Packeta is configured: without an API key and API password labels stay unavailable ("book the
 parcel in the Packeta portal", or mock labels with `SHIP_MOCK_LABELS=1` for development), the checkout widget, its
@@ -97,24 +97,34 @@ the account must be approved by Packeta before `createPacket` works.
 10. Hand the results (and any log lines, never the password) back to development; then replace the test sender with the
     real one in the settings.
 
-## Unverified assumptions
+## Checked with live credentials
 
-| # | Assumption | Code |
-| --- | --- | --- |
-| 1 | The REST/XML endpoint takes `Content-Type: text/xml; charset=utf-8` (not documented). | `PacketaApi::REQUEST_CONTENT_TYPE` |
-| 2 | The exact `createPacket` answer: `<result>` holds `id`, `barcode`, `barcodeText` (a `packetIdDetail` wrapper is accepted too); the barcode is `Z` + id when missing. | `PacketaApi::parsePacketDetail()` |
-| 3 | `cancelPacket` takes `<packetId>` (by convention with the other methods). | `PacketaApi::cancelPacket()` |
-| 4 | `packetsLabelsPdf` takes its ids as `<packetIds><id>…</id>…</packetIds>` (no UI uses it yet). | `PacketaApi::packetIdsArgument()` |
-| 5 | `PacketAttributes` children are sent in the documented order; whether the order matters is not stated. | `PacketaShipping::packetAttributes()` |
-| 6 | The stored AWB is the barcode `Z…`; the packet id is the barcode without `Z`. | `PacketaApi::packetId()` |
-| 7 | `packetLabelPdf` answers the PDF as base64 text in `<result>`. | `PacketaApi::pdf()` |
-| 8 | Widget validate request `{"apiKey", "options": {…widget options…}, "point": {"id"}}`. | `PacketaApi::widgetValidateRequest()` |
-| 9 | Widget validate answer `{"isValid": bool, "point": {…}, "errors": […]}`; anything else is "not valid". | `PacketaApi::parseWidgetValidate()` |
-| 10 | The widget needs only `https://widget.packeta.com` in our CSP (map tiles load inside its own frame). | `PacketaSettings::WIDGET_ORIGIN`, `PacketaSettings::cspSources()` |
-| 11 | Widget options: `country` and `vendors` are both sent (the docs prefer `vendors`); `language` falls back to `en`. | `PacketaShipping::widgetOptions()` |
-| 12 | Status code mapping: 12 "collected" counts as in transit; 9/17/18/20 are flagged like 10/11; `isReturning` is "true"/"1". | `PacketaShipping::trackingStatus()`, `PacketaTracking::FLAGGED` |
-| 13 | `number` accepts letters and digits only, so the dashes of the order number are dropped. | `PacketaShipping::packetNumber()` |
-| 14 | A national phone number is sent without a country code (Packeta then assumes the destination's). | `PacketaShipping::phone()` |
+On 2026-11-30 the API client of this branch was run against production with the AEON GROUP account (sender
+indication `firma`): the SK branch feed (981 points) and Z-BOX feed (2930), `packetAttributesValid` (valid, wrong
+sender, wrong point, wrong password), one real packet (`createPacket` → label PDF → `packetStatus` 1 →
+`cancelPacket` → `packetStatus` 11; the client section shows it "Stornovaná"), `packetsLabelsPdf`, and the widget
+validate endpoint for a branch, a Z-BOX, an unknown point and a Z-BOX without the `zbox` vendor.
+
+| # | Detail | Result | Code |
+| --- | --- | --- | --- |
+| 1 | The REST/XML endpoint takes `Content-Type: text/xml; charset=utf-8`. | confirmed | `PacketaApi::REQUEST_CONTENT_TYPE` |
+| 2 | `createPacket` answer: `<result>` holds `id`, `barcode` (`Z` + id), `barcodeText` (`Z 442 9694 873`). | confirmed | `PacketaApi::parsePacketDetail()` |
+| 3 | `cancelPacket` takes `<packetId>`. | confirmed | `PacketaApi::cancelPacket()` |
+| 4 | `packetsLabelsPdf` takes its ids as `<packetIds><id>…</id>…</packetIds>`. | confirmed | `PacketaApi::packetIdsArgument()` |
+| 5 | `PacketAttributes` children in the documented order. | accepted | `PacketaShipping::packetAttributes()` |
+| 6 | The stored AWB is the barcode `Z…`; the packet id is the barcode without `Z`. | confirmed (label, status, cancel by barcode) | `PacketaApi::packetId()` |
+| 7 | `packetLabelPdf` answers the PDF as base64 text in `<result>`. | confirmed (A6 on A4, 130 kB) | `PacketaApi::pdf()` |
+| 8 | Widget validate request `{"apiKey", "options": {…widget options…}, "point": {"id"}}`. | confirmed | `PacketaApi::widgetValidateRequest()` |
+| 9 | Widget validate answer `{"isValid", "point": {"name", "address": {"street", "city", "zip", "country"}, "country", "group"}, "errors": [{"code", "description"}]}` (codes seen: `NotFound`, `InvalidVendor`); the point has no `id`. | **the address is nested** — fixed, the order now keeps it | `PacketaApi::parseWidgetValidate()`, `PacketaShipping::verifyPickupPoint()` |
+| 10 | The widget needs only `https://widget.packeta.com` in our CSP (map tiles load inside its own frame). | **not checked** (needs the checkout in a browser, step 9 above) | `PacketaSettings::WIDGET_ORIGIN`, `PacketaSettings::cspSources()` |
+| 11 | Widget options: `country` and `vendors` are both sent; `language` falls back to `en`. | accepted by the validate endpoint; the widget itself not opened | `PacketaShipping::widgetOptions()` |
+| 12 | Status code mapping: 1 received data, 11 cancelled seen; a cancelled packet answers `isReturning` = `"1"` (the flag is chosen by the code, so it is reported as "cancelled"). Codes 2–10, 12–20 not seen yet. | partly | `PacketaShipping::trackingStatus()`, `PacketaTracking::FLAGGED` |
+| 13 | `number` in letters and digits (`BBETEST20261130191313`). | accepted | `PacketaShipping::packetNumber()` |
+| 14 | A national phone number without a country code (`0900123456` to an SK point). | accepted by `packetAttributesValid` | `PacketaShipping::phone()` |
+
+Faults read as expected: a wrong sender is `PacketAttributesFault` `eshop_id: … Sender is not given`, a wrong point
+`addressId: … Final pick up point is not valid`, a wrong password `IncorrectApiPasswordFault`, an unknown packet
+`PacketIdFault`.
 
 ## Known gaps and next steps
 

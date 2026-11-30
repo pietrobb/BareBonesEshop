@@ -239,8 +239,8 @@ refused ("no pick-up points") and `php cli/setup.php doctor` warns. With the API
 Shipping → Packeta (or `SHIP_PACKETA_API_KEY`, `SHIP_PACKETA_API_PASSWORD`, `SHIP_PACKETA_SENDER`), "Create label"
 creates the packet through the Packeta Packet API and stores its PDF label, cancelling a parcel cancels the packet,
 "Validate with Packeta" checks an order's packet data without creating it, and optional tracking polls the status of
-shipped parcels. Packeta has no sandbox: see [docs/PACKETA.md](docs/PACKETA.md) for the first test with real
-credentials and the details not yet verified against the live API.
+shipped parcels. Packeta has no sandbox: see [docs/PACKETA.md](docs/PACKETA.md) for what was checked against the live
+API and the first test with real credentials.
 
 A label for an unpaid cash-on-delivery order passes `cod_amount` (the order total)
 to the carrier adapter; the HTTP carrier sends it as `order.cod`

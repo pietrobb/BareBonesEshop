@@ -284,7 +284,8 @@ class PacketaShipping implements ShippingLifecycleAdapter
             Logger::info('packeta.widget_point_refused', ['point' => $pointId, 'errors' => array_slice($answer['errors'], 0, 5)]);
             return null;
         }
-        $point = $answer['point'];
+        // The live answer nests street, city, zip and country under point.address (checked 2026-11-30).
+        $point = $answer['point'] + (is_array($answer['point']['address'] ?? null) ? $answer['point']['address'] : []);
         $field = static fn(string $key, int $max = 100): string => mb_substr(trim(is_scalar($point[$key] ?? null) ? (string)$point[$key] : ''), 0, $max);
         $label = mb_substr(trim((string)preg_replace('/[\x00-\x1F\x7F]+/', ' ', (string)($context['label'] ?? ''))), 0, 200);
         $name = $field('name', 200) ?: ($label !== '' ? $label : 'Packeta ' . $pointId);

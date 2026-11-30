@@ -15,16 +15,16 @@ declare(strict_types=1);
  * body: it is never logged and never part of an exception (PacketaApiException carries the answer's fault text only).
  * There is no Packeta sandbox: tests inject a transport (setFixtureTransport()).
  *
- * Unverified details (see docs/PACKETA.md) are each kept in one place: REQUEST_CONTENT_TYPE, packetIdsArgument(),
- * parsePacketDetail() (the exact createPacket result body), and the widget validate request/answer
- * (widgetValidateRequest(), parseWidgetValidate()).
+ * Details the docs do not state exactly were checked against the live API on 2026-11-30 (docs/PACKETA.md, "Checked
+ * with live credentials"): REQUEST_CONTENT_TYPE, packetIdsArgument(), parsePacketDetail(), cancelPacket() and the
+ * widget validate request/answer (widgetValidateRequest(), parseWidgetValidate()).
  */
 final class PacketaApi
 {
     public const ENDPOINT = 'https://www.zasilkovna.cz/api/rest';
-    /** UNVERIFIED: the docs do not name the Content-Type of the REST/XML endpoint. */
+    /** Not named by the docs; accepted by the live endpoint (2026-11-30). */
     public const REQUEST_CONTENT_TYPE = 'text/xml; charset=utf-8';
-    /** Widget point validation (docs: pudo-delivery/widget, "server-side validation"); its JSON shape is UNVERIFIED. */
+    /** Widget point validation (docs: pudo-delivery/widget, "server-side validation"); JSON shape checked live 2026-11-30. */
     public const WIDGET_VALIDATE_HOST = 'https://widget.packeta.com';
     public const WIDGET_VALIDATE_PATH = '/v6/pps/api/widget/v1/validate';
     /** Label formats of packetLabelPdf / packetsLabelsPdf (docs: api-methods). */
@@ -90,7 +90,7 @@ final class PacketaApi
         return $result;
     }
 
-    /** Cancel a packet that was not handed in yet (CancelNotAllowedFault afterwards). Argument shape UNVERIFIED. */
+    /** Cancel a packet that was not handed in yet (CancelNotAllowedFault afterwards). <packetId> checked live 2026-11-30. */
     public function cancelPacket(string $packetId): void
     {
         $this->call('cancelPacket', ['packetId' => self::packetId($packetId)]);
@@ -111,8 +111,8 @@ final class PacketaApi
     }
 
     /**
-     * UNVERIFIED request shape: the docs name the fields (apiKey, the widget's options and vendors, point {id}) but show
-     * no example body.
+     * The docs name the fields (apiKey, the widget's options and vendors, point {id}) but show no example body; this one
+     * is accepted live (2026-11-30).
      * @return array<string, mixed>
      */
     public static function widgetValidateRequest(string $apiKey, array $options, string $pointId): array
@@ -121,7 +121,8 @@ final class PacketaApi
     }
 
     /**
-     * UNVERIFIED answer shape: {isValid: bool, point: {...}, errors: [...]} per the docs' field list. Anything else is
+     * Live answer (2026-11-30): {isValid: bool, point: {name, address: {street, city, zip, country}, country, group?},
+     * errors: [{code, description}]} — e.g. NotFound, InvalidVendor; the point has no id. Anything else is
      * not valid (the checkout then refuses the point rather than taking an unchecked one). A point the answer reports
      * with an error (vacation, full, closing, technical) is not valid either.
      * @return array{valid: bool, errors: list<string>, point: array<string, mixed>}
@@ -265,8 +266,8 @@ final class PacketaApi
     }
 
     /**
-     * UNVERIFIED: the exact createPacket result body. The docs return PacketIdDetail {id, barcode, barcodeText}; the
-     * barcode is "Z" + id when the answer has none.
+     * The createPacket result: <result> holds id, barcode ("Z" + id) and barcodeText (live 2026-11-30); a
+     * packetIdDetail wrapper is accepted too, and the barcode is "Z" + id when the answer has none.
      * @return array{id: string, barcode: string, barcodeText: string}
      */
     private static function parsePacketDetail(array|string|null $result): array
@@ -278,7 +279,7 @@ final class PacketaApi
         return ['id' => $id, 'barcode' => $barcode, 'barcodeText' => trim((string)($detail['barcodeText'] ?? '')) ?: $barcode];
     }
 
-    /** UNVERIFIED: packetsLabelsPdf takes its packet ids as repeated <id> children of <packetIds>. */
+    /** packetsLabelsPdf takes its packet ids as repeated <id> children of <packetIds> (live 2026-11-30). */
     private static function packetIdsArgument(array $ids): array
     {
         return ['id' => array_values($ids)];
