@@ -43,9 +43,10 @@ $r53iRun = static function (string $currency) use ($r53iRoot): array {
 };
 
 $r53iCzk = $r53iRun('czk');
-assert_equals(['gls' => 9900, 'free_above' => 200000, 'cod_fee' => 3900],
+// R65: cash on delivery is the carrier's 35 Kč surcharge alone (was 39 Kč method fee on top, migration 20261129130000).
+assert_equals(['gls' => 9900, 'free_above' => 200000, 'cod_fee' => 0],
     array_intersect_key($r53iCzk, ['gls' => 1, 'free_above' => 1, 'cod_fee' => 1]),
-    'R53 install: a CZK shop gets GLS from 99 Kč, free shipping from 2 000 Kč and cash on delivery for 39 Kč (' . json_encode($r53iCzk) . ')');
+    'R53 install: a CZK shop gets GLS from 99 Kč, free shipping from 2 000 Kč and no second cash-on-delivery fee (' . json_encode($r53iCzk) . ')');
 assert_true(($r53iCzk['cod_countries'] ?? 0) > 0 && ($r53iCzk['cz_kept'] ?? 0) > 0, 'R53 install: the payment countries come along and the CZ price list stays');
 assert_equals(['warn', 'pass'], [$r53iCzk['doctor_before'] ?? null, $r53iCzk['doctor_after'] ?? null],
     'R53 doctor: euro-cent shipping prices in a CZK store warn; the CZK price list passes');

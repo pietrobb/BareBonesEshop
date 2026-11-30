@@ -18,7 +18,8 @@ final class StagingClone
     private const CODE_FILE = '/^(?:[A-Za-z0-9._-]+\.(?:php|json|txt|md|html?|xml|ico|png|svg|webmanifest)|\.htaccess|\.user\.ini|LICENSE)$/D';
     private const NEVER_COPIED = ['config.php', '.env', '.maintenance', '.maintenance.lock', '.maintenance.lock.held'];
     /** Private runtime data rebuilt or not wanted on staging (its own database, queue, logs, backups and updates). */
-    private const PRIVATE_SKIPPED = ['db', 'backups', 'updates', 'jobs', 'logs', 'cache', 'restore-recovery'];
+    // mail.json: SMTP saved in Admin → E-mail delivery wins over provider_defaults.mail; run() writes a log-only one instead.
+    private const PRIVATE_SKIPPED = ['db', 'backups', 'updates', 'jobs', 'logs', 'cache', 'restore-recovery', MailSettings::FILE];
     public const MARKER = '.bbe-staging.json';
 
     /**
@@ -197,6 +198,11 @@ final class StagingClone
         foreach (['db', 'jobs', 'logs', 'cache', 'backups', 'updates', 'invoices', 'downloads', 'secrets'] as $dir) {
             if (!is_dir($private . '/' . $dir)) mkdir($private . '/' . $dir, 0700, true);
         }
+        $mailFile = $private . '/' . MailSettings::FILE;
+        if (((is_link($mailFile) || file_exists($mailFile)) && !unlink($mailFile)) || file_put_contents($mailFile, "{\"mode\":\"log\"}\n", LOCK_EX) === false) {
+            throw new RuntimeException("Cannot write {$mailFile}");
+        }
+        @chmod($mailFile, 0600);
         $log("store settings, legal texts, invoices, downloads and secrets: {$privateCopied} files");
 
         $config = $plan['config'];

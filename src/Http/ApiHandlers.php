@@ -741,7 +741,8 @@ function checkoutExecute(array $input, ?array $runtimeConfig = null): array {
     [$vatContext, $vatScenario, $sellerCountry, $taxProviderCode] = [$vat['context'], $vat['scenario'], $vat['seller_country'], $vat['tax_provider']];
     [$vatIdValid, $vatIdStatus] = [$vat['vat_id_valid'], $vat['vat_id_status']];
     // R33 (low): an IČ DPH VIES answered is not valid is not printed on the invoice as the buyer's VAT registration.
-    $buyerCompany['fields'] = CheckoutService::withoutInvalidVatId($buyerCompany['fields'], $vatIdStatus);
+    // R65: one of the seller's state stays, as unverified (a domestic sale).
+    $buyerCompany['fields'] = CheckoutService::withoutInvalidVatId($buyerCompany['fields'], $vatIdStatus, $sellerCountry);
     $taxProvider = Adapters::tax($taxProviderCode);
     if ($vatId !== '') {
         // Persist VAT ID on logged-in customer so future orders remember it

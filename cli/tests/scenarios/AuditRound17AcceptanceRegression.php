@@ -62,7 +62,7 @@ try {
     assert_equals(['active', true], $r17aBadge(), 'R17 acceptance: after the return refund the entitlement row is still active, but its download is reported blocked');
     assert_equals(I18n::t('admin.entitlement.status.blocked'), adminCodeLabel('admin.entitlement.status.', 'blocked'),
         'R17 acceptance: the blocked badge has a label (not the raw code)');
-    $r17aSource = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/Entrypoints/Admin/Orders.php');
+    $r17aSource = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/Entrypoints/Admin/OrderDigital.php'); // R65: the downloads block moved here
     assert_true(str_contains($r17aSource, "\$entitlementStatus = \$entitlement['download_blocked'] ? 'blocked' : (string)\$entitlement['status'];"),
         'R17 acceptance: the order detail labels the entitlement by download_blocked');
     foreach (glob(dirname(TEST_CLI_DIR) . '/lang/*.php') ?: [] as $r17aLang) {

@@ -170,10 +170,10 @@ try {
             "{$l}: the chosen point is kept in the order's shipping snapshot (" . json_encode($a134Snapshot['pickup_point'] ?? null) . ')');
 
         $a134Extra = json_encode(['payment' => $a134Pay[1] ?? '']);
-        [$l, $r] = $a134Do('place_parcel_address');
-        $a134Parcel = json_decode((string)($r['new_orders'][0]['shipping_rate_snapshot'] ?? ''), true) ?: [];
-        assert_true(count($r['new_orders']) === 1 && ($r['new_orders'][0]['shipping_method'] ?? '') === 'packeta' && !isset($a134Parcel['pickup_point']),
-            "{$l}: a parcel rate that also serves points may still be delivered to the address without a point");
+        // R65 (review round 25, medium 9): Packeta delivers only to its points, so its parcel rate needs one too (was: taken to the address).
+        [$l, $r, , $form] = $a134Do('place_parcel_address');
+        assert_true($r['new_orders'] === [] && $a134Error($form) === 'Vyberte výdajné miesto.',
+            "{$l}: the Packeta parcel rate without a point is refused (" . $a134Error($form) . '), as the point-only rate is');
 
         $a134Extra = '0';
         [$l, $r] = $a134Do('label');

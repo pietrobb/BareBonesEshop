@@ -152,7 +152,8 @@ try {
             && str_contains($form, 'name="billing_street" autocomplete="billing street-address" maxlength="200" value="A133 Billing Street 3"'),
             "{$l}: the saved billing address is offered and prefilled in the billing part only");
 
-        $a133Extra = json_encode(['shipping_method' => $a133Ship[1] ?? '', 'payment' => $a133Pay[1] ?? '']);
+        $a133Extra = json_encode(['shipping_method' => $a133Ship[1] ?? '', 'payment' => $a133Pay[1] ?? '']
+            + (($a133Ship[1] ?? '') === 'packeta' ? ['pickup_point' => '9102'] : []));
         [$l, $r, $html, $form] = $a133Do('member_use_second');
         assert_true($r['new_orders'] === [] && str_contains($form, 'value="A133 Second Name"') && str_contains($form, 'value="A133 Second Street 2"')
             && str_contains($form, 'value="Wien"') && str_contains($form, 'value="1010"') && str_contains($form, 'value="+43100000133"') && $a133Selected($form) === 'AT'

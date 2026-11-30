@@ -200,18 +200,20 @@ class Orders {
             $extraColumns .= ', is_synthetic';
             $extraValues .= ', 1';
         }
-        $orderStmt = $db->prepare("
+        $orderSql = "
             INSERT INTO orders (order_number, store_id, channel_id, status, customer_id, customer_name, customer_email, customer_phone,
                 shipping_addr, payment_method, subtotal, discount_amount, shipping_cost, tax_amount, total, currency,
                 locale, notes, ip_address, vat_scenario, vat_total, net_total{$extraColumns})
             VALUES (:num, :store, :channel, 'pending', :cid, :name, :email, :phone, :addr, :method,
                 :subtotal, :discount, :shipping, :tax, :total, :currency, :locale, :notes, :ip,
                 :vatscen, :vattotal, :nettotal{$extraValues})
-        ");
+        ";
         for ($attempt = 0; $attempt < 5; $attempt++) {
             $orderNumber = self::generateOrderNumber();
             try {
-                $orderStmt->execute(array_merge([':num' => $orderNumber], $orderParams));
+                // R65 (review 25, low): a statement per attempt; SQLite refuses to run one again after its failure
+                // ("21 bad parameter or other API misuse"), so a number collision failed the order instead of retrying.
+                $db->prepare($orderSql)->execute(array_merge([':num' => $orderNumber], $orderParams));
                 $orderId = (int)$db->lastInsertId();
                 break;
             } catch (\PDOException $e) {
@@ -705,7 +707,15 @@ class Orders {
      * Uses 6 hex chars (16M combinations/day) — collisions handled by
      * UNIQUE constraint + retry in create().
      */
+    private static ?\Closure $orderNumberForTesting = null;
+
+    /** Tests only: the order numbers to try (null = random), to collide with an existing one on purpose. */
+    public static function setOrderNumberGeneratorForTesting(?\Closure $generator): void {
+        self::$orderNumberForTesting = $generator;
+    }
+
     private static function generateOrderNumber(): string {
+        if (self::$orderNumberForTesting !== null) return (string)(self::$orderNumberForTesting)();
         $date = date('Ymd');
         $rand = strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
         return "ORD-{$date}-{$rand}";
@@ -875,8 +885,9 @@ class Orders {
         $db = Db::get();
         $orderId = (int)$order['id'];
         $note = $online ? 'Expired unpaid online checkout' : 'Expired unpaid offline order';
-        $db->beginTransaction();
-        try {
+        // R65 (review round 25, M2): MySQL picked the expiry as a deadlock victim (a checkout of the same goods): it runs
+        // again, as checkout does. Was: the order stayed pending with its stock reserved until the next cron run.
+        $cancelled = Db::retryDeadlocks(static function () use ($db, $order, $orderId, $note, $cutoffSql, $online, $checkedAttempts): bool {
             $claim = $db->prepare("UPDATE orders
                 SET status = 'cancelled', payment_status = 'cancelled', updated_at = " . Db::now() . "
                 WHERE id = :id AND store_id = :store AND status = 'pending' AND payment_status IN ('pending', 'failed')
@@ -905,11 +916,9 @@ class Orders {
                 'order_id' => $orderId,
                 'reason' => 'order.expired',
             ]);
-            $db->commit();
-        } catch (\Throwable $e) {
-            if ($db->inTransaction()) $db->rollBack();
-            throw $e;
-        }
+            return true;
+        }, $db);
+        if (!$cancelled) return false;
         // An offline buyer may still be about to pay: tell them the order no longer exists.
         if (!$online && trim((string)($order['customer_email'] ?? '')) !== '') {
             JobQueue::push('email_send', [

@@ -245,7 +245,7 @@ rewind($aunOut);
 assert_true($aunTruncated !== null && $aunTruncated->rowsWritten === 2 && $aunTruncated->getPrevious() instanceof PDOException, 'Export: a PDO error mid-stream throws CsvExportTruncated with the rows written');
 assert_equals("a\nr1\nr2\n", (string)stream_get_contents($aunOut), 'Export: no marker row is appended (CSV parsers would read it as data)');
 assert_true($aunExportIncidents() > $aunBefore, 'Export: the truncation raises an export.truncated incident');
-foreach (['src/OrderExport.php' => 'CsvExport::stream(', 'src/Entrypoints/Admin/Catalog.php' => 'CsvExport::stream(', 'src/Entrypoints/Admin/OrderOperations.php' => 'CsvExport::abortResponse()'] as $aunFile => $aunNeedle) {
+foreach (['src/OrderExport.php' => 'CsvExport::stream(', 'src/ProductExport.php' => 'CsvExport::stream(', 'src/Entrypoints/Admin/OrderOperations.php' => 'CsvExport::abortResponse()'] as $aunFile => $aunNeedle) {
     assert_true(str_contains((string)file_get_contents($aunApp . '/' . $aunFile), $aunNeedle), "Export: {$aunFile} uses {$aunNeedle}");
 }
 assert_true(str_contains((string)file_get_contents($aunApp . '/src/Entrypoints/Admin/Catalog.php'), 'catch (CsvExportTruncated)'), 'Export: the product export handler answers a truncated export');

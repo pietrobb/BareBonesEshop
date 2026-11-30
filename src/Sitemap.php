@@ -54,7 +54,7 @@ class Sitemap {
     /**
      * Storefront stores in config order: store id => locale, url_prefix, catalog and page owner.
      * hreflang alternates are emitted only between stores that serve the path.
-     * @return array<string, array{locale: string, code: string, prefix: string, catalog: string, id: string}>
+     * @return array<string, array{locale: string, code: ?string, prefix: string, catalog: string, id: string}>
      */
     private static function stores(): array {
         $config = Bootstrap::stores();
@@ -72,7 +72,9 @@ class Sitemap {
             if (!$store->isPublic()) continue;
             $stores[(string)$storeId] = [
                 'locale' => (string)($store->config()['default_locale'] ?? 'en'),
-                'code' => $codes[(string)$storeId] ?? (string)($store->config()['default_locale'] ?? 'en'),
+                // R65 (review round 25, medium 6): null for a store without an hreflang code of its own (a second store of
+                // one language and country), as its pages. Was: its locale ("de"), a code no page announces.
+                'code' => $codes[(string)$storeId] ?? null,
                 'prefix' => (string)($store->config()['url_prefix'] ?? ''),
                 'catalog' => $store->catalogId(),
                 'id' => $store->id(),
@@ -190,7 +192,7 @@ class Sitemap {
             $alternates = [];
             foreach ($storeIds as $storeId) {
                 $urls[$storeId] = $bases[$storeId] . $stores[$storeId]['prefix'] . $pathIn($stores[$storeId]['locale']);
-                $alternates[$stores[$storeId]['code']] ??= $urls[$storeId];
+                if ($stores[$storeId]['code'] !== null) $alternates[$stores[$storeId]['code']] ??= $urls[$storeId];
             }
             // R22: a store's further languages are pages of their own (?lang=), announced by the page's hreflang
             // (Seo::head()); the sitemap listed only each store's default language.

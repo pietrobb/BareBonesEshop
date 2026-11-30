@@ -61,7 +61,7 @@ $a063Checkout = static function(array $lines, string $ip, string $email) use ($p
     $_SERVER['REMOTE_ADDR'] = $ip;
     $_SESSION['csrf_token'] = 'a063-checkout';
     $_POST = ['csrf_token' => 'a063-checkout', 'name' => 'A063 Buyer', 'email' => $email, 'country' => 'SK',
-        'street' => 'Audit 3', 'city' => 'Bratislava', 'zip' => '81101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer'];
+        'street' => 'Audit 3', 'city' => 'Bratislava', 'zip' => '81101', 'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer'];
     $result = apiCheckout();
     $_POST = [];
     Cart::clear();

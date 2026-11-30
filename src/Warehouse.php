@@ -11,6 +11,8 @@
 class Warehouse {
     /** Highest on-hand quantity of one SKU in one warehouse; qty is a signed 32-bit INTEGER on MySQL. */
     public const MAX_QTY = 2000000000;
+    /** SKUs of a feed sync written in one transaction (bulkSetStock()). */
+    public const STOCK_BATCH = 500;
 
     // ─── Warehouse CRUD ──────────────────────────────────────
 
@@ -144,7 +146,10 @@ class Warehouse {
     ): void {
         if ($qty < 0) throw new InvalidArgumentException('Stock count cannot be negative');
         if (!self::byId($warehouseId)) throw new RuntimeException('Warehouse not found in active store');
-        self::transactional(static fn() => self::writeStock(Db::get(), $warehouseId, $sku, $qty, $movementType, $referenceType, $referenceId, $idempotencyKey));
+        self::transactional(static function () use ($warehouseId, $sku, $qty, $movementType, $referenceType, $referenceId, $idempotencyKey): void {
+            Inventory::lockStockSkus([$sku]);
+            self::writeStock(Db::get(), $warehouseId, $sku, $qty, $movementType, $referenceType, $referenceId, $idempotencyKey);
+        });
     }
 
     private static function writeStock(PDO $db, int $warehouseId, string $sku, int $qty, string $movementType, ?string $referenceType,
@@ -184,53 +189,70 @@ class Warehouse {
      * Bulk set stock for many SKUs in one warehouse (feed/ERP sync). A row with an empty SKU or a count that is not a
      * whole number >= 0 is skipped (its SKU listed in $skipped, reported to operations) and the rest of the feed is
      * applied. A count below the units already reserved for open orders is clamped to the reservations (nothing left
-     * to sell) and reported as an oversell. A database failure still rolls back the whole sync.
+     * to sell) and reported as an oversell.
+     * R65 (review round 25, M2): on its own, the sync runs in batches of STOCK_BATCH SKUs (in SKU order), each its own
+     * transaction run again after a deadlock (Db::retryDeadlocks()); a database failure rolls back the batch it hit, the
+     * batches before it stay applied. Was: one transaction for the whole feed without a retry, which with 18 000 SKUs held
+     * the first rows past MySQL's 50 s lock wait and failed the whole sync on one deadlock with a checkout.
      */
     public static function bulkSetStock(int $warehouseId, array $stockMap, ?array &$skipped = null): int {
         $count = 0;
         $oversold = 0;
         $skipped = [];
-        $applied = [];
-        $availableBefore = [];
-        $db = Db::get();
-        $ownsTransaction = !$db->inTransaction();
-        if ($ownsTransaction) $db->beginTransaction();
-        try {
-            // Locked on MySQL so a concurrent reservation cannot slip in between this read and the write.
-            $reservedStmt = $db->prepare('SELECT reserved FROM warehouse_stock WHERE warehouse_id = :wh AND sku = :sku' . (Db::isMysql() ? ' FOR UPDATE' : ''));
-            // R63 (review round 28, finding 13): all rows locked up front as checkout locks them, then written in SKU order.
-            // Was: locked one by one in feed order through the (warehouse_id, sku) key, and checkouts of the same SKUs
-            // deadlocked with the feed (up to a third of them failed after three tries against a feed listed in reverse).
-            ksort($stockMap, SORT_STRING);
-            Inventory::lockStockSkus(array_map('strval', array_keys($stockMap)));
-            foreach ($stockMap as $sku => $qty) {
-                $sku = (string)$sku;
-                if (trim($sku) === '' || filter_var($qty, FILTER_VALIDATE_INT) === false || (int)$qty < 0) {
-                    $skipped[] = $sku;
-                    continue;
-                }
-                $reservedStmt->execute([':wh' => $warehouseId, ':sku' => $sku]);
-                $reserved = (int)$reservedStmt->fetchColumn();
-                $reservedStmt->closeCursor();
-                $qty = (int)$qty;
-                if ($qty < $reserved) { $oversold++; $qty = $reserved; }
-                $availableBefore[$sku] ??= self::totalAvailable($sku);
-                self::setStock($warehouseId, $sku, $qty, 'feed_sync', 'warehouse_feed', $warehouseId);
-                $applied[] = $sku;
-                $count++;
-            }
-            self::syncProductStock($applied);
-            foreach ($availableBefore as $sku => $before) self::recordAdjusted((string)$sku, $before, 'feed_sync', 'warehouse_feed');
-            BackorderAllocation::allocate($applied);
-            if ($ownsTransaction) $db->commit();
-        } catch (Throwable $e) {
-            if ($ownsTransaction && $db->inTransaction()) $db->rollBack();
-            throw $e;
+        // R63 (review round 28, finding 13): all rows locked up front as checkout locks them, then written in SKU order.
+        // Was: locked one by one in feed order through the (warehouse_id, sku) key, and checkouts of the same SKUs
+        // deadlocked with the feed (up to a third of them failed after three tries against a feed listed in reverse).
+        ksort($stockMap, SORT_STRING);
+        $batches = Db::transactionOpen() ? [$stockMap] : array_chunk($stockMap, self::STOCK_BATCH, true);
+        foreach ($batches as $batch) {
+            [$applied, $below, $invalid] = Db::retryDeadlocks(static fn(): array => self::bulkSetBatch($warehouseId, $batch));
+            $count += $applied;
+            $oversold += $below;
+            array_push($skipped, ...$invalid);
         }
         if ($oversold > 0) IncidentMonitor::report('inventory.feed_below_reserved', 'inventory', 'warning', ['count' => $oversold]);
         if ($skipped !== []) IncidentMonitor::report('inventory.feed_invalid_rows', 'inventory', 'warning', ['count' => count($skipped)]);
 
         return $count;
+    }
+
+    /**
+     * One batch of bulkSetStock() in the open transaction.
+     * @return array{0:int,1:int,2:list<string>} SKUs written, counts raised to the reservations, SKUs skipped
+     */
+    private static function bulkSetBatch(int $warehouseId, array $stockMap): array {
+        $db = Db::get();
+        $count = 0;
+        $oversold = 0;
+        $skipped = [];
+        $applied = [];
+        $availableBefore = [];
+        // Locked on MySQL so a concurrent reservation cannot slip in between this read and the write.
+        $reservedStmt = $db->prepare('SELECT reserved FROM warehouse_stock WHERE warehouse_id = :wh AND sku = :sku' . (Db::isMysql() ? ' FOR UPDATE' : ''));
+        Inventory::lockStockSkus(array_map('strval', array_keys($stockMap)));
+        foreach ($stockMap as $sku => $qty) {
+            $sku = (string)$sku;
+            if (trim($sku) === '' || filter_var($qty, FILTER_VALIDATE_INT) === false || (int)$qty < 0) {
+                $skipped[] = $sku;
+                continue;
+            }
+            $reservedStmt->execute([':wh' => $warehouseId, ':sku' => $sku]);
+            $reserved = (int)$reservedStmt->fetchColumn();
+            $reservedStmt->closeCursor();
+            $qty = (int)$qty;
+            if ($qty < $reserved) { $oversold++; $qty = $reserved; }
+            $availableBefore[$sku] ??= self::totalAvailable($sku);
+            // setStock() without its own lock per SKU: the batch holds them all already.
+            if ($applied === [] && !self::byId($warehouseId)) throw new RuntimeException('Warehouse not found in active store');
+            self::writeStock($db, $warehouseId, $sku, $qty, 'feed_sync', 'warehouse_feed', $warehouseId, null);
+            $applied[] = $sku;
+            $count++;
+        }
+        if ($applied === []) return [0, 0, $skipped]; // syncProductStock([]) would sync every product
+        self::syncProductStock($applied);
+        foreach ($availableBefore as $sku => $before) self::recordAdjusted((string)$sku, $before, 'feed_sync', 'warehouse_feed');
+        BackorderAllocation::allocate($applied);
+        return [$count, $oversold, $skipped];
     }
 
     /** Get stock breakdown for a SKU across all warehouses */
@@ -263,9 +285,11 @@ class Warehouse {
      * until the transaction ends, and the sum is today's committed stock, not the transaction's older snapshot.
      */
     public static function totalAvailable(string $sku, bool $lock = false): int {
+        $locking = $lock && Db::isMysql();
         $stmt = Db::get()->prepare("
-            SELECT COALESCE(SUM(qty - reserved), 0) FROM warehouse_stock WHERE sku = :sku AND store_id = :store
-        " . ($lock && Db::isMysql() ? ' FOR UPDATE' : ''));
+            SELECT COALESCE(SUM(qty - reserved), 0) FROM warehouse_stock" . ($locking ? Db::forceIndex('warehouse_stock', Inventory::STOCK_LOCK_INDEX) : '') . "
+            WHERE sku = :sku AND store_id = :store
+        " . ($locking ? ' FOR UPDATE' : ''));
         $stmt->execute([':sku' => $sku, ':store' => StoreContext::current()->catalogId()]);
         return max(0, (int)$stmt->fetchColumn());
     }
@@ -290,19 +314,28 @@ class Warehouse {
         $allocations = [];
         $remaining = $qty;
 
+        // R65 (review round 25, M3): the stock rows by a locking read on MySQL/MariaDB, so they are today's committed stock
+        // (the checkout holds their locks already, lockCartSkus()). Was: a plain read, which a REPEATABLE READ transaction
+        // answers from the snapshot its first read fixed, before it waited for the lock: a receipt committed meanwhile was
+        // missing and the checkout reported "sold out" with goods in stock. Only warehouse_stock is locked (a JOIN would
+        // lock the warehouses rows too); the warehouses' priority and code come from a plain read.
         $rows = $db->prepare("
-            SELECT ws.id, ws.warehouse_id, ws.qty, ws.reserved, w.priority, w.code
-            FROM warehouse_stock ws
-            JOIN warehouses w ON w.id = ws.warehouse_id
-            WHERE ws.sku = :sku AND ws.store_id = :store AND w.store_id = :warehouse_store
-              AND (ws.qty - ws.reserved) > 0
-            ORDER BY w.priority DESC
-        ");
-        $rows->execute([
-            ':sku' => $sku,
-            ':store' => StoreContext::current()->catalogId(),
-            ':warehouse_store' => StoreContext::current()->catalogId(),
-        ]);
+            SELECT ws.id, ws.warehouse_id, ws.qty, ws.reserved
+            FROM warehouse_stock ws" . Db::forceIndex('warehouse_stock', Inventory::STOCK_LOCK_INDEX, $db) . "
+            WHERE ws.sku = :sku AND ws.store_id = :store
+            ORDER BY ws.id" . (Db::isMysql() ? ' FOR UPDATE' : ''));
+        $rows->execute([':sku' => $sku, ':store' => StoreContext::current()->catalogId()]);
+        $stockRows = $rows->fetchAll(PDO::FETCH_ASSOC);
+        $warehouses = $db->prepare('SELECT id, priority, code FROM warehouses WHERE store_id = :store');
+        $warehouses->execute([':store' => StoreContext::current()->catalogId()]);
+        $warehouseById = array_column($warehouses->fetchAll(PDO::FETCH_ASSOC), null, 'id');
+        $candidates = [];
+        foreach ($stockRows as $row) {
+            $warehouse = $warehouseById[(int)$row['warehouse_id']] ?? null;
+            if ($warehouse === null || (int)$row['qty'] - (int)$row['reserved'] <= 0) continue;
+            $candidates[] = $row + ['priority' => (int)$warehouse['priority'], 'code' => $warehouse['code']];
+        }
+        usort($candidates, static fn(array $a, array $b): int => [$b['priority'], (int)$a['id']] <=> [$a['priority'], (int)$b['id']]);
 
         // NOTE: :take2 MUST be bound as PARAM_INT — execute(array) binds TEXT,
         // and SQLite never coerces a TEXT param when compared against the
@@ -312,9 +345,9 @@ class Warehouse {
             UPDATE warehouse_stock SET reserved = reserved + :take
             WHERE id = :id AND (qty - reserved) >= :take2
         ");
-        $cur = $db->prepare("SELECT qty - reserved FROM warehouse_stock WHERE id = :id");
+        $cur = $db->prepare("SELECT qty - reserved FROM warehouse_stock WHERE id = :id" . (Db::isMysql() ? ' FOR UPDATE' : ''));
 
-        foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        foreach ($candidates as $row) {
             if ($remaining <= 0) break;
             $take = min($remaining, max(0, (int)$row['qty'] - (int)$row['reserved']));
 
@@ -432,11 +465,59 @@ class Warehouse {
         if ($delta === 0) return;
         // stock.adjusted is recorded with the change: a lone call runs in its own transaction.
         self::transactional(static function () use ($warehouseId, $sku, $delta, $movementType, $referenceType, $referenceId, $idempotencyKey): void {
+            // R65 (review round 25, M2): stock rows, product and variants locked in checkout's order first (API, receipts).
+            Inventory::lockStockSkus([$sku]);
             $available = self::totalAvailable($sku);
             self::applyAdjustment($warehouseId, $sku, $delta, $movementType, $referenceType, $referenceId, $idempotencyKey);
             self::recordAdjusted($sku, $available, $movementType, $referenceType);
             if ($delta > 0) BackorderAllocation::allocate([$sku]);
         });
+    }
+
+    /**
+     * R65 (review round 25, medium 9): move $qty free units of $sku from one warehouse of the catalog to another, in one
+     * transaction under checkout's lock order: a transfer_out and a transfer_in movement, each naming the other
+     * warehouse; what the shop can sell in total does not change. Reserved units stay where they are.
+     */
+    public static function transfer(int $fromId, int $toId, string $sku, int $qty): void {
+        if ($qty <= 0) throw new InvalidArgumentException('Transfer quantity must be positive');
+        if ($fromId === $toId) throw new InvalidArgumentException('Source and target warehouse must differ');
+        if (!self::byId($fromId) || !self::byId($toId)) throw new RuntimeException('Warehouse not found in active store');
+        self::transactional(static function () use ($fromId, $toId, $sku, $qty): void {
+            Inventory::lockStockSkus([$sku]);
+            $from = self::stockRow($fromId, $sku, false);
+            $free = $from === null ? 0 : (int)$from['qty'] - (int)$from['reserved'];
+            if ($free < $qty) throw new RuntimeException("Only {$free} free units of SKU {$sku} in the source warehouse");
+            self::applyAdjustment($fromId, $sku, -$qty, 'transfer_out', 'warehouse_transfer', $toId, null);
+            self::applyAdjustment($toId, $sku, $qty, 'transfer_in', 'warehouse_transfer', $fromId, null);
+        });
+    }
+
+    /**
+     * One page of a warehouse's stock rows (SKU order) with the product or variant name, optionally by SKU or name.
+     * @return array{rows: list<array>, total: int}
+     */
+    public static function stockPage(int $warehouseId, string $search, int $page, int $perPage = 50): array {
+        $catalog = StoreContext::current()->catalogId();
+        $where = 'ws.warehouse_id = :wh AND ws.store_id = :store';
+        $params = [':wh' => $warehouseId, ':store' => $catalog];
+        $name = "COALESCE(p.name, vp.name, '')";
+        if ($search !== '') {
+            $where .= " AND (ws.sku LIKE :q ESCAPE '!' OR {$name} LIKE :q2 ESCAPE '!')";
+            $params[':q'] = $params[':q2'] = '%' . Db::likeLiteral($search) . '%';
+        }
+        $from = "FROM warehouse_stock ws
+            LEFT JOIN products p ON p.sku = ws.sku AND p.store_id = ws.store_id
+            LEFT JOIN variants v ON v.sku = ws.sku AND p.id IS NULL
+            LEFT JOIN products vp ON vp.id = v.product_id AND vp.store_id = ws.store_id";
+        $count = Db::get()->prepare("SELECT COUNT(*) {$from} WHERE {$where}");
+        $count->execute($params);
+        $total = (int)$count->fetchColumn();
+        $stmt = Db::get()->prepare("SELECT ws.sku, ws.qty, ws.reserved, {$name} AS name,
+                CASE WHEN v.id IS NOT NULL THEN v.name ELSE '' END AS variant
+            {$from} WHERE {$where} ORDER BY ws.sku LIMIT " . max(1, $perPage) . ' OFFSET ' . (max(1, $page) - 1) * max(1, $perPage));
+        $stmt->execute($params);
+        return ['rows' => $stmt->fetchAll(PDO::FETCH_ASSOC), 'total' => $total];
     }
 
     /**
@@ -448,20 +529,7 @@ class Warehouse {
      * @return T
      */
     private static function transactional(callable $fn): mixed {
-        $db = Db::get();
-        if (Db::transactionOpen($db)) return $fn();
-        for ($attempt = 1; ; $attempt++) {
-            $db->beginTransaction();
-            try {
-                $result = $fn();
-                $db->commit();
-                return $result;
-            } catch (Throwable $e) {
-                if ($db->inTransaction()) $db->rollBack();
-                if ($attempt >= 3 || !Db::deadlocked($e)) throw $e;
-                usleep(random_int(5_000, 40_000) * $attempt);
-            }
-        }
+        return Db::retryDeadlocks($fn);
     }
 
     /**
@@ -542,6 +610,7 @@ class Warehouse {
         $defaultId = (int)$warehouse['id'];
         self::transactional(static function () use ($sku, $available, $movementType, $referenceType, $basis, $defaultId): void {
             // Locked: an import or API change committed meanwhile is part of $before, not overwritten by it.
+            Inventory::lockStockSkus([$sku]);
             $before = self::totalAvailable($sku, true);
             if ($basis !== null && self::ledgered($sku)) $available = max(0, $before + $available - $basis);
             $delta = $available - $before;

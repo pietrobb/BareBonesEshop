@@ -49,7 +49,7 @@ try {
     // A German business billed in Berlin, the printed book delivered in Bratislava: goods Slovak VAT, the e-book RC.
     $r34eDe = ManualOrder::create(ManualOrder::parseLines("R34E-BOOK 1\nR34E-EBOOK 1")['lines'], ['name' => 'R34E Empfang', 'email' => 'r34e-de@example.com',
         'country' => 'SK', 'street' => 'Dodacia 1', 'city' => 'Bratislava', 'zip' => '81101', 'company' => 'R34E GmbH', 'vat_id' => 'DE811907980',
-        'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'de', 'billing_different' => '1', 'billing_name' => 'R34E Buchhaltung',
+        'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'de', 'billing_different' => '1', 'billing_name' => 'R34E Buchhaltung',
         'billing_street' => 'Rechnungsweg 2', 'billing_city' => 'Berlin', 'billing_zip' => '10115', 'billing_country' => 'DE'], false);
     $r34eDeId = (int)($r34eDe['order_id'] ?? 0);
     $r34eIds[] = $r34eDeId;
@@ -76,7 +76,7 @@ try {
     $r34eFresh();
     $r34eGoods = ManualOrder::create(ManualOrder::parseLines('R34E-BOOK 1')['lines'], ['name' => 'R34E Empfang', 'email' => 'r34e-de2@example.com',
         'country' => 'SK', 'street' => 'Dodacia 1', 'city' => 'Bratislava', 'zip' => '81101', 'company' => 'R34E GmbH', 'vat_id' => 'DE811907980',
-        'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'de', 'billing_different' => '1', 'billing_name' => 'R34E Buchhaltung',
+        'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'de', 'billing_different' => '1', 'billing_name' => 'R34E Buchhaltung',
         'billing_street' => 'Rechnungsweg 2', 'billing_city' => 'Berlin', 'billing_zip' => '10115', 'billing_country' => 'DE'], false);
     $r34eGoodsId = (int)($r34eGoods['order_id'] ?? 0);
     $r34eIds[] = $r34eGoodsId;
@@ -89,7 +89,7 @@ try {
     $r34eFresh();
     $r34eSk = ManualOrder::create(ManualOrder::parseLines('R34E-BOOK 1')['lines'], ['name' => 'R34E Příjemce', 'email' => 'r34e-sk@example.com',
         'country' => 'CZ', 'street' => 'Dodací 1', 'city' => 'Praha', 'zip' => '11000', 'company' => 'R34E s.r.o.', 'vat_id' => 'SK2020343434',
-        'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'sk'], false);
+        'pickup_point' => '9102', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'sk'], false);
     $r34eSkId = (int)($r34eSk['order_id'] ?? 0);
     $r34eIds[] = $r34eSkId;
     $r34eExpire();

@@ -316,7 +316,16 @@ final class Updater
             }
 
             if ($package->runsMigrations()) {
-                ($this->migrationRunner)();
+                // R65 (review round 25, low): the jobs the migrations queue (a file queue lives outside the database) are
+                // recorded with the snapshot, so a rollback of its database discards those still waiting. Was: a rolled
+                // back update left e.g. sales_daily_build queued for a schema without its tables.
+                $waiting = self::pendingJobs();
+                try {
+                    ($this->migrationRunner)();
+                } finally {
+                    $queued = $waiting !== null ? array_values(array_diff(self::pendingJobs() ?? [], $waiting)) : [];
+                    if ($queued !== []) $this->recordQueuedJobs((string)$snapshot['id'], $queued);
+                }
             }
 
             $state = [
@@ -1362,7 +1371,19 @@ final class Updater
         if ($isMysql && $numbering !== [] && class_exists('Db', false)) {
             $numberingRaised = self::tryRaiseNumbering(static fn(): PDO => Db::get(), $numbering); // reconnects after Db::reset()
         }
-        return ['snapshot' => $snapshotId, 'restored_files' => count($metadata['files']), 'numbering_raised' => $numberingRaised];
+        // R65: with the database the update migrated gone, so go the jobs its migrations queued that no worker took yet.
+        $queued = $database !== null ? array_values(array_filter((array)($metadata['queued_jobs'] ?? []), 'is_string')) : [];
+        $discarded = 0;
+        try {
+            if ($queued !== [] && class_exists('JobQueue')) {
+                $discarded = (int)PrivateOwner::run(static fn(): int => JobQueue::discardPending($queued));
+            }
+        } catch (Throwable $e) {
+            // The rollback itself completed; a job left queued fails in the worker and is reported there.
+            if (class_exists('Logger')) Logger::exception('update.rollback_discard_jobs_failed', $e);
+        }
+        return ['snapshot' => $snapshotId, 'restored_files' => count($metadata['files']), 'numbering_raised' => $numberingRaised,
+            'discarded_jobs' => $discarded];
     }
 
     private function verifiedSqliteSnapshot(string $snapshotDirectory, array $database): string
@@ -1632,6 +1653,28 @@ final class Updater
             throw new RuntimeException("Cannot atomically write JSON file: {$path}");
         }
         @chmod($path, 0640);
+    }
+
+    /** The file queue's waiting jobs (JobQueue::pendingFileNames()), or null: another backend, or none to read. */
+    private static function pendingJobs(): ?array
+    {
+        if (!class_exists('JobQueue')) return null;
+        try {
+            return PrivateOwner::run(static fn(): ?array => JobQueue::pendingFileNames());
+        } catch (Throwable $e) {
+            if (class_exists('Logger')) Logger::exception('update.pending_jobs_unreadable', $e);
+            return null;
+        }
+    }
+
+    /** R65: the jobs the update's migrations queued, in its snapshot, for the rollback of its database (restoreSnapshot()). */
+    private function recordQueuedJobs(string $id, array $names): void
+    {
+        $path = $this->snapshotDirectory($id) . DIRECTORY_SEPARATOR . 'snapshot.json';
+        $metadata = $this->readJson($path);
+        if (!$metadata) return;
+        $metadata['queued_jobs'] = $names;
+        $this->writeJsonAtomic($path, $metadata);
     }
 
     private function setSnapshotStatus(string $id, string $status, ?string $error = null, ?array $discardedWrites = null): void

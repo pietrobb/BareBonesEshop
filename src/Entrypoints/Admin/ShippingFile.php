@@ -33,8 +33,9 @@ function shippingFileMethods(): void {
     </div>
         <?php return; endif; ?>
         <p class="muted"><?= esc(I18n::format('admin.shipping.file_help', ['currency' => $fileCurrency])) ?></p>
+        <?php if (!($canEdit = AdminStoreScope::canEveryStore('shipping.manage', Bootstrap::stores(), $_SESSION))): ?><p class="muted" data-shipping-file-every-store><?= esc(I18n::t('admin.shipping.file_every_store')) ?></p><?php endif; ?>
         <?php foreach ($methods as $key => $zones): $first = $zones[0]; ?>
-        <form method="post" action="admin.php?p=shipping&amp;action=file_method_save" data-shipping-file-method="<?= esc($key) ?>">
+        <form method="post" action="admin.php?p=shipping&amp;action=file_method_save" data-shipping-file-method="<?= esc($key) ?>"><fieldset style="border:0;padding:0;margin:0;min-width:0"<?= $canEdit ? '' : ' disabled' ?>>
             <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
             <input type="hidden" name="method" value="<?= esc($key) ?>">
             <div class="table-scroll"><table>
@@ -52,7 +53,7 @@ function shippingFileMethods(): void {
                 <label style="margin-left:1rem"><?= esc(I18n::t('admin.shipping.days')) ?> <input name="delivery_days" value="<?= esc($first['delivery_days'] ?? '') ?>" maxlength="20" style="width:5rem"></label>
                 <button class="btn btn-sm btn-primary" style="margin-left:1rem"><?= esc(I18n::t('admin.btn.save')) ?></button>
                 <?php if (isset($settings[$key])): ?><button class="btn btn-sm" name="reset" value="1" style="margin-left:.5rem"><?= esc(I18n::t('admin.shipping.file_reset')) ?></button><?php endif; ?></p>
-        </form>
+        </fieldset></form>
         <?php endforeach; ?>
     </div>
     <?php
@@ -80,6 +81,8 @@ function shippingFileNotices(): void {
  */
 function handleShippingFileMethodSave(): void {
     Security::adminRequire('shipping.manage');
+    // R65 (review round 25, medium 5): the prices apply in every store, so shipping.manage in this store alone is not enough.
+    if (!AdminStoreScope::canEveryStore('shipping.manage', Bootstrap::stores(), $_SESSION)) { setFlash('err', I18n::t('admin.shipping.file_every_store')); header('Location: admin.php?p=shipping'); exit; }
     $key = Security::str($_POST['method'] ?? '');
     $all = DataOverrides::shippingMethods()['methods'] ?? [];
     $old = $all[$key] ?? null;

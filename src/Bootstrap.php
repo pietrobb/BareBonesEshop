@@ -225,7 +225,12 @@ class Bootstrap {
         }
 
         $pathNoPrefix = $uri ?? self::canonicalRequestPath();
-        foreach ($alternates as $p) {
+        // R65 (review round 25, medium 6): every public store's prefix, longest first, also of a store without an
+        // alternate of its own (a second store of one language and country). Was: only the alternates', so /at/ stayed
+        // in the path and its pages announced /de/at/, /en/at/ (404).
+        $prefixes = array_values(array_unique(array_map(static fn(array $store): string => (string)($store['url_prefix'] ?? ''), $public)));
+        usort($prefixes, static fn(string $a, string $b): int => strlen($b) <=> strlen($a));
+        foreach ($prefixes as $p) {
             if ($p !== '' && str_starts_with($pathNoPrefix, $p . '/')) {
                 $pathNoPrefix = substr($pathNoPrefix, strlen($p));
                 break;

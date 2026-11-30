@@ -166,12 +166,14 @@ class Shipping {
      * shipping.json ($edited, decoded) made them, over $file (shipping.json as shipped): a method the edit removed is off.
      * Zones the edit priced that $file lacks cannot be set in Admin → Shipping and are reported in 'warnings', as is a
      * changed currency or zone (countries are not set in Admin → Shipping either).
-     * @return array{methods: array<string, array<string, mixed>>, warnings: list<string>}
+     * 'errors' lists values that are not settings (importProblems()): nothing should be saved while there are any.
+     * @return array{methods: array<string, array<string, mixed>>, warnings: list<string>, errors: list<string>}
      */
     public static function importSettings(array $edited, array $file): array {
         $zones = self::editableZones($file);
         $methods = [];
         $warnings = [];
+        $errors = [];
         if (strtoupper((string)($edited['currency'] ?? 'EUR')) !== strtoupper((string)($file['currency'] ?? 'EUR'))) {
             $warnings[] = 'currency ' . strtoupper((string)($edited['currency'] ?? 'EUR')) . ' differs from shipping.json\'s ' . strtoupper((string)($file['currency'] ?? 'EUR')) . ': the amounts were imported as they are';
         }
@@ -196,6 +198,7 @@ class Shipping {
                 $methods[$key] = ['active' => false] + self::methodSettings($shipped, $zones);
                 continue;
             }
+            array_push($errors, ...self::importProblems($key, $own));
             $methods[$key] = self::methodSettings($own, $zones);
             $days = self::normalizeDeliveryDays($methods[$key]['delivery_days']);
             if ($days !== $methods[$key]['delivery_days']) {
@@ -210,7 +213,29 @@ class Shipping {
                 if (!in_array((string)$zone, $zones, true)) $warnings[] = "{$key}: the price for zone {$zone} is not imported (shipping.json has no such zone for these methods)";
             }
         }
-        return ['methods' => $methods, 'warnings' => $warnings];
+        return ['methods' => $methods, 'warnings' => $warnings, 'errors' => $errors];
+    }
+
+    /**
+     * R65 (review round 25, low): values of an edited method that methodSettings() would have turned into something else
+     * without a word: a negative or non-numeric price became 0 or "not served", 3.99 (euros, not cents) became 3 cents.
+     * @return list<string>
+     */
+    private static function importProblems(string $key, array $method): array {
+        $cents = static fn(mixed $v): bool => (is_int($v) && $v >= 0) || (is_string($v) && preg_match('/^\d+$/D', trim($v)) === 1);
+        $problems = [];
+        if (array_key_exists('active', $method) && !is_bool($method['active'])) $problems[] = "{$key}: active must be true or false";
+        if (($method['free_above'] ?? null) !== null && !$cents($method['free_above'])) {
+            $problems[] = "{$key}: free_above " . json_encode($method['free_above']) . ' is not an amount in cents (a whole number, 0 or more)';
+        }
+        if (array_key_exists('rates', $method) && !is_array($method['rates'])) $problems[] = "{$key}: rates must be an object of zones";
+        foreach (is_array($method['rates'] ?? null) ? $method['rates'] : [] as $zone => $rate) {
+            if ($rate === null) continue;
+            if (!is_array($rate) || !$cents($rate['base'] ?? null) || (($rate['per_kg'] ?? null) !== null && !$cents($rate['per_kg']))) {
+                $problems[] = "{$key}: the price for zone {$zone} (" . json_encode($rate) . ') needs base and per_kg in cents (whole numbers, 0 or more)';
+            }
+        }
+        return $problems;
     }
 
     /** A method is offered unless the merchant turned it off. */

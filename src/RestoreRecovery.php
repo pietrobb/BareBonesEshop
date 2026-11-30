@@ -71,7 +71,7 @@ final class RestoreRecovery
             $live = rtrim(str_replace('\\', '/', (string)($sources[$name] ?? '')), '/');
             if ($live === '') continue;
             foreach (self::asideCopies($recoveryDir, $name, true) as $copy) {
-                $absent = self::absentBelow($copy, $live);
+                $absent = self::absentBelow($copy, $live, $name === 'jobs');
                 if ($absent > 0) {
                     $missing[$name] = ['copy' => $copy, 'live' => $live, 'files' => $absent];
                     break;
@@ -81,8 +81,15 @@ final class RestoreRecovery
         return $missing;
     }
 
-    /** The regular files below $copy (not through links) that $live lacks, counted. */
-    private static function absentBelow(string $copy, string $live): int
+    /** JobQueue's file states: a job moves between them by name (pending -> processing -> completed or failed). */
+    private const JOB_STATES = ['pending', 'processing', 'completed', 'failed'];
+
+    /**
+     * The regular files below $copy (not through links) that $live lacks, counted.
+     * R65 (review round 25, low): of a jobs copy, a job the live queue has in any state counts as there. Was: a job moved
+     * in (or already run on this server) left pending/ once it ran, so backup.set_aside failed for good.
+     */
+    private static function absentBelow(string $copy, string $live, bool $jobs = false): int
     {
         $absent = 0;
         $pending = [''];
@@ -93,10 +100,19 @@ final class RestoreRecovery
                 $path = $copy . $relative . '/' . $entry;
                 if (is_link($path)) continue;
                 if (is_dir($path)) $pending[] = $relative . '/' . $entry;
-                elseif (is_file($path) && !file_exists($live . $relative . '/' . $entry)) $absent++;
+                elseif (is_file($path) && !file_exists($live . $relative . '/' . $entry)
+                    && !($jobs && self::jobQueued($live, $entry))) $absent++;
             }
         }
         return $absent;
+    }
+
+    private static function jobQueued(string $live, string $file): bool
+    {
+        foreach (self::JOB_STATES as $state) {
+            if (file_exists($live . '/' . $state . '/' . $file)) return true;
+        }
+        return false;
     }
 
     /**

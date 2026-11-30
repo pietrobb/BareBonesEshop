@@ -95,6 +95,9 @@ $p0Config = require AppConfig::path(dirname(TEST_CLI_DIR));
 $p0Config['app_url'] = "http://127.0.0.1:{$p0Port}";
 // Own limiter store: earlier scenarios already checked out from 127.0.0.1.
 $p0Config['private_cache_dir'] = $p0Root . '/private-cache';
+// R65: Packeta delivers only with its stored point feed (the suite's, TestHarness).
+@mkdir($p0Root . '/private-cache/packeta', 0700, true);
+foreach (glob(TEST_DATA_DIR . '/private/cache/packeta/branch-*.json') ?: [] as $p0Feed) copy($p0Feed, $p0Root . '/private-cache/packeta/' . basename($p0Feed));
 $p0SyntheticToken = 'p0-synthetic-smoke-token-0123456789abcdef';
 $p0Config['monitoring']['synthetic_token'] = $p0SyntheticToken;
 file_put_contents($p0AppRoot . '/config.php', '<?php return ' . var_export($p0Config, true) . ';');
@@ -147,7 +150,7 @@ $p0Http = static function (string $method, string $path, array $post, string &$s
 };
 $p0Form = static fn(string $email): array => [
     'csrf_token' => 'p0-csrf', 'checkout' => '1', 'name' => 'P0 Card Customer', 'email' => $email, 'phone' => '+421900000077',
-    'street' => 'Platobna 1', 'city' => 'Bratislava', 'zip' => '81101', 'country' => 'SK', 'shipping_method' => 'packeta', 'payment' => 'card',
+    'street' => 'Platobna 1', 'city' => 'Bratislava', 'zip' => '81101', 'country' => 'SK', 'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment' => 'card',
 ];
 try {
     $p0Sid = '';

@@ -247,7 +247,7 @@ class Setup
             $seller = (string)($stores['stores'][$storeId]['legal']['seller'] ?? '');
             $add('warn', 'stores.legal_identity.' . $storeId, "Store {$storeId} sets " . implode(', ', array_map(
                 static fn(string $field, array $values): string => $field . '=' . json_encode($values[0], JSON_UNESCAPED_UNICODE),
-                array_keys($ignored), $ignored)) . " in its legal block, but it invoices as store {$seller}: these fields are ignored and its documents carry {$seller}'s tax identity.",
+                array_keys($ignored), $ignored)) . " in its legal block, but it invoices as store {$seller}: these fields are ignored and its documents carry {$seller}'s identity (name, tax IDs, registered address, register entry).",
                 "Remove them from stores.{$storeId}.legal, or give the store a legal block of its own (no legal.seller) if it is a different company or VAT registration.");
         }
         // The shipped stores.json is an example: invoices, the imprint and transfer instructions would name its company.
@@ -261,6 +261,20 @@ class Setup
                 ? "Seller identity of store {$storeId} is set."
                 : "Store {$storeId}" . ($public ? '' : ' (not public)') . " still has example seller data: " . implode('; ', $problems),
                 "Enter the real company, address, IDs, IBAN and e-mail in Admin → Stores and seller (stores.json stores.{$storeId}.legal), or remove the store if you do not sell there.");
+        }
+        // R65 (review round 25, low): a country that is not an ISO 3166-1 code ("UK", "XX") matches no VAT rate, shipping
+        // zone or document country; Admin → Stores refuses it, a hand-edited stores.json is reported here.
+        foreach (is_array($stores) ? ($stores['stores'] ?? []) : [] as $storeId => $store) {
+            if (!is_array($store)) continue;
+            $bad = [];
+            foreach (['legal.country' => $store['legal']['country'] ?? '', 'country' => $store['country'] ?? ''] as $field => $value) {
+                $code = strtoupper(trim(is_string($value) ? $value : ''));
+                if ($code !== '' && !CountryCodes::isAssigned($code)) $bad[] = $field . '=' . json_encode($code);
+            }
+            if ($bad !== []) {
+                $add('fail', 'stores.country.' . $storeId, "Store {$storeId} sets a country that is not an ISO 3166-1 code: " . implode(', ', $bad) . '.',
+                    "Use the two-letter ISO code in stores.json stores.{$storeId} (the United Kingdom is GB, Greece GR), or Admin → Stores.");
+            }
         }
         // A store under a path the shop routes itself (/api, /product, …) would take those URLs over; it is never routed.
         foreach (is_array($stores) ? ($stores['stores'] ?? []) : [] as $storeId => $store) {
@@ -345,6 +359,7 @@ class Setup
             $add(...array_values(self::digitalFilesCheck($probe)));
             $add(...array_values(self::digitalBundlesCheck($probe)));
             $add(...array_values(self::refundCreditNotesCheck($probe)));
+            if (($feed = self::pickupFeedCheck($probe)) !== null) $add(...array_values($feed));
             $pricingFile = $root . '/pricing.json';
             $pricing = is_file($pricingFile) ? (array)json_decode((string)file_get_contents($pricingFile), true) : [];
             $add(...array_values(self::legacyPricingCheck($pricing)));
@@ -618,6 +633,24 @@ class Setup
             ? 'Every download has its file.'
             : count($missing) . ' download(s) have no active file and are not for sale (e.g. ' . implode(', ', array_slice($missing, 0, 5)) . ').',
             'action' => $missing === [] ? '' : 'Add the file for each SKU in Admin → Digital files (or untick Download on the variant).'];
+    }
+
+    /**
+     * R65 (review round 25, medium 9): an active Packeta method priced for a country whose pick-up point feed was never
+     * stored. Checkout refuses its deliveries there (no point can be chosen); null when no Packeta method is active.
+     * @return array{status: string, name: string, message: string, action: string}|null
+     */
+    public static function pickupFeedCheck(PDO $db): ?array {
+        if (!Db::tableExists('shipping_methods', $db) || !Db::tableExists('shipping_rates', $db)) return null;
+        $countries = $db->query("SELECT DISTINCT UPPER(r.country) FROM shipping_rates r JOIN shipping_methods m ON m.code = r.method_code AND m.store_id = r.store_id
+            WHERE m.carrier = 'packeta' AND m.active = 1 AND r.country IS NOT NULL AND r.country <> '' ORDER BY 1")->fetchAll(PDO::FETCH_COLUMN);
+        if ($countries === []) return null;
+        $packeta = Adapters::provider('shipping', 'packeta');
+        $missing = array_values(array_filter($countries, static fn($country): bool => method_exists($packeta, 'pickupPointsListed') && !$packeta->pickupPointsListed((string)$country)));
+        return ['status' => $missing === [] ? 'pass' : 'warn', 'name' => 'shipping.pickup_points', 'message' => $missing === []
+            ? 'Packeta has its pick-up points for ' . implode(', ', $countries) . '.'
+            : 'Packeta has no pick-up points for ' . implode(', ', $missing) . ': checkout refuses its deliveries there.',
+            'action' => $missing === [] ? '' : 'Set SHIP_PACKETA_API_KEY and run php cli/packeta-pickup-points.php ' . implode(' ', $missing) . ' 1–4 times a day from cron, or switch the Packeta method off.'];
     }
 
     /**
@@ -966,6 +999,9 @@ class Setup
         // BackupService uses it), the live database a killed SQLite restore moved aside and a MySQL scratch database.
         $recoveryDir = RestoreRecovery::directory($config, $root);
         $asideMissing = RestoreRecovery::missingLive($recoveryDir, BackupService::defaultFileSources($config, $root));
+        // R65 (review round 25, low): with gdpr_hash_salt configured no salt file is read, so a salt set aside stops nothing.
+        // Was: backup.set_aside failed on it.
+        if (trim((string)($config['gdpr_hash_salt'] ?? '')) !== '') unset($asideMissing['gdpr_salt']);
         $leftovers = BackupService::restoreLeftovers($recoveryDir,
             ($config['db_driver'] ?? 'sqlite') === 'mysql' ? '' : (string)($config['db_sqlite_path'] ?? ''));
         if ($leftovers !== []) {
@@ -999,7 +1035,8 @@ class Setup
                 . implode(', ', array_map(static fn(array $c): string => $c['copy'] . (isset($c['files']) ? ' (' . $c['files'] . ' file(s))' : '') . ' -> ' . $c['live'], $asideMissing))
                 . '. Until they are moved in: ' . implode('; ', array_intersect_key($impact, $asideMissing)) . '.',
                 'Check where the backup came from, then move each copy you recognise into place, readable by the web server user (mv <copy>'
-                . ' <live path>; a directory\'s files into the live directory, a job only if it has not run since), and delete'
+                . ' <live path>; a directory\'s files into the live directory, a job only if it has not run since), delete each copy'
+                . ' you do not move in (this check lists it until then), and delete'
                 . ' <live path>.pending if a restore left one. The shop does not start a new GDPR salt meanwhile: it would not match the restored records.');
         }
         $backupPath = $root . '/config/backup.json';

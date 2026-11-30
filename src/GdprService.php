@@ -68,7 +68,7 @@ class GdprService {
         'saved_for_later_items'        => ['columns' => ['customer_id'], 'erase' => 'delete', 'export' => 'saved_for_later'],
         'abandoned_carts'              => ['columns' => ['customer_email', 'cart_data'], 'erase' => 'delete', 'export' => 'abandoned_carts'],
         'back_in_stock_requests'       => ['columns' => ['email'], 'erase' => 'delete', 'export' => 'stock_notifications'],
-        'rma_requests'                 => ['columns' => ['customer_id', 'reason', 'admin_note'], 'erase' => 'scrub', 'export' => 'rma_requests'],
+        'rma_requests'                 => ['columns' => ['customer_id', 'reason', 'admin_note', 'refund_iban'], 'erase' => 'scrub', 'export' => 'rma_requests'],
         'rma_items'                    => ['columns' => ['name'], 'erase' => 'retain', 'export' => 'rma_requests', 'reason' => 'product lines of the retained RMA (credit-note trail)'],
         'return_receipts'              => ['columns' => ['note'], 'erase' => 'scrub', 'export' => 'rma_requests'],
         // Name, e-mail, items and receipt time prove the withdrawal statement (Directive 2011/83/EU art. 11a) and stay with the
@@ -990,7 +990,7 @@ class GdprService {
         $rmaScope = "store_id = :rma_store AND (customer_id = :rma_customer OR order_id IN (" . self::CUSTOMER_ORDERS . "))";
         $stmt = self::prepare($db, "UPDATE rma_requests SET reason = :marker,
                 admin_note = CASE WHEN admin_note IS NULL OR admin_note = '' THEN admin_note ELSE :note_marker END,
-                updated_at = " . Db::now() . "
+                " . (in_array('refund_iban', self::tableColumns($db, 'rma_requests'), true) ? 'refund_iban = NULL, ' : '') . "updated_at = " . Db::now() . "
             WHERE {$rmaScope}");
         $stmt->execute($ownership + [':marker' => $marker, ':note_marker' => $marker, ':rma_store' => $store, ':rma_customer' => $customerId]);
         $rows['rma_requests'] = $stmt->rowCount();

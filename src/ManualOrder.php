@@ -346,7 +346,7 @@ final class ManualOrder {
             $vat = CheckoutService::vatContext($country, $vatId, $shippingMethod, true, $vatIdStatus, $billingCountry, (string)($company['fields']['company'] ?? ''), $declared, $placedIp,
                 ($buyer['residence_decided'] ?? false) === true);
             if ($vat['residence_required']) return ['error' => 'checkout.error.residence_required', 'detail' => implode(' / ', $vat['residence_choices'])];
-            $company['fields'] = CheckoutService::withoutInvalidVatId($company['fields'], $vat['vat_id_status']);
+            $company['fields'] = CheckoutService::withoutInvalidVatId($company['fields'], $vat['vat_id_status'], $vat['seller_country']);
             $cart = Cart::enriched($vat['context']);
             $requested = [];
             foreach ($lines as $line) {

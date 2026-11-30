@@ -87,7 +87,7 @@ $pdo->prepare("INSERT INTO products (id, store_id, category_id, name, slug, sku,
 $pdo->prepare("INSERT INTO warehouse_stock (store_id, warehouse_id, sku, qty, reserved) VALUES ('default', ?, 'R15A-ITEM', 10, 0)")->execute([$r15aWarehouse]);
 $r15aOrder = (int)(ManualOrder::create(ManualOrder::parseLines('R15A-ITEM 2')['lines'], ['name' => 'R15 Buyer', 'email' => 'r15a-buyer@example.com',
     'phone' => '+421900333444', 'company' => 'Kniha s.r.o.', 'ico' => '12345678', 'street' => 'Hlavná 1', 'city' => 'Košice', 'zip' => '04001',
-    'country' => 'sk', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'sk'], false)['order_id'] ?? 0);
+    'country' => 'sk', 'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'sk'], false)['order_id'] ?? 0);
 assert_true($r15aOrder > 0, 'R15 API fixture: an order with a company buyer');
 $r15aDetail = $r15aCall('GET', "/orders/{$r15aOrder}")['body']['data'] ?? [];
 assert_equals([['sku' => 'R15A-ITEM', 'name' => 'R15A item', 'quantity' => 2, 'unit_price' => 1500, 'total' => 3000]],

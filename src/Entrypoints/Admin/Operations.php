@@ -2,6 +2,7 @@
 /** Import, cache, warehouse, feed, shipping and payment operations; the dashboard lives in Dashboard.php. */
 require_once __DIR__ . '/Dashboard.php';
 require_once __DIR__ . '/ShippingFile.php';
+require_once __DIR__ . '/WarehouseStock.php';
 
 function pageImport(): void {
     ?>
@@ -250,6 +251,7 @@ function pageWarehouse(): void {
             </table>
         <?php endif; ?>
     </div>
+    <?php renderWarehouseStock($w); ?>
     <?php endif; ?>
     <?php
 }

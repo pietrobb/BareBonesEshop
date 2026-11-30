@@ -37,7 +37,9 @@ final class SellerLegal {
      * payer would charge and invoice another VAT in one number series (a store with "vat_registered": false printed 0 %
      * "not a VAT payer" invoices under the seller's Czech VAT ID). identityOverrides() lists such fields for the doctor.
      */
-    public const IDENTITY_FIELDS = ['name', 'country', 'vat_registered', 'ico', 'dic', 'ic_dph'];
+    // R65 (review round 25, low): and its registered address and register entry, which belong to the same legal person.
+    // Was: a store sharing the seller printed another street or "zapísaná v OR ..." on the seller's invoices.
+    public const IDENTITY_FIELDS = ['name', 'country', 'vat_registered', 'ico', 'dic', 'ic_dph', 'street', 'zip', 'city', 'register_note'];
 
     /**
      * Legal details a store's documents print: its seller's, with the store's own fields over them (never the prefixes

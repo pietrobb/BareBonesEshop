@@ -146,6 +146,25 @@ class PacketaShipping implements ShippingLifecycleAdapter
         return array_map([self::class, 'pointView'], array_slice($points, 0, self::PICKUP_LIST_LIMIT));
     }
 
+    /**
+     * R65 (review round 25, medium 9): whether the country's point feed was ever stored (cli/packeta-pickup-points.php with
+     * SHIP_PACKETA_API_KEY). Without it no point can be chosen, so a Packeta delivery is refused rather than taken without
+     * a point (ShippingService::choosePickupPoint()).
+     */
+    public function pickupPointsListed(string $country): bool
+    {
+        return is_file($this->pointsFile($country));
+    }
+
+    /**
+     * R65 (review round 25, medium 9): Packeta delivers only to its branches (the label carries pickup_point_id; there is
+     * no home-delivery carrier here), so every Packeta rate needs a chosen point — with the feed stored as well as without.
+     */
+    public function pickupPointRequired(): bool
+    {
+        return true;
+    }
+
     /** Any point of the country's feed by id, also one that is not among the listed nearest ones. */
     public function pickupPoint(string $country, string $id): ?array
     {

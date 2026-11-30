@@ -196,6 +196,12 @@ if ($command === 'shipping-import') {
         exit(1);
     }
     $import = Shipping::importSettings($edited, Shipping::fileConfig());
+    // R65 (review round 25, low): values that are no setting are refused (was: saved as 0, "not served" or 3 cents).
+    if ($import['errors'] !== []) {
+        foreach ($import['errors'] as $error) fwrite(STDERR, "ERROR: {$error}\n");
+        fwrite(STDERR, "shipping-import: nothing imported; correct {$from} and run the command again\n");
+        exit(1);
+    }
     if (!DataOverrides::saveShippingMethods($import['methods'], $config)) { fwrite(STDERR, "shipping-import: the data directory is not writable\n"); exit(1); }
     foreach ($import['warnings'] as $warning) fwrite(STDERR, "WARNING: {$warning}\n");
     echo json_encode(['status' => 'imported', 'from' => $from, 'methods' => $import['methods'], 'warnings' => $import['warnings']], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";

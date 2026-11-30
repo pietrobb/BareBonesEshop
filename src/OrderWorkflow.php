@@ -329,9 +329,9 @@ class OrderWorkflow {
      */
     private static function handleDelivered(array $order): array {
         if (!self::isUnpaidCashOnDelivery($order)) return [];
-        PaymentService::transitionPayment((int)$order['id'], 'paid', 'cod.collected', (int)$order['total'],
+        $collected = PaymentService::transitionPayment((int)$order['id'], 'paid', 'cod.collected', (int)$order['total'],
             'cod_collected_' . (int)$order['id'], ['source' => 'delivery']);
-        return [];
+        return $collected ? FulfillmentDispatcher::dispatch('payment_settled', ['payment_status' => 'paid'] + $order) : [];
     }
 
     /**

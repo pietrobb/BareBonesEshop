@@ -449,6 +449,30 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
 - **Migration** `20261124120000_sales_daily_changes_by_day` (review round 23): adds the index
   `sales_daily_changes (store_id, created_at, id)` and drops `idx_sales_daily_changes_store`, which is no longer read.
   It only touches the table of pending daily-sales changes (seconds, even with a large backlog).
+- **Migration** `20261129120000_rma_refund_iban` (review round 25): adds `rma_requests.refund_iban`, the IBAN a
+  customer gives on the return form of an order paid by bank transfer or cash on delivery. It logs a daily-sales change
+  for every such order with a completed item refund, so the sales reports take that money off once the worker rebuilds
+  those days. **Returns of these orders now wait for their payout:** "Refunded" issues the credit note and the refund
+  shows as awaiting payout on the order page, with the customer's IBAN; send the money and confirm it there. Only then
+  is the customer e-mailed and the payment marked partially refunded or refunded.
+- **Migration** `20261129130000_cod_fee_once` (review round 25): the sample price lists charged cash on delivery twice,
+  the COD payment method's fee on top of the carrier's COD surcharge (1.20 € + 1.50 €, in the Czech store 39 + 35 Kč).
+  The method's seeded fee is set to 0 where it was never changed in Admin → Payments; a fee you saved stays.
+- **Every Packeta order needs a pick-up point (review round 25).** Packeta delivers only to its points, so its parcel
+  rate now requires one as its point rate does ("Choose a pick-up point"); before, an order without a point was taken
+  to the address. Without the country's stored point feed (no `SHIP_PACKETA_API_KEY` or no
+  `cli/packeta-pickup-points.php` cron) checkout no longer offers Packeta at all, a manual order cannot choose it, and
+  the doctor warns. Set up the feed before upgrading; for home delivery use another carrier.
+- **CSV exports (review round 25):** both start with a UTF-8 BOM. The products export adds `category`, `variant` and
+  `variant_of` (a variant row follows its product; the import skips variant rows, and an empty `category` cell keeps
+  the product's category). The orders export gives `created_at` in the store's time zone (was UTC) and adds
+  `invoice_number` and `vat_breakdown`. Scripts that read these files by column position should be checked.
+- **A store sharing a seller also shares its address and register entry (review round 25, low).** `street`, `zip`,
+  `city` and `register_note` in the `legal` block of a store with `legal.seller` are now ignored like its tax IDs, and
+  its documents print the seller's; `setup.php doctor` lists such fields. If that store is another company, give it a
+  `legal` block of its own. The doctor also fails a `country` or `legal.country` that is no ISO 3166-1 code (`UK`: use
+  `GB`). `setup.php shipping-import` refuses a file with a price that is not whole cents (3.99, -5, "fifty") or an
+  `active` that is not true or false, and imports nothing; before, such values were saved as 0, 3 cents or "not served".
 - **Check the orders of stores added in Admin → Stores (review round 23, high V1).** Up to this release a store added
   there (`"legal": {"seller": "default"}`) charged VAT, chose the `shipping.json` home zone and pre-selected the buyer's
   country as a Slovak seller. Its invoices named your real seller, but at the Slovak rate (a Czech or German shop's
@@ -498,6 +522,24 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
 
 ### Changes
 
+- **Stock per warehouse and a domestic IČ DPH VIES calls invalid (round 65).** The warehouse page in Admin → Warehouses
+  lists its stock rows (on hand, reserved, free; search by SKU or name) and moves free units of a SKU to another
+  warehouse, with a ledger entry each way. An IČ DPH of the seller's own state that VIES answers is invalid stays on a
+  domestic order (it changes no VAT there), marked as not verified in VIES, and the checkout says so; before, it was
+  dropped without a word. A foreign VAT ID VIES calls invalid is still left out.
+- **Smaller fixes (round 65, review round 25 lows).** Restore and GDPR: the doctor no longer fails `backup.set_aside`
+  for a GDPR salt set aside while `gdpr_hash_salt` is configured, nor for a set-aside job that the live queue holds in
+  any state; pruning old restore runs keeps the run holding a copy the shop still lacks (such as the only GDPR salt); the
+  default MySQL restore-scratch and update-probe database names keep a hash of a long database name (two shops sharing
+  its first 48 characters shared one); `[` in a Windows path is matched literally; a rollback discards the jobs the
+  update's migrations queued that no worker took yet. An order-number collision on SQLite is retried (it failed the
+  order). "Issue invoice" counts its three tries an hour per store. A failed checkout's log masks each word of a name
+  or address, names in capitals (`JÁN NOVÁK`) and the phone in its national or international form. Admin: customer
+  statuses translated, promotion categories by name with their parents, an unset worker or monitor cron says so on the
+  Dashboard. Slovak and Czech postcodes print as `811 06`; country pickers sort by name; the shipped e-mail links the
+  Packeta or GLS tracking page when the label saved only the number; a Czech IBAN also shows its domestic account
+  number (`19-2000145399/0800`) in the payment instructions; `cli/backup.php --help` prints its usage. The test suite
+  removes its `barebones-suite-data-*` directory also after a crash or a stop signal, and removes those of killed runs.
 - **Safe upgrades: staging copy, browser scenarios on the shop's own theme, Telegram alerts (round 64).** After
   add-to-cart `storefront.js` refreshes every cart link of the theme (was: only the first `.cart-badge`, so a theme
   with a desktop and a mobile cart link showed the new count only after a reload). Incident alerts go to Telegram as

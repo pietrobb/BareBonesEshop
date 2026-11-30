@@ -112,47 +112,33 @@ class Import {
         };
         $heartbeat();
         $startedAt = self::dbNow($db);
-        $db->beginTransaction();
         $lineNum = $sepLine ? 2 : 1; // header = line 1 (2 after a "sep=" line)
+        // R65 (review round 25, M2): the rows of a batch are read first, then imported in one transaction with their SKUs
+        // locked up front in checkout's order (Inventory::lockStockSkus()); one MySQL picked as a deadlock victim runs again
+        // in full (Db::retryDeadlocks()). Was: rows imported as read, each product locked before its stock; after a deadlock
+        // MariaDB had rolled the whole transaction back, so ROLLBACK TO SAVEPOINT failed (1305) and the import died.
+        $pending = [];
 
         while (($row = fgetcsv($handle, self::MAX_ROW_BYTES, $delimiter, '"', '')) !== false) {
             $lineNum++;
             // Commit in batches for performance (counting every row, so a run of bad rows heartbeats too)
             if (++$batch > $batchSize) {
-                $db->commit();
+                self::flushBatch($pending, $imported, $errors, $noDownload, $db, $productTypeOverride);
                 $heartbeat();
-                $db->beginTransaction();
                 $batch = 1;
             }
             if ($lineNum > self::MAX_ROWS + 1) {
+                self::flushBatch($pending, $imported, $errors, $noDownload, $db, $productTypeOverride);
                 $errors[] = 'CSV exceeds the 100000 row limit; earlier committed batches remain imported';
                 $limitExceeded = true;
                 break;
             }
-
-            if (count($row) !== count($header)) {
-                $errors[] = "Line {$lineNum}: column count mismatch";
-                continue;
-            }
-
-            $data = array_combine($header, array_map([self::class, 'csvCellDecode'], $row));
-
-            try {
-                $db->exec('SAVEPOINT row_import');
-                if ($productTypeOverride) $data['product_type'] = $productTypeOverride;
-                $rowType = self::importProduct($data, $db);
-                $db->exec('RELEASE SAVEPOINT row_import');
-                $imported++;
-                // R57 (review round 22, low): a downloadable product without its file is "sold out" until one is uploaded.
-                $rowSku = trim((string)($data['sku'] ?? ''));
-                if ($rowType === 'downloadable' && count($noDownload) < 50 && !VariantAvailability::hasDownload($rowSku)) $noDownload[] = $rowSku;
-            } catch (\Throwable $e) {
-                $db->exec('ROLLBACK TO SAVEPOINT row_import');
-                $errors[] = Str::clip("Line {$lineNum} (SKU: " . Str::clip((string)($data['sku'] ?? '?'), 64) . "): " . $e->getMessage());
-            }
+            $fields = count($row) === count($header) ? array_combine($header, array_map([self::class, 'csvCellDecode'], $row)) : null;
+            // R65: a variant row of the products export (variant_of = its product's SKU) is not a product; variants are edited in the product editor.
+            if ($fields !== null && trim((string)($fields['variant_of'] ?? '')) !== '') continue;
+            $pending[] = [$lineNum, $fields];
         }
-
-        if ($db->inTransaction()) $db->commit();
+        self::flushBatch($pending, $imported, $errors, $noDownload, $db, $productTypeOverride);
         fclose($handle);
 
         // Recount category products
@@ -169,6 +155,62 @@ class Import {
             'delimiter' => $delimiter,
             'no_download' => $noDownload, // downloadable SKUs imported without an active file (first 50)
         ];
+    }
+
+    /**
+     * Import the read rows of one batch in a transaction that runs again in full when MySQL picks it as a deadlock victim.
+     * @param list<array{0:int,1:?array}> $pending emptied
+     * @param list<string> $errors
+     * @param list<string> $noDownload
+     */
+    private static function flushBatch(array &$pending, int &$imported, array &$errors, array &$noDownload, PDO $db, ?string $productTypeOverride): void {
+        if ($pending === []) return;
+        $rows = $pending;
+        $room = 50 - count($noDownload);
+        [$batchImported, $batchErrors, $batchNoDownload] = Db::retryDeadlocks(
+            static fn(): array => self::importBatch($rows, $db, $productTypeOverride, $room), $db);
+        $imported += $batchImported;
+        array_push($errors, ...$batchErrors);
+        array_push($noDownload, ...$batchNoDownload);
+        $pending = [];
+    }
+
+    /**
+     * One batch of import() rows ([line, data], data null for a row of the wrong column count) in the open transaction.
+     * A row that fails rolls back to its savepoint and is reported; a deadlock ends the whole transaction and is thrown.
+     * @param list<array{0:int,1:?array}> $rows
+     * @return array{0:int,1:list<string>,2:list<string>} rows imported, errors, downloadable SKUs without a file
+     */
+    private static function importBatch(array $rows, PDO $db, ?string $productTypeOverride, int $noDownloadRoom): array {
+        $imported = 0;
+        $errors = [];
+        $noDownload = [];
+        $skus = [];
+        foreach ($rows as [, $data]) {
+            if ($data !== null && is_string($data['sku'] ?? null) && trim($data['sku']) !== '') $skus[] = trim($data['sku']);
+        }
+        Inventory::lockStockSkus($skus);
+        foreach ($rows as [$lineNum, $data]) {
+            if ($data === null) {
+                $errors[] = "Line {$lineNum}: column count mismatch";
+                continue;
+            }
+            try {
+                $db->exec('SAVEPOINT row_import');
+                if ($productTypeOverride) $data['product_type'] = $productTypeOverride;
+                $rowType = self::importProduct($data, $db);
+                $db->exec('RELEASE SAVEPOINT row_import');
+                $imported++;
+                // R57 (review round 22, low): a downloadable product without its file is "sold out" until one is uploaded.
+                $rowSku = trim((string)($data['sku'] ?? ''));
+                if ($rowType === 'downloadable' && count($noDownload) < $noDownloadRoom && !VariantAvailability::hasDownload($rowSku)) $noDownload[] = $rowSku;
+            } catch (\Throwable $e) {
+                if (Db::deadlocked($e)) throw $e; // the savepoint went with the transaction: Db::retryDeadlocks() runs the batch again
+                $db->exec('ROLLBACK TO SAVEPOINT row_import');
+                $errors[] = Str::clip("Line {$lineNum} (SKU: " . Str::clip((string)($data['sku'] ?? '?'), 64) . "): " . $e->getMessage());
+            }
+        }
+        return [$imported, $errors, $noDownload];
     }
 
     /**
@@ -355,7 +397,8 @@ class Import {
         $set = ['name' => $name];
         if ($has('slug')) $set['slug'] = trim((string)$data['slug']) ?: self::productSlug($name, (string)$existing['sku']);
         if ($has('product_type')) $set['product_type'] = self::productType($data['product_type']);
-        if ($has('category')) $set['category_id'] = self::ensureCategory(trim((string)$data['category']) ?: 'uncategorized', $db);
+        // R65: an empty category cell (the export of a product without one) keeps the product's category.
+        if ($has('category') && trim((string)$data['category']) !== '') $set['category_id'] = self::ensureCategory(trim((string)$data['category']) ?: 'uncategorized', $db);
         if ($has('price') && trim((string)$data['price']) !== '') $set['price'] = self::assertVariantFloor((int)$existing['id'], self::parsePriceToCents($data['price']));
         if ($has('compare_price')) $set['compare_price'] = !empty($data['compare_price']) ? self::parsePriceToCents($data['compare_price']) : null;
         if ($has('stock') && trim((string)$data['stock']) !== '') $set['stock'] = (int)$data['stock'];

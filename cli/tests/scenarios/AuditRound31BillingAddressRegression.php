@@ -199,7 +199,8 @@ try {
         [$l, $r, , $form] = $r31bDo('guest_refresh');
         // A parcel service, not collection at the shop: since R33 a shop pickup has no delivery address on documents.
         preg_match_all('~name="shipping_method" value="([^"]+)"~', $form, $r31bShips);
-        $r31bShip = [1 => array_values(array_filter($r31bShips[1], static fn(string $code): bool => !str_contains($code, 'pickup')))[0] ?? ($r31bShips[1][0] ?? '')];
+        // R65: a Packeta rate needs a pick-up point, so use a home-delivery parcel.
+        $r31bShip = [1 => array_values(array_filter($r31bShips[1], static fn(string $code): bool => !str_contains($code, 'pickup') && $code !== 'packeta'))[0] ?? ($r31bShips[1][0] ?? '')];
         preg_match('~name="payment" value="([^"]+)"(?: checked)?(?: data-online)?>~', $form, $r31bPay);
         assert_true($r['new_orders'] === [] && !empty($r31bShip[1]) && !empty($r31bPay[1]), "{$l}: shipping and payment are offered to SK for the fixture cart");
         $r31bExtra = json_encode(['shipping_method' => $r31bShip[1] ?? '', 'payment' => $r31bPay[1] ?? '']);
@@ -273,7 +274,7 @@ try {
         $r31bB = $r31bSurf['billed'] ?? [];
         $r31bS = $r31bSurf['same'] ?? [];
         $r31bHas = static fn(array $lines, string ...$parts): bool => array_diff($parts, $lines) === [];
-        assert_true($r31bHas($r31bB['address'] ?? [], 'R31B Billed', 'Doručovacia 1', '81101 Bratislava') && $r31bHas($r31bB['billing'] ?? [], 'R31B Firma s.r.o. účtáreň', 'Fakturačná 9', '11000 Praha')
+        assert_true($r31bHas($r31bB['address'] ?? [], 'R31B Billed', 'Doručovacia 1', '811 01 Bratislava') && $r31bHas($r31bB['billing'] ?? [], 'R31B Firma s.r.o. účtáreň', 'Fakturačná 9', '110 00 Praha')
             && ($r31bS['billing'] ?? null) === [], "{$l}: the account order detail shows the billing address only when it differs (" . json_encode([$r31bB['billing'] ?? null, $r31bS['billing'] ?? null]) . ')');
         assert_true(str_contains((string)($r31bB['mail'] ?? ''), '<h3>Doručovacia adresa</h3>') && str_contains((string)($r31bB['mail'] ?? ''), '<h3>Fakturačná adresa</h3>')
             && str_contains((string)($r31bB['mail'] ?? ''), 'Fakturačná 9<br>') && str_contains((string)($r31bS['mail'] ?? ''), 'Doručovacia 1<br>')

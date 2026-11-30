@@ -200,7 +200,7 @@ $architectureBudgets = [
     'src/Entrypoints/Admin/ImageOrder.php' => ['lines' => 55, 'functions' => 1, 'max_function_lines' => 45, 'coupling' => 2],
     // +1 coupling R10 UX6: statuses in the admin's language (OrderStatusLabels).
     // +10 lines R15: the GDPR page shows a guest's erasure (date, retained orders) and the erasure flash says what went and what stays.
-    'src/Entrypoints/Admin/Customers.php' => ['lines' => 340, 'functions' => 6, 'max_function_lines' => 133, 'coupling' => 9],
+    'src/Entrypoints/Admin/Customers.php' => ['lines' => 340, 'functions' => 6, 'max_function_lines' => 133, 'coupling' => 10],
     'src/Entrypoints/Admin/EmailTemplates.php' => ['lines' => 135, 'functions' => 7, 'max_function_lines' => 46, 'coupling' => 3],
     // R23 UX: SMTP settings form (MailSettings) and test e-mail.
     'src/Entrypoints/Admin/MailDelivery.php' => ['lines' => 138, 'functions' => 3, 'max_function_lines' => 69, 'coupling' => 6],
@@ -218,11 +218,13 @@ $architectureBudgets = [
     // +1 function R55 UX: the CSV import templates are downloaded from the import page (handleImportTemplate).
     // +1 function R57: shippingFileMethods() lists the shipping.json methods on the shipping page (R58: moved to ShippingFile.php).
     // +3 lines, +1 function R61: a rate keeps its delivery days saved before R60, a refused name says it shows nothing (methodSaveError).
-    'src/Entrypoints/Admin/Operations.php' => ['lines' => 763, 'functions' => 39, 'max_function_lines' => 74, 'coupling' => 23],
+    // +2 lines R65: the warehouse page shows its stock and moves it to another warehouse (WarehouseStock.php).
+    'src/Entrypoints/Admin/Operations.php' => ['lines' => 765, 'functions' => 39, 'max_function_lines' => 74, 'coupling' => 23],
     // R58: Standard/Express of shipping.json switched and priced on the shipping page (settings in the data directory).
     // +5 lines R60: the page saves full Standard/Express settings and "Restore defaults" names the shipping.json values.
     // +15 lines, +1 function R62: the doctor's shipping "Fix" explains the edited file and unreadable settings in every store (shippingFileNotices).
-    'src/Entrypoints/Admin/ShippingFile.php' => ['lines' => 140, 'functions' => 4, 'max_function_lines' => 50, 'coupling' => 7],
+    // +3 lines, +2 coupling R65: Standard/Express prices apply in every store — saved only with shipping.manage in all of them.
+    'src/Entrypoints/Admin/ShippingFile.php' => ['lines' => 143, 'functions' => 4, 'max_function_lines' => 50, 'coupling' => 9],
     // Admin UI refresh: the dashboard moved out of Operations.php (tiles, 14-day revenue, health, checklist, incidents, monitoring).
     'src/Entrypoints/Admin/Dashboard.php' => ['lines' => 240, 'functions' => 11, 'max_function_lines' => 50, 'coupling' => 14],
     // +1 coupling: BankTransferInstructions owns the variable symbol a bank transfer is matched by (A13.6).
@@ -256,6 +258,11 @@ $architectureBudgets = [
     // +1 line R11: ?shipment= prints the delivery note of one parcel.
     // +1 coupling R48: the audit entry of a sent payment link stores the masked e-mail (AuditLogLabels::maskEmail).
     'src/Entrypoints/Admin/OrderOperations.php' => ['lines' => 91, 'functions' => 5, 'max_function_lines' => 32, 'coupling' => 11],
+    // R65: the order's downloads card and "Deliver e-book" by hand (moved out of Orders.php, which is at its budget).
+    'src/Entrypoints/Admin/OrderDigital.php' => ['lines' => 52, 'functions' => 2, 'max_function_lines' => 34, 'coupling' => 4],
+    'src/Entrypoints/Admin/RefundPayout.php' => ['lines' => 64, 'functions' => 3, 'max_function_lines' => 33, 'coupling' => 5],
+    // R65: a warehouse's stock rows and moving free units to another warehouse (review round 25, medium 9).
+    'src/Entrypoints/Admin/WarehouseStock.php' => ['lines' => 81, 'functions' => 2, 'max_function_lines' => 49, 'coupling' => 5],
     // +1 coupling R50: Promotions lists the pricing.json cart rules that apply in checkout (Pricing::activeCartRules).
     // +1 coupling R50 (setup): the promotion and price-list forms name and post their target store (AdminStoreScope::targetField).
     'src/Entrypoints/Admin/PricingRules.php' => ['lines' => 235, 'functions' => 7, 'max_function_lines' => 115, 'coupling' => 7],
@@ -265,7 +272,8 @@ $architectureBudgets = [
     // R8 complaints list and the written decision; the transitions live in Complaints.
     'src/Entrypoints/Admin/Complaints.php' => ['lines' => 70, 'functions' => 2, 'max_function_lines' => 55, 'coupling' => 4],
     // +1 line R58: shipping:file_method_save.
-    'src/Entrypoints/Admin/Request.php' => ['lines' => 91, 'functions' => 1, 'max_function_lines' => 9, 'coupling' => 2],
+    // +1 line R65: warehouse:stock_transfer.
+    'src/Entrypoints/Admin/Request.php' => ['lines' => 92, 'functions' => 1, 'max_function_lines' => 9, 'coupling' => 2],
     // +1 function, +1 coupling: adminCodeLabel shows stored codes (product/page status, attribute type) in the admin language (A15.5).
     // +lines: windowed pagination (first, last and a window around the current page) instead of one link per page.
     // +5 lines R21: a flash message lists its details (the rows an import or feed sync refused, and why).
@@ -291,7 +299,8 @@ $architectureBudgets = [
     // +10 lines R19 medium: on a partly shipped order each withdrawn line says whether it already left or must not ship.
     // +2 lines, +1 coupling (ShippingService) R19 low: the carrier field starts with the carrier the customer chose.
     // +16 lines R20: a withdrawn line shipped in part (1 of 3) has its own state and text.
-    'src/Entrypoints/Admin/Shipments.php' => ['lines' => 315, 'functions' => 11, 'max_function_lines' => 107, 'coupling' => 13],
+    // +2 lines R65 (review round 25, M2): a shipment change MySQL picked as a deadlock victim runs again (Db::retryDeadlocks()).
+    'src/Entrypoints/Admin/Shipments.php' => ['lines' => 317, 'functions' => 11, 'max_function_lines' => 107, 'coupling' => 13],
     // R11 H9: carrier label per parcel (create, COD amount from the order, carriers whose API is not connected) and the
     // cash on delivery of every parcel, shown also when no carrier API is connected.
     // +14 lines, +1 function R15: only the carrier the customer chose is offered (adminOrderLabelCarriers).
@@ -318,7 +327,7 @@ $architectureBudgets = [
     // +1 coupling: Str::normalizeEmail is the one e-mail normalisation shared with Customers and Pricing.
     // +2 coupling: DigitalDelivery issues the downloads page's links; StoreContext limits the profile languages to the store's.
     // +8 lines, +1 coupling R10 UX3: the order detail's "Pay" button starts a payment for the unpaid order (PaymentLink).
-    /* R14 #1: the verification link verifies only with the account's sign-in (+6); R17: registering a taken address reads like a new account (+7); R18: no sign-in before the e-mail is verified, even timing (+10, +1 coupling); R54: a verification mail only logged says so (+1); R64: StorefrontCrashGuard (+1) */ 'src/Entrypoints/Storefront/Account.php' => ['lines' => 483, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 18],
+    /* R14 #1: the verification link verifies only with the account's sign-in (+6); R17: registering a taken address reads like a new account (+7); R18: no sign-in before the e-mail is verified, even timing (+10, +1 coupling); R54: a verification mail only logged says so (+1); R64: StorefrontCrashGuard (+1); R65: the return form's IBAN (+1) */ 'src/Entrypoints/Storefront/Account.php' => ['lines' => 484, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 18],
     // +2 lines: round-4 merge (canonical category links + trailing-slash/past-last-page 404).
     'src/Entrypoints/Storefront/CatalogPages.php' => ['lines' => 137, 'functions' => 10, 'max_function_lines' => 60, /* category page: bounded spec/subcat filter parsing; +1 coupling R8: legal pages render through ConsumerNotice, shared with the confirmation attachment */ 'coupling' => 9],
     // +2 functions: pending-payment page and the gateway cancel page (P0 2026-10-13 checkout redirect).

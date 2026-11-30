@@ -31,6 +31,12 @@ class FulfillmentDispatcher {
                 ['digital_fulfill', ['order_id' => $orderId], 2],
                 ['merchant_notify', ['order_id' => $orderId, 'event' => 'paid'], 6],
             ],
+            // R65 (review round 25, high 1): money that comes after the goods (cash on delivery collected, an invoice
+            // paid after shipping) pays an order that cannot move to 'paid' any more: its e-book is delivered now.
+            // digital_fulfill is idempotent (an entitlement already delivered is not granted or mailed again).
+            'payment_settled' => [
+                ['digital_fulfill', ['order_id' => $orderId], 2],
+            ],
             'refunded', 'disputed', 'cancelled' => [
                 ['digital_revoke', ['order_id' => $orderId, 'reason' => $event], 1],
             ],

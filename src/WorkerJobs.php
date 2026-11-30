@@ -86,7 +86,8 @@ final class WorkerJobs
                     // Shipped by the merchant's own delivery ("Create and ship" without a carrier): the e-mail names none.
                     'without_carrier'=> $carrier === '',
                     'tracking_number'=> (string)($tracking['tracking_number'] ?? '') ?: ($parcelId === null ? (string)($order['tracking_number'] ?? '') : ''),
-                    'tracking_url'   => (string)($tracking['tracking_url'] ?? ''),
+                    'tracking_url'   => trim((string)($tracking['tracking_url'] ?? '')) ?: Fulfillment::trackingUrl((string)($tracking['carrier'] ?? '') ?: (string)($order['carrier'] ?? ''),
+                        (string)($tracking['tracking_number'] ?? '') ?: ($parcelId === null ? (string)($order['tracking_number'] ?? '') : ''), null, $locale),
                 ]);
                 if ($template === 'order_confirmation') $vars = array_merge($vars, BankTransferInstructions::mailVars($order), ConsumerNotice::mailVars($order), OrderAddress::mailVars($order, $locale));
                 if ($template === 'refund_issued') {

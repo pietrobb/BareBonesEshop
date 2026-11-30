@@ -9,6 +9,31 @@ require_once __DIR__ . '/ServerProcess.php';
 // its own copy of the shipped stores.example.json there instead (and never writes into the installed shop's data).
 define('TEST_DATA_DIR', sys_get_temp_dir() . '/' . AppConfig::SUITE_DIR_PREFIX . getmypid() . '-' . bin2hex(random_bytes(4)));
 mkdir(TEST_DATA_DIR, 0700, true);
+// R65 (review 25, low): the directory (~135 MB per run) is removed when the run ends, also after an abort or a fatal
+// error; registered from a shutdown function so it runs after every other one (servers stopped, scenarios done).
+// Only by the process that created it: a forked child shares the definition but not the ownership. A shutdown
+// function that exits stops the later ones, so cli/TestSuite.php's abort report calls it before exiting.
+define('TEST_DATA_OWNER', getmypid());
+function suite_remove_data_dir(): void {
+    if (getmypid() === TEST_DATA_OWNER && is_dir(TEST_DATA_DIR)) FileSystem::removeTree(TEST_DATA_DIR);
+}
+register_shutdown_function(static fn() => register_shutdown_function('suite_remove_data_dir'));
+// R65 (capability review): a run ended by a signal (`timeout`, Ctrl-C, a cancelled CI job) ran no shutdown function and
+// left its directory; the signal now ends the run with exit(128 + signal), so the cleanup above runs.
+if (function_exists('pcntl_async_signals')) {
+    pcntl_async_signals(true);
+    foreach ([SIGTERM, SIGINT, SIGHUP] as $suiteSignal) pcntl_signal($suiteSignal, static function (int $signal): void { exit(128 + $signal); });
+} elseif (function_exists('sapi_windows_set_ctrl_handler') && PHP_SAPI === 'cli') {
+    sapi_windows_set_ctrl_handler(static function (int $event): void { exit(130); });
+}
+// A run killed outright (SIGKILL, out of memory) cleans nothing: the next run removes the directories whose process is gone.
+if (function_exists('posix_kill')) {
+    foreach (glob(sys_get_temp_dir() . '/' . AppConfig::SUITE_DIR_PREFIX . '*', GLOB_ONLYDIR) ?: [] as $suiteStale) {
+        if (preg_match('/^' . preg_quote(AppConfig::SUITE_DIR_PREFIX, '/') . '(\d+)-[0-9a-f]{8}$/', basename($suiteStale), $m) !== 1) continue;
+        if ((int)$m[1] === getmypid() || @posix_kill((int)$m[1], 0) || posix_get_last_error() !== 3) continue; // alive, or EPERM: not ours to judge
+        FileSystem::removeTree($suiteStale);
+    }
+}
 copy(dirname(TEST_CLI_DIR) . '/' . DataOverrides::STORES_EXAMPLE, TEST_DATA_DIR . '/stores.json');
 DataOverrides::isolateSuiteForTesting(TEST_DATA_DIR);
 // R17: the suite and every process it starts read this copy of config.php (AppConfig::path), with the developer's
@@ -23,6 +48,14 @@ DataOverrides::isolateSuiteForTesting(TEST_DATA_DIR);
     mkdir(TEST_DATA_DIR . '/private/db', 0700, true);
     file_put_contents(TEST_DATA_DIR . '/' . AppConfig::SUITE_FILE,
         '<?php return ' . var_export(AppConfig::suiteConfigForTesting(is_array($developer) ? $developer : [], $example, TEST_DATA_DIR . '/private'), true) . ";\n");
+    // R65: a Packeta point feed as cli/packeta-pickup-points.php stores it (private_cache_dir/packeta). Without one Packeta
+    // offers no point and its deliveries are refused (ShippingService::pickupOptions()); a scenario about that uses its own.
+    mkdir(TEST_DATA_DIR . '/private/cache/packeta', 0700, true);
+    foreach (['SK' => ['9101', '81101', 'Bratislava'], 'CZ' => ['9102', '11000', 'Praha'], 'HU' => ['9103', '1051', 'Budapest'], 'PL' => ['9104', '00-950', 'Warszawa']] as $country => [$id, $zip, $city]) {
+        file_put_contents(TEST_DATA_DIR . '/private/cache/packeta/branch-' . $country . '.json', json_encode([
+            ['id' => $id, 'name' => "Suite Packeta {$city}", 'street' => 'Suite 1', 'city' => $city, 'zip' => $zip],
+        ]));
+    }
 })();
 
 function entrypointSource(string $entrypoint): string {

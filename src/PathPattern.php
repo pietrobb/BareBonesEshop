@@ -8,10 +8,14 @@ declare(strict_types=1);
  */
 final class PathPattern
 {
-    /** $literal escaped for glob() (no GLOB_NOESCAPE). Windows has no glob escape; its paths cannot hold * or ?. */
-    public static function quote(string $literal): string
+    /**
+     * $literal escaped for glob() (no GLOB_NOESCAPE, no GLOB_BRACE). Windows has no glob escape (\ separates directories)
+     * and its paths cannot hold * or ?; a [ is matched literally as the class [[] (] alone and braces already are).
+     * R65 (review round 25, low): was returned as it was there, so C:\x\shop[1]\db still matched C:\x\shop1\db.
+     */
+    public static function quote(string $literal, ?bool $windows = null): string
     {
-        if (DIRECTORY_SEPARATOR === '\\') return $literal;
+        if ($windows ?? DIRECTORY_SEPARATOR === '\\') return str_replace('[', '[[]', $literal);
         return (string)preg_replace('/[\\\\*?\[\]{}]/', '\\\\$0', $literal);
     }
 }

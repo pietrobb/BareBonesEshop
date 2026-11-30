@@ -25,7 +25,7 @@ register_shutdown_function(static function (): void {
     $last = error_get_last();
     fwrite(STDERR, "\nTEST SUITE ABORTED before the results summary (exit or fatal error)"
         . ($last ? "; last PHP error (may be unrelated): " . $last['message'] . ' at ' . $last['file'] . ':' . $last['line'] : '') . "\n");
-    exit(1);
+    suite_remove_data_dir(); exit(1); // exit() skips the shutdown functions still queued, so the data directory goes first
 });
 
 echo "========================================\nBareBones Shop — Test Suite\n========================================\n\n";

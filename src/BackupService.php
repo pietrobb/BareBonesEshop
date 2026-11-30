@@ -89,12 +89,12 @@ class BackupService
                     (string)($appCfg['db_password'] ?? ''),
                     (string)($appCfg['db_charset'] ?? 'utf8mb4'),
                     // dumpTo()/restoreBackupDump() never touch the probe schema; the constructor only validates its name.
-                    trim((string)($appCfg['update_mysql_probe_database'] ?? '')) ?: substr((string)($appCfg['db_name'] ?? ''), 0, 51) . '_update_probe',
+                    trim((string)($appCfg['update_mysql_probe_database'] ?? '')) ?: self::derivedDatabaseName((string)($appCfg['db_name'] ?? ''), '_update_probe'),
                     self::mysqlBinary((string)($appCfg['update_mysql_dump_binary'] ?? 'mysqldump'), 'mysqldump', 'mariadb-dump'),
                     self::mysqlBinary((string)($appCfg['update_mysql_client_binary'] ?? 'mysql'), 'mysql', 'mariadb')
                 );
                 self::$mysqlScratchDatabase = trim((string)($appCfg['backup_mysql_restore_scratch_database'] ?? ''))
-                    ?: substr((string)($appCfg['db_name'] ?? ''), 0, 48) . '_restore_scratch';
+                    ?: self::derivedDatabaseName((string)($appCfg['db_name'] ?? ''), '_restore_scratch');
                 self::$mysqlDumper = static fn(string $dumpPath): array => self::mysqlDatabase()->dumpTo($dumpPath);
             }
         }
@@ -156,6 +156,17 @@ class BackupService
     public static function useMysqlDumper(?Closure $dumper): void
     {
         self::$mysqlDumper = $dumper;
+    }
+
+    /**
+     * The default name of a database kept next to $database (its restore scratch, its update probe): $database.$suffix,
+     * within MySQL's 64 characters. R65 (review round 25, low): a name too long keeps a hash of the whole name. Was: cut to
+     * its first 48 (51) characters, so two shops whose databases shared them restored through the same scratch database.
+     */
+    public static function derivedDatabaseName(string $database, string $suffix): string
+    {
+        if (strlen($database) + strlen($suffix) <= 64) return $database . $suffix;
+        return substr($database, 0, 64 - strlen($suffix) - 9) . '_' . substr(hash('sha256', $database), 0, 8) . $suffix;
     }
 
     /** MySQL dump + verified restore through $database; restores go through $scratchDatabase first. */
@@ -1537,10 +1548,11 @@ class BackupService
      * extracted into a private staging directory by a strict tar reader that accepts only regular
      * files and directories with relative paths (no absolute paths, '..', links or devices). A live
      * file whose content differs from the backup is never overwritten silently: nothing is written
-     * unless force => true (cli/restore.php --force). Files absent from the backup are kept. Scripts and dotfiles of
+     * unless force => true (cli/restore.php --force); a differing invoice PDF or download stays even then (KEEP_LIVE_SOURCES).
+     * Files absent from the backup are kept. Scripts and dotfiles of
      * themes/ and uploads/ go to the private recovery directory, never into the web root.
      *
-     * Returns ['archive', 'written', 'unchanged', 'overwritten', 'set_aside', 'quarantined' => entries, 'skipped_sources' => names,
+     * Returns ['archive', 'written', 'unchanged', 'overwritten', 'set_aside', 'quarantined', 'kept_live' => entries, 'skipped_sources' => names,
      * 'aside_dir' => this restore's directory of the copies set aside or quarantined (null: none),
      * 'destinations' => entry => ['aside' => the copy, 'live' => where the shop reads it] of each file set aside or quarantined].
      */
@@ -1587,6 +1599,7 @@ class BackupService
             $unchanged = 0;
             $setAside = [];
             $quarantined = [];
+            $keptLive = [];
             $destinations = [];
             foreach ($entries as $entry) {
                 [$name, $rest] = explode('/', $entry, 2) + [1 => ''];
@@ -1605,7 +1618,7 @@ class BackupService
                 }
                 $source = $stagingDir . '/' . $entry;
                 $liveTarget = $target;
-                $isAside = $isQuarantined = false;
+                $isAside = $isQuarantined = $isKept = false;
                 // R53: a script or a per-directory server config (.htaccess, .user.ini) never goes into a directory the web
                 // server serves, not even a missing one: a forged backup's themes/default/assets/shell.php ran after --files-only.
                 // R55 (review round 20, low): uploads hold images and documents; a script, page or SVG of a forged backup (a
@@ -1635,6 +1648,11 @@ class BackupService
                         $base = $asideDir;
                         $isAside = true;
                     }
+                } elseif (in_array($name, self::KEEP_LIVE_SOURCES, true) && is_file($target) && !is_link($target)
+                    && !hash_equals((string)hash_file('sha256', $source), (string)hash_file('sha256', $target))) {
+                    $asideDir = $asideRun ??= self::createAsideRun();
+                    [$target, $base] = [$asideDir . '/' . $name . '/' . $rest, $asideDir];
+                    $isAside = $isKept = true;
                 }
                 if (isset($targets[$target])) {
                     $refused[] = "{$entry} (same target as {$targets[$target]})";
@@ -1683,6 +1701,7 @@ class BackupService
                 if ($isAside) $destinations[$entry] = ['aside' => $target, 'live' => $liveTarget];
                 if ($isAside && $name === 'gdpr_salt' && !file_exists($liveTarget) && !is_link($liveTarget)) $saltPending = [$entry, $liveTarget, $target];
                 if ($isQuarantined) $quarantined[] = $entry;
+                elseif ($isKept) $keptLive[] = $entry;
                 elseif ($isAside) $setAside[] = $entry;
             }
             if ($refused !== []) {
@@ -1721,7 +1740,8 @@ class BackupService
             self::log("RESTORE FILES OK src={$archivePath} written=" . count($written) . " unchanged={$unchanged} overwritten=" . count($overwritten)
                 . ($skippedSources !== [] ? ' skipped_sources=' . implode(',', array_keys($skippedSources)) : '')
                 . ($setAside !== [] ? ' set_aside=' . count($setAside) : '')
-                . ($quarantined !== [] ? ' quarantined=' . count($quarantined) : ''));
+                . ($quarantined !== [] ? ' quarantined=' . count($quarantined) : '')
+                . ($keptLive !== [] ? ' kept_live=' . count($keptLive) : ''));
             return [
                 'archive'         => $archivePath,
                 'written'         => count($written),
@@ -1729,8 +1749,9 @@ class BackupService
                 'overwritten'     => $overwritten,
                 'set_aside'       => $setAside,
                 'quarantined'     => $quarantined,
+                'kept_live'       => $keptLive,
                 'skipped_sources' => array_keys($skippedSources),
-                'aside_dir'       => $setAside !== [] || $quarantined !== [] ? $asideRun : null,
+                'aside_dir'       => $setAside !== [] || $quarantined !== [] || $keptLive !== [] ? $asideRun : null,
                 'destinations'    => $destinations,
             ];
         } finally {
@@ -1993,6 +2014,13 @@ class BackupService
      */
     private const ASIDE_SOURCES = ['config', 'themes', 'jobs', 'mail', 'stores', 'shipping', 'gdpr_salt', 'legal'];
 
+    /**
+     * R65 (review round 25, medium 7): sources whose live file is the record a customer or the tax office already got:
+     * a differing one stays, also with --force, and the backup's goes aside; a missing one is restored (a lost PDF).
+     * Was: --force wrote a forged backup's e-book over the paid download and its PDFs over the issued invoices.
+     */
+    private const KEEP_LIVE_SOURCES = ['invoices', 'downloads'];
+
     /** The default sources that are one file (defaultFileSources()); the others are directories. */
     private const FILE_SOURCES = ['gdpr_salt', 'stores', 'mail', 'shipping', 'config'];
     private const DIRECTORY_SOURCES = ['invoices', 'uploads', 'legal', 'downloads', 'jobs', 'themes'];
@@ -2111,9 +2139,23 @@ class BackupService
             if ($stat !== false && ($stat['mode'] & 0170000) === 0040000) $runs[] = $entry;
         }
         rsort($runs, SORT_STRING);
+        // R65 (review round 25, low): never the run holding the copy the live shop still lacks (the newest one of a missing
+        // GDPR salt, stores.json, ..., or the one named in <gdpr_salt>.pending). Was: once old enough it went with the
+        // others, though it could be the only copy of the salt the pseudonymised data depends on.
+        $needed = [];
+        foreach (RestoreRecovery::missingLive(dirname($root), self::$fileSources) as $missing) $needed[] = basename(dirname($missing['copy']));
+        $saltLive = (string)(self::$fileSources['gdpr_salt'] ?? '');
+        $saltCopy = $saltLive !== '' ? RestoreRecovery::pendingCopy($saltLive) : null;
+        if ($saltCopy !== null && dirname(dirname(str_replace('\\', '/', $saltCopy))) === str_replace('\\', '/', $root)) {
+            $needed[] = basename(dirname($saltCopy));
+        }
         foreach (array_slice(array_values(array_diff($runs, [basename($current)])), self::ASIDE_RUNS_KEPT - 1) as $old) {
             $made = DateTimeImmutable::createFromFormat('!Ymd-His', substr($old, 0, 15), new DateTimeZone('UTC'));
             if ($made !== false && $made->getTimestamp() > time() - self::ASIDE_RUNS_MIN_AGE) continue;
+            if (in_array($old, $needed, true)) {
+                self::log("Restore: kept {$root}/{$old}, older than the restores kept: it holds a copy the shop still lacks");
+                continue;
+            }
             self::removeTree($root . '/' . $old);
             self::log("Restore: removed the copies set aside by an older restore, {$root}/{$old}");
         }

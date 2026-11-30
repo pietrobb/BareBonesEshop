@@ -85,6 +85,26 @@ class ShippingService
         return $countries;
     }
 
+    /**
+     * R65 (review round 25, low UX): code => name sorted by name for a country picker (the checkout listed them by ISO
+     * code: Österreich first, Česko between CH and DE). Accents sort with their letter (Č after C, Ö with O).
+     * @param array<string,string> $countries
+     * @return array<string,string>
+     */
+    public static function sortedByName(array $countries, ?string $locale = null): array
+    {
+        $collator = class_exists(\Collator::class) ? new \Collator($locale ?? I18n::locale()) : null;
+        $key = static function (string $name): string {
+            $plain = class_exists(\Normalizer::class) ? (string)preg_replace('/\p{Mn}+/u', '', (string)\Normalizer::normalize($name, \Normalizer::FORM_D)) : $name;
+            return mb_strtolower($plain, 'UTF-8');
+        };
+        uksort($countries, static function (string $a, string $b) use ($countries, $collator, $key): int {
+            $order = $collator !== null ? (int)$collator->compare($countries[$a], $countries[$b]) : strcmp($key($countries[$a]), $key($countries[$b]));
+            return $order !== 0 ? $order : strcmp($a, $b);
+        });
+        return $countries;
+    }
+
     /** A country's name in its own language ("Slovensko"); an unlisted code stays the code. */
     public static function countryName(string $code): string
     {
@@ -139,7 +159,7 @@ class ShippingService
                 // R18: the shipping.json delivery methods stay orderable next to the store's own rates.
                 $dbCodes = array_map(static fn(array $r): string => (string)($r['method_code'] ?? ''), $dbRates);
                 $legacy = self::legacyRates($country, $weightG, $subtotal, strtoupper($currency ?? StoreContext::current()->currency()), $dbCodes);
-                return self::applyFreeShippingRules(array_merge($dbRates, $legacy), $subtotal, $physicalQty);
+                return self::applyFreeShippingRules(self::withoutUnlistedPointRates(array_merge($dbRates, $legacy), $country), $subtotal, $physicalQty);
             }
         }
         // R35: the merchant's method settings (active, weight limit, zones, COD) hold in every charge currency. In the price
@@ -202,7 +222,21 @@ class ShippingService
 
         $rates = array_merge($rates, self::legacyRates($country, $weightG, $subtotal, $currency, $coveredCarriers));
 
-        return self::applyFreeShippingRules($rates, $subtotal, $physicalQty);
+        return self::applyFreeShippingRules(self::withoutUnlistedPointRates($rates, $country), $subtotal, $physicalQty);
+    }
+
+    /**
+     * R65 (#688): a rate that needs a pick-up point whose carrier never stored the country's point list (Packeta
+     * without SHIP_PACKETA_API_KEY and its feed cron) cannot be ordered, so it is not offered. Was: the fresh bookshop
+     * listed Packeta first and its checkout always ended in "no pick-up points for this address".
+     */
+    private static function withoutUnlistedPointRates(array $rates, string $country): array
+    {
+        return array_values(array_filter($rates, static function (array $rate) use ($country): bool {
+            $adapter = self::pickupAdapter($rate);
+            if ($adapter === null || !method_exists($adapter, 'pickupPointsListed') || $adapter->pickupPointsListed($country)) return true;
+            return !self::pointRequired($rate, $adapter);
+        }));
     }
 
     /**
@@ -518,14 +552,19 @@ class ShippingService
      * required: the rate only delivers to a point (service_type pickup or pickup_required);
      * a parcel rate that supports pick-up may also go to the address. Carriers without the
      * lifecycle contract (in-store pickup) offer no list and need no choice.
+     * R65 (review round 25, medium 9): a carrier that only delivers to its points (optional pickupPointRequired(), Packeta)
+     * needs a point for every rate, parcel included: refused as "choose a point" with its feed stored and as "no pick-up
+     * points for this address" when the list was never stored (optional pickupPointsListed(): Packeta without
+     * SHIP_PACKETA_API_KEY and its feed cron). Was: a Packeta order without a point was taken either way.
      * @return array{points: list<array{id:string,name:string,address:string}>, required: bool}
      */
     public static function pickupOptions(array $rate, string $country, string $postalCode): array
     {
         $adapter = self::pickupAdapter($rate);
         if ($adapter === null) return ['points' => [], 'required' => false];
-        $required = ($rate['service_type'] ?? '') === 'pickup' || !empty($rate['pickup_required']);
+        $required = self::pointRequired($rate, $adapter);
         try {
+            if (method_exists($adapter, 'pickupPointsListed') && !$adapter->pickupPointsListed(strtoupper(trim($country)))) return ['points' => [], 'required' => $required];
             $points = $adapter->pickupPoints(strtoupper(trim($country)), trim($postalCode));
         } catch (\Throwable $e) {
             Logger::phpLog('Pick-up points unavailable for ' . $adapter->carrierId() . ': ' . $e->getMessage());
@@ -551,11 +590,25 @@ class ShippingService
     /** Carrier adapter that lists pick-up points for this rate, or null when the rate has no point choice. */
     public static function pickupAdapter(array $rate): ?ShippingLifecycleAdapter
     {
-        if (($rate['service_type'] ?? '') !== 'pickup' && empty($rate['pickup_required']) && empty($rate['supports_pickup'])) return null;
+        $choice = ($rate['service_type'] ?? '') === 'pickup' || !empty($rate['pickup_required']) || !empty($rate['supports_pickup']);
         foreach (self::resolveAdapters() as $adapter) {
-            if ($adapter->carrierId() === (string)($rate['carrier'] ?? '')) return $adapter instanceof ShippingLifecycleAdapter ? $adapter : null;
+            if ($adapter->carrierId() !== (string)($rate['carrier'] ?? '')) continue;
+            if (!$adapter instanceof ShippingLifecycleAdapter) return null;
+            return $choice || self::adapterRequiresPoint($adapter) ? $adapter : null;
         }
         return null;
+    }
+
+    /** The rate only delivers to a point: a pickup service, pickup_required, or a carrier that delivers only to its points. */
+    private static function pointRequired(array $rate, ShippingLifecycleAdapter $adapter): bool
+    {
+        return ($rate['service_type'] ?? '') === 'pickup' || !empty($rate['pickup_required']) || self::adapterRequiresPoint($adapter);
+    }
+
+    /** A carrier that only delivers to its points (optional pickupPointRequired(), e.g. Packeta) needs one for every rate. */
+    private static function adapterRequiresPoint(ShippingLifecycleAdapter $adapter): bool
+    {
+        return method_exists($adapter, 'pickupPointRequired') && $adapter->pickupPointRequired() === true;
     }
 
     /**

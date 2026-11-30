@@ -50,6 +50,7 @@ final class AccountViewModel
             $model['email_unverified'] = empty($customer['email_verified_at']);
             $model['order_count'] = Customers::orderCount($id);
             $model['default_address'] = Customers::defaultAddress($id, 'shipping');
+            if (is_array($model['default_address'])) $model['default_address']['zip'] = OrderAddress::displayPostcode((string)($model['default_address']['zip'] ?? ''), (string)($model['default_address']['country'] ?? ''));
         } elseif ($page === 'orders' && $customer) {
             $model['orders'] = self::orders((int)$customer['id']);
         } elseif ($page === 'order' && $customer && $order) {
@@ -246,11 +247,12 @@ final class AccountViewModel
         $type = (string)($values['type'] ?? 'shipping');
         // R33: a billing address may be in any country checkout bills to (also outside the EU), not only where it delivers;
         // Customers::addressErrors() still limits a delivery address to the delivery countries.
-        $countries = ShippingService::billingCountries();
+        $countries = ShippingService::sortedByName(ShippingService::billingCountries());
         return [
-            'addresses' => array_map(static fn(array $address): array => $address + [
+            'addresses' => array_map(static fn(array $address): array => [
                 'type_label' => I18n::t('account.addr_type_' . ($address['type'] === 'billing' ? 'billing' : 'shipping')),
-            ], Customers::addresses($customerId)),
+                'zip' => OrderAddress::displayPostcode((string)($address['zip'] ?? ''), (string)($address['country'] ?? '')),
+            ] + $address, Customers::addresses($customerId)),
             'address_saved' => !empty($_GET['ok']),
             'address_fields' => [
                 $field('name', 'account.addr_name', 'name', true),
@@ -314,6 +316,8 @@ final class AccountViewModel
             $returnable[] = [
                 'id' => (int)$order['id'], 'number' => (string)$order['order_number'],
                 'date' => I18n::dateTime((string)$order['created_at'], false),
+                // R65 (review round 25, medium 8): paid back by hand, the return asks where to send the money.
+                'asks_iban' => ManualRefundPayout::paidBackByHand(Orders::byId((int)$order['id']) ?? ['payment_id' => '-']),
                 'items' => array_map(static fn(array $item): array => [
                     'id' => (int)$item['id'], 'name' => (string)$item['name'], 'maximum' => (int)$item['returnable_quantity'],
                 ], $items),
@@ -327,6 +331,8 @@ final class AccountViewModel
                 'text' => match ($message) {
                     'ok' => I18n::t('account.return_submitted'),
                     'return_window_closed' => I18n::t('account.return_window_closed'),
+                    'iban_required' => I18n::t('account.return_iban_required'),
+                    'iban_invalid' => I18n::t('account.return_iban_invalid'),
                     default => I18n::t('account.return_error') . ': ' . $message,
                 },
             ],

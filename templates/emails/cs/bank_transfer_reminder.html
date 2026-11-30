@@ -6,6 +6,7 @@
 <table style="border-collapse:collapse">
 <tr><td style="padding:2px 12px 2px 0;color:#555">Příjemce</td><td>{{bank_beneficiary}}</td></tr>
 <tr><td style="padding:2px 12px 2px 0;color:#555">IBAN</td><td><strong>{{bank_iban}}</strong></td></tr>
+{{#if bank_account}}<tr><td style="padding:2px 12px 2px 0;color:#555">Číslo účtu</td><td><strong>{{bank_account}}</strong></td></tr>{{/if}}
 {{#if bank_bic}}<tr><td style="padding:2px 12px 2px 0;color:#555">BIC</td><td>{{bank_bic}}</td></tr>{{/if}}
 <tr><td style="padding:2px 12px 2px 0;color:#555">Částka</td><td><strong>{{bank_amount}}</strong></td></tr>
 <tr><td style="padding:2px 12px 2px 0;color:#555">Variabilní symbol</td><td><strong>{{bank_vs}}</strong></td></tr>

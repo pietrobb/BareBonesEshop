@@ -49,9 +49,11 @@ class Rma {
      * @param array    $items      [order_item_id => qty, ...] map of lines to return.
      * @return array [success, rma_id|null, error|null]. Errors are stable strings:
      *               invalid_order, order_not_returnable, not_owner, return_window_closed,
-     *               reason_required, no_items, rma_exists.
+     *               reason_required, no_items, rma_exists, iban_required, iban_invalid.
+     * @param ?string  $refundIban R65 (review round 25, medium 8): the customer's IBAN for the payout of an order paid
+     *               back by hand (ManualRefundPayout); null when the form did not ask for it (a shop's older theme copy).
      */
-    public static function create(int $orderId, ?int $customerId, string $reason, array $items): array {
+    public static function create(int $orderId, ?int $customerId, string $reason, array $items, ?string $refundIban = null): array {
         if ($orderId <= 0) {
             return [false, null, 'invalid_order'];
         }
@@ -77,6 +79,9 @@ class Rma {
         if ($reason === '') {
             return [false, null, 'reason_required'];
         }
+        $iban = ManualRefundPayout::normalizeIban((string)$refundIban);
+        if ($iban !== '' && !BankTransferInstructions::validIban($iban)) return [false, null, 'iban_invalid'];
+        if ($iban === '' && $refundIban !== null && ManualRefundPayout::paidBackByHand($order)) return [false, null, 'iban_required'];
         // Multiple partial RMAs may be open at once. Quantity is reserved by all
         // non-rejected requests so concurrent requests cannot over-claim a line:
         // the claimed quantities are read and the new claim written in one transaction,
@@ -103,10 +108,10 @@ class Rma {
 
             $ins = $db->prepare(
                 "INSERT INTO rma_requests
-                    (store_id, rma_number, order_id, customer_id, status, reason)
-                 VALUES (?, ?, ?, ?, 'requested', ?)"
+                    (store_id, rma_number, order_id, customer_id, status, reason, refund_iban)
+                 VALUES (?, ?, ?, ?, 'requested', ?, ?)"
             );
-            $ins->execute([StoreContext::current()->id(), $rmaNumber, $orderId, $customerId ?: null, $reason]);
+            $ins->execute([StoreContext::current()->id(), $rmaNumber, $orderId, $customerId ?: null, $reason, $iban !== '' ? $iban : null]);
             $rmaId = (int)$db->lastInsertId();
 
             $itemIns = $db->prepare(
@@ -347,90 +352,96 @@ class Rma {
             throw new LogicException('RMA is not ready to receive');
         }
         if ($idempotencyKey === '' || !$decisions) throw new InvalidArgumentException('Receipt decisions and idempotency key are required');
+        // R65 (review round 25, M2): on its own it runs again after a deadlock, as checkout does.
+        return Db::retryDeadlocks(static fn(): bool => self::receiveWithin($rmaId, $decisions, $idempotencyKey, $note));
+    }
+
+    /** receive() in the open transaction. */
+    private static function receiveWithin(int $rmaId, array $decisions, string $idempotencyKey, string $note): bool {
         $db = Db::get();
-        $own = !$db->inTransaction();
-        if ($own) $db->beginTransaction();
-        try {
-            // Status and received quantities are re-read inside the transaction (row-locked on MySQL),
-            // so two concurrent receipts cannot both pass the "exceeds requested quantity" check.
-            $rma = self::lockedRma($rmaId);
-            if (!$rma || !in_array((string)$rma['status'], ['approved', 'received'], true)) {
-                throw new LogicException('RMA is not ready to receive');
-            }
-            $items = [];
-            $lines = $db->prepare('SELECT * FROM rma_items WHERE rma_id = ? ORDER BY id' . (Db::isMysql() ? ' FOR UPDATE' : ''));
-            $lines->execute([$rmaId]);
-            foreach ($lines->fetchAll(PDO::FETCH_ASSOC) as $item) $items[(int)$item['id']] = $item;
-            $changed = false;
-            foreach ($decisions as $rmaItemId => $decision) {
-                $rmaItemId = (int)$rmaItemId;
-                if (!isset($items[$rmaItemId])) throw new InvalidArgumentException('RMA item does not belong to request');
-                $quantity = (int)($decision['quantity'] ?? 0);
-                $disposition = (string)($decision['disposition'] ?? '');
-                if ($quantity <= 0 || !in_array($disposition, ['restock', 'discard', 'repair'], true)) {
-                    throw new InvalidArgumentException('Invalid return receipt decision');
-                }
-                $item = $items[$rmaItemId];
-                $claim = $db->prepare(Db::insertIgnore() . " INTO return_receipts
-                    (store_id, rma_id, rma_item_id, quantity, disposition, note, idempotency_key)
-                    VALUES (:store, :rma, :item, :quantity, :disposition, :note, :key)");
-                $claim->execute([
-                    ':store' => StoreContext::current()->id(), ':rma' => $rmaId, ':item' => $rmaItemId,
-                    ':quantity' => $quantity, ':disposition' => $disposition, ':note' => $note, ':key' => $idempotencyKey,
-                ]);
-                if ($claim->rowCount() === 0) {
-                    $replay = $db->prepare('SELECT rma_id, quantity, disposition FROM return_receipts WHERE store_id=:store AND idempotency_key=:key AND rma_item_id=:item');
-                    $replay->execute([':store' => StoreContext::current()->id(), ':key' => $idempotencyKey, ':item' => $rmaItemId]);
-                    $prior = $replay->fetch(PDO::FETCH_ASSOC);
-                    if (!$prior || (int)$prior['rma_id'] !== $rmaId || (int)$prior['quantity'] !== $quantity || (string)$prior['disposition'] !== $disposition) {
-                        throw new LogicException('Receipt idempotency key was reused with different input');
-                    }
-                    continue;
-                }
-                if ((int)$item['received_quantity'] + $quantity > (int)$item['quantity']) {
-                    throw new LogicException('Receipt exceeds requested quantity');
-                }
-                $restockedByOrder = self::orderRestockedShippedGoods((int)$rma['order_id']);
-                if ($disposition !== 'restock' && $restockedByOrder) {
-                    // The order-level return put these units back on stock before they were inspected.
-                    Inventory::writeOffReturnedQuantity(self::orderItem((int)$rma['order_id'], (int)$item['order_item_id']), $quantity, "{$rmaId}:{$rmaItemId}:{$idempotencyKey}");
-                }
-                if ($disposition === 'restock') {
-                    $previous = $db->prepare("SELECT COALESCE(SUM(quantity), 0) FROM return_receipts
-                        WHERE store_id = :store AND rma_item_id IN (
-                            SELECT ri.id FROM rma_items ri JOIN rma_requests rr ON rr.id = ri.rma_id
-                            WHERE ri.order_item_id = :order_item AND rr.store_id = :store2
-                        ) AND disposition = 'restock' AND NOT (rma_item_id = :item AND idempotency_key = :key)");
-                    $previous->execute([
-                        ':store' => StoreContext::current()->id(), ':order_item' => (int)$item['order_item_id'],
-                        ':store2' => StoreContext::current()->id(), ':item' => $rmaItemId, ':key' => $idempotencyKey,
-                    ]);
-                    $orderItem = self::orderItem((int)$rma['order_id'], (int)$item['order_item_id']);
-                    // The order-level return (status 'returned') already put its goods back on stock.
-                    if (!$restockedByOrder) Inventory::returnOrderItemQuantity($orderItem, $quantity, "{$rmaId}:{$rmaItemId}:{$idempotencyKey}", (int)$previous->fetchColumn());
-                }
-                $db->prepare("UPDATE rma_items SET received_quantity = received_quantity + :quantity,
-                        disposition = CASE WHEN disposition IN ('pending', :same) THEN :same2 ELSE 'mixed' END
-                    WHERE id = :id")
-                    ->execute([':quantity' => $quantity, ':same' => $disposition, ':same2' => $disposition, ':id' => $rmaItemId]);
-                $changed = true;
-            }
-            if ($changed) {
-                $remaining = $db->prepare('SELECT COUNT(*) FROM rma_items WHERE rma_id = :rma AND received_quantity < quantity');
-                $remaining->execute([':rma' => $rmaId]);
-                if ((int)$remaining->fetchColumn() === 0) {
-                    $db->prepare("UPDATE rma_requests SET status = 'received', updated_at = " . Db::now() . " WHERE id = :id AND store_id = :store")
-                        ->execute([':id' => $rmaId, ':store' => StoreContext::current()->id()]);
-                }
-                AuditLog::log('rma_receipt', $rmaId, null, ['idempotency_key' => $idempotencyKey], $note);
-                Outbox::record(DomainEvents::STOCK_CHANGED, 'rma', $rmaId, ['rma_id' => $rmaId, 'order_id' => (int)$rma['order_id'], 'reason' => 'return.received']);
-            }
-            if ($own) $db->commit();
-            return $changed;
-        } catch (Throwable $e) {
-            if ($own && $db->inTransaction()) $db->rollBack();
-            throw $e;
+        // Status and received quantities are re-read inside the transaction (row-locked on MySQL),
+        // so two concurrent receipts cannot both pass the "exceeds requested quantity" check.
+        $rma = self::lockedRma($rmaId);
+        if (!$rma || !in_array((string)$rma['status'], ['approved', 'received'], true)) {
+            throw new LogicException('RMA is not ready to receive');
         }
+        $items = [];
+        $lines = $db->prepare('SELECT * FROM rma_items WHERE rma_id = ? ORDER BY id' . (Db::isMysql() ? ' FOR UPDATE' : ''));
+        $lines->execute([$rmaId]);
+        foreach ($lines->fetchAll(PDO::FETCH_ASSOC) as $item) $items[(int)$item['id']] = $item;
+        // R65 (review round 25, M2): the stock rows of every line received locked up front in checkout's order
+        // (Inventory::lockOrderSkus()). Was: restocked one by one in decision order, deadlocking with checkouts.
+        $receivedLines = [];
+        foreach (array_keys($decisions) as $rmaItemId) {
+            if (isset($items[(int)$rmaItemId])) $receivedLines[(int)$items[(int)$rmaItemId]['order_item_id']] = true;
+        }
+        Inventory::lockOrderSkus(array_values(array_filter(Orders::items((int)$rma['order_id']),
+            static fn(array $orderItem): bool => isset($receivedLines[(int)$orderItem['id']]))));
+        $changed = false;
+        foreach ($decisions as $rmaItemId => $decision) {
+            $rmaItemId = (int)$rmaItemId;
+            if (!isset($items[$rmaItemId])) throw new InvalidArgumentException('RMA item does not belong to request');
+            $quantity = (int)($decision['quantity'] ?? 0);
+            $disposition = (string)($decision['disposition'] ?? '');
+            if ($quantity <= 0 || !in_array($disposition, ['restock', 'discard', 'repair'], true)) {
+                throw new InvalidArgumentException('Invalid return receipt decision');
+            }
+            $item = $items[$rmaItemId];
+            $claim = $db->prepare(Db::insertIgnore() . " INTO return_receipts
+                (store_id, rma_id, rma_item_id, quantity, disposition, note, idempotency_key)
+                VALUES (:store, :rma, :item, :quantity, :disposition, :note, :key)");
+            $claim->execute([
+                ':store' => StoreContext::current()->id(), ':rma' => $rmaId, ':item' => $rmaItemId,
+                ':quantity' => $quantity, ':disposition' => $disposition, ':note' => $note, ':key' => $idempotencyKey,
+            ]);
+            if ($claim->rowCount() === 0) {
+                $replay = $db->prepare('SELECT rma_id, quantity, disposition FROM return_receipts WHERE store_id=:store AND idempotency_key=:key AND rma_item_id=:item');
+                $replay->execute([':store' => StoreContext::current()->id(), ':key' => $idempotencyKey, ':item' => $rmaItemId]);
+                $prior = $replay->fetch(PDO::FETCH_ASSOC);
+                if (!$prior || (int)$prior['rma_id'] !== $rmaId || (int)$prior['quantity'] !== $quantity || (string)$prior['disposition'] !== $disposition) {
+                    throw new LogicException('Receipt idempotency key was reused with different input');
+                }
+                continue;
+            }
+            if ((int)$item['received_quantity'] + $quantity > (int)$item['quantity']) {
+                throw new LogicException('Receipt exceeds requested quantity');
+            }
+            $restockedByOrder = self::orderRestockedShippedGoods((int)$rma['order_id']);
+            if ($disposition !== 'restock' && $restockedByOrder) {
+                // The order-level return put these units back on stock before they were inspected.
+                Inventory::writeOffReturnedQuantity(self::orderItem((int)$rma['order_id'], (int)$item['order_item_id']), $quantity, "{$rmaId}:{$rmaItemId}:{$idempotencyKey}");
+            }
+            if ($disposition === 'restock') {
+                $previous = $db->prepare("SELECT COALESCE(SUM(quantity), 0) FROM return_receipts
+                    WHERE store_id = :store AND rma_item_id IN (
+                        SELECT ri.id FROM rma_items ri JOIN rma_requests rr ON rr.id = ri.rma_id
+                        WHERE ri.order_item_id = :order_item AND rr.store_id = :store2
+                    ) AND disposition = 'restock' AND NOT (rma_item_id = :item AND idempotency_key = :key)");
+                $previous->execute([
+                    ':store' => StoreContext::current()->id(), ':order_item' => (int)$item['order_item_id'],
+                    ':store2' => StoreContext::current()->id(), ':item' => $rmaItemId, ':key' => $idempotencyKey,
+                ]);
+                $orderItem = self::orderItem((int)$rma['order_id'], (int)$item['order_item_id']);
+                // The order-level return (status 'returned') already put its goods back on stock.
+                if (!$restockedByOrder) Inventory::returnOrderItemQuantity($orderItem, $quantity, "{$rmaId}:{$rmaItemId}:{$idempotencyKey}", (int)$previous->fetchColumn());
+            }
+            $db->prepare("UPDATE rma_items SET received_quantity = received_quantity + :quantity,
+                    disposition = CASE WHEN disposition IN ('pending', :same) THEN :same2 ELSE 'mixed' END
+                WHERE id = :id")
+                ->execute([':quantity' => $quantity, ':same' => $disposition, ':same2' => $disposition, ':id' => $rmaItemId]);
+            $changed = true;
+        }
+        if ($changed) {
+            $remaining = $db->prepare('SELECT COUNT(*) FROM rma_items WHERE rma_id = :rma AND received_quantity < quantity');
+            $remaining->execute([':rma' => $rmaId]);
+            if ((int)$remaining->fetchColumn() === 0) {
+                $db->prepare("UPDATE rma_requests SET status = 'received', updated_at = " . Db::now() . " WHERE id = :id AND store_id = :store")
+                    ->execute([':id' => $rmaId, ':store' => StoreContext::current()->id()]);
+            }
+            AuditLog::log('rma_receipt', $rmaId, null, ['idempotency_key' => $idempotencyKey], $note);
+            Outbox::record(DomainEvents::STOCK_CHANGED, 'rma', $rmaId, ['rma_id' => $rmaId, 'order_id' => (int)$rma['order_id'], 'reason' => 'return.received']);
+        }
+        return $changed;
     }
 
     /** Reserve a received quantity for an auditable replacement workflow. */

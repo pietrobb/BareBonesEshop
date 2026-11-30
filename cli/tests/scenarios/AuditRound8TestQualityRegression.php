@@ -162,7 +162,7 @@ Cart::add(97481, null, 2);
 $_SERVER['REQUEST_METHOD'] = 'POST';
 $_SESSION['csrf_token'] = 'r8q-credit';
 $_POST = ['csrf_token' => 'r8q-credit', 'name' => 'R8Q Buyer', 'email' => 'r8q-credit@example.com', 'country' => 'SK',
-    'street' => 'Credit 1', 'city' => 'Bratislava', 'zip' => '81101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer'];
+    'street' => 'Credit 1', 'city' => 'Bratislava', 'zip' => '81101', 'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer'];
 $r8qCheckout = apiCheckout();
 $_POST = [];
 Cart::clear();

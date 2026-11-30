@@ -15,6 +15,20 @@ final class CatalogScope {
         return self::rows('SELECT id, name, path FROM categories WHERE store_id = :catalog ORDER BY path, name');
     }
 
+    /** R65 (review round 25, low UX): id => the category's name after its parents' ("Furniture › Table tops"), not its slug path. */
+    public static function categoryLabels(): array {
+        $categories = self::categories();
+        $names = array_column($categories, 'name', 'path');
+        $labels = [];
+        foreach ($categories as $c) {
+            $parts = explode('/', (string)($c['path'] ?? ''));
+            $chain = [];
+            foreach ($parts as $i => $part) $chain[] = (string)($names[implode('/', array_slice($parts, 0, $i + 1))] ?? $part);
+            $labels[(int)$c['id']] = ($c['path'] ?? '') === '' ? (string)$c['name'] : implode(' › ', $chain);
+        }
+        return $labels;
+    }
+
     public static function activeProductIds(): array {
         return array_map('intval', array_column(self::rows("SELECT id FROM products WHERE store_id = :catalog AND status = 'active'"), 'id'));
     }

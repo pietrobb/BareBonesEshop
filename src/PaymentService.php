@@ -1410,6 +1410,10 @@ class PaymentService {
             $order = Orders::byId($orderId);
             if ($order && OrderWorkflow::canTransition((string)$order['status'], 'paid')) {
                 $jobs = OrderWorkflow::transitionWithin($orderId, 'paid', $note);
+            } elseif ($order && (string)($order['payment_status'] ?? '') === 'paid' && in_array((string)$order['status'], ['processing', 'shipped', 'delivered'], true)) {
+                // R65: an invoice (or cash on delivery) paid after the goods left — the order stays where it is,
+                // its e-book is delivered.
+                $jobs = FulfillmentDispatcher::dispatch('payment_settled', $order);
             } elseif ($order && (string)$order['status'] === 'cancelled') {
                 $manualBefore = self::transactionExists($manualKey);
                 $jobs = self::orderRefundJobsWithin($orderId, 'payment.captured_after_cancel');
@@ -1545,12 +1549,20 @@ class PaymentService {
      * row's 0) and the admin who recorded it (was: 0,00 € by "admin").
      * R63 (review round 28, finding 4): all the item refunds paid by hand, not only the last (two returns of 176,76 € and
      * 290,38 € showed 290,38 €).
+     * R65 (review round 25, medium 8): one that leaves money of the order moves a paid payment to partially_refunded
+     * (was: it stayed "Paid"), on the payout the admin confirmed (ManualRefundPayout::confirm()).
      */
     public static function settleManualItemRefund(int $orderId, string $actor = ''): void {
         $moved = self::withLockedOrder($orderId, static function (array $order) use ($orderId, $actor): bool {
             if (!in_array((string)($order['payment_status'] ?? ''), ['paid', 'partially_refunded'], true)) return false;
             $byHand = self::offLedgerCredits($order);
-            if (self::refundedAmount($orderId) + $byHand < (int)$order['total']) return false;
+            if (self::refundedAmount($orderId) + $byHand < (int)$order['total']) {
+                if ($byHand > 0 && (string)$order['payment_status'] === 'paid') {
+                    self::applyTransition($order, 'partially_refunded', 'refund.manual_item_completed', 0, 'manual_item_partial_' . $orderId,
+                        ['actor' => $actor !== '' ? $actor : 'admin', 'refunded_by_hand' => $byHand]);
+                }
+                return false;
+            }
             return self::applyTransition($order, 'refunded', 'refund.manual_item_completed', 0, 'manual_item_refunded_' . $orderId,
                 ['actor' => $actor !== '' ? $actor : 'admin'] + ($byHand > 0 ? ['refunded_by_hand' => $byHand] : []));
         });

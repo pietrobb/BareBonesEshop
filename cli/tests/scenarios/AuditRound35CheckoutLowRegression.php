@@ -168,7 +168,8 @@ try {
             "{$l}: cash on delivery with in-store pickup is refused as a payment problem, not \"no delivery to the country\" (" . $r35cError($form) . ')');
 
         // Another method picked without "Recalculate": the message itself names the new total.
-        [$l, $r, $form, $html] = $r35cDo('stale', ['shipping_method' => $r35cParcel, 'payment' => 'cod', 'consents' => $r35cConsents, 'quoted_total' => (string)($r35cShown + 1)]);
+        [$l, $r, $form, $html] = $r35cDo('stale', ['shipping_method' => $r35cParcel, 'payment' => 'cod', 'consents' => $r35cConsents, 'quoted_total' => (string)($r35cShown + 1)]
+            + ($r35cParcel === 'packeta' ? ['pickup_point' => '9101'] : []));
         $r35cTotal = preg_match('~<span id="summary-total">([^<]+)</span>~', $html, $m) ? html_entity_decode($m[1]) : '';
         assert_true($r['new_orders'] === [] && $r35cTotal !== '' && str_contains($r35cError($form), 'prepočítala') && str_contains($r35cError($form), $r35cTotal),
             "{$l}: the \"total changed\" message names the new total ({$r35cTotal}: " . $r35cError($form) . ')');

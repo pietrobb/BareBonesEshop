@@ -35,7 +35,7 @@ try {
     $r51sMember = (int)$pdo->lastInsertId();
     $r51sInvoiceSnapshot = json_encode(['code' => 'invoice', 'service_type' => 'invoice', 'payment_terms_days' => 14]);
     $r51sBuyer = ['name' => 'R51S Member', 'email' => 'r51s-member@example.test', 'phone' => '+421900000051', 'country' => 'SK', 'street' => 'Úverová 1',
-        'city' => 'Bratislava', 'zip' => '81101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'sk'];
+        'city' => 'Bratislava', 'zip' => '81101', 'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer', 'locale' => 'sk'];
     $r51sManual = ManualOrder::create(ManualOrder::parseLines('R51S-GOODS 1')['lines'], $r51sBuyer, false);
     $r51sOrder = (int)($r51sManual['order_id'] ?? 0);
     assert_true(!empty($r51sManual['ok']) && $r51sOrder > 0, 'R51 credit edit: the member\'s order is entered (' . ($r51sManual['error'] ?? 'ok') . ')');

@@ -117,7 +117,7 @@ try {
     ConsentService::setDefinitionsForTesting([]);
     Security::setRateDbForTesting(new PDO('sqlite::memory:'));
     $r50mManual = ManualOrder::create(ManualOrder::parseLines('R50M-REFUND 1')['lines'], ['name' => 'R50M Transfer', 'email' => 'r50m-transfer@example.test',
-        'phone' => '+421900000050', 'country' => 'SK', 'street' => 'Prevodná 1', 'city' => 'Bratislava', 'zip' => '81101', 'shipping_method' => 'packeta',
+        'phone' => '+421900000050', 'country' => 'SK', 'street' => 'Prevodná 1', 'city' => 'Bratislava', 'zip' => '81101', 'pickup_point' => '9101', 'shipping_method' => 'packeta',
         'payment_method' => 'bank_transfer', 'locale' => 'sk'], false);
     $r50mManualId = (int)($r50mManual['order_id'] ?? 0);
     assert_true(!empty($r50mManual['ok']) && $r50mManualId > 0, 'R50 transfer: the bank-transfer order is entered (' . ($r50mManual['error'] ?? 'ok') . ')');

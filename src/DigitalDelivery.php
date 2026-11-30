@@ -36,6 +36,26 @@ class DigitalDelivery {
         return $until > ($now ?? ShopTime::now()) ? $until : null;
     }
 
+    /**
+     * R65 (review round 25, high 1): whether an admin may deliver the order's downloads by hand ("Deliver e-book"):
+     * a paid order with a downloadable item, not cancelled, refunded or withdrawn from. The delivery itself is the
+     * digital_fulfill job, so a link already delivered is not granted or mailed again.
+     */
+    public static function manualDeliveryAllowed(array $order): bool {
+        $orderId = (int)($order['id'] ?? 0);
+        return $orderId > 0 && (string)($order['payment_status'] ?? '') === 'paid'
+            && !in_array((string)($order['status'] ?? ''), ['cancelled', 'refunded'], true)
+            && self::orderHasAssets($orderId) && !self::withdrawn($orderId);
+    }
+
+    /** Queue the hand-triggered delivery of manualDeliveryAllowed() (false when it is not allowed). */
+    public static function queueManualDelivery(array $order, string $actor): bool {
+        if (!self::manualDeliveryAllowed($order)) return false;
+        JobQueue::push('digital_fulfill', ['order_id' => (int)$order['id'], 'manual' => true], 1);
+        AuditLog::log('digital_delivery', (int)$order['id'], '', 'queued', 'E-book delivery started by hand by ' . $actor);
+        return true;
+    }
+
     /** Whether the consumer sent a withdrawal statement for the order (any store; before the table exists: no). */
     public static function withdrawn(int $orderId): bool {
         try {

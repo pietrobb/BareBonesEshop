@@ -73,7 +73,7 @@ class CheckoutService {
      * the result of an earlier check (an order being edited keeps the verification it was placed with).
      * R33: $billingCountry (the billing address, when the order is billed elsewhere) is where a download is supplied:
      * an e-service is taxed where the consumer lives or the business is established, not where a parcel goes.
-     * @return array{context: array, scenario: array, net: bool, vat_id_valid: bool, vat_id_status: ?string, seller_country: string, tax_provider: string, oss_threshold: mixed, residence_choices: array, residence_required: bool}
+     * @return array{context: array, scenario: array, net: bool, vat_id_valid: bool, vat_id_status: ?string, vat_id_of_seller: bool, seller_country: string, tax_provider: string, oss_threshold: mixed, residence_choices: array, residence_required: bool}
      */
     public static function vatContext(string $country, string $vatId, string $shippingMethod, bool $verifyVatId = true, ?string $knownVatIdStatus = null, string $billingCountry = '', string $company = '', string $declaredResidence = '', string $ipCountry = '', bool $declarationDecided = false): array {
         $store = StoreContext::current()->config();
@@ -173,7 +173,7 @@ class CheckoutService {
         }
         $scenario = Adapters::tax($taxProviderCode)::resolveScenario($context);
         return ['context' => $context, 'scenario' => $scenario, 'net' => Cart::chargesNetOfDomesticVat($scenario),
-            'vat_id_valid' => $vatIdValid, 'vat_id_status' => $vatIdStatus, 'seller_country' => $sellerCountry, 'tax_provider' => $taxProviderCode,
+            'vat_id_valid' => $vatIdValid, 'vat_id_status' => $vatIdStatus, 'vat_id_of_seller' => $vatId !== '' && $vatIdOfSeller, 'seller_country' => $sellerCountry, 'tax_provider' => $taxProviderCode,
             'oss_threshold' => $threshold, 'residence_choices' => $residenceCheck['choices'], 'residence_required' => $residenceCheck['required']];
     }
 
@@ -254,6 +254,10 @@ class CheckoutService {
         // R49 (low): VIES could not answer for the VAT ID (down, rate-limited): VAT was charged without a word.
         if ($reason !== '' && in_array((string)($vat['vat_id_status'] ?? ''), ['unverified', 'unavailable', 'error'], true) && !in_array($scenario, [VatService::SCENARIO_REVERSE_CHARGE, VatService::SCENARIO_EXPORT], true)) {
             $reason .= ' ' . I18n::t('checkout.vat_reason.vat_id_unverified');
+        }
+        // R65 (review round 25, medium 9): a domestic IČ DPH VIES answers is invalid stays on the order, as unverified.
+        if (($vat['vat_id_status'] ?? '') === 'invalid' && !empty($vat['vat_id_of_seller'])) {
+            $reason = trim($reason . ' ' . I18n::t('checkout.vat_reason.vat_id_invalid_domestic'));
         }
         return [
             'vat_reason' => $reason,
@@ -499,16 +503,35 @@ class CheckoutService {
      */
     private static function logSafeMessage(string $message, array $input): string {
         $typed = [];
+        $phones = [];
         foreach ($input as $key => $value) {
             if (!is_string($value) || !preg_match('/name|street|city|zip|address|phone|company|notes?$|vat_id|tax_id|(?:^|_)(?:ico|dic|ic_dph)$|token|key|nonce|secret|password/i', (string)$key)) continue;
             foreach (preg_split('/\R/u', trim($value)) ?: [] as $part) {
                 if (mb_strlen(trim($part)) >= 3) $typed[trim($part)] = true;
+                // R65 (review round 25, low): each word of a name or address on its own too: "Novák" alone was logged.
+                if (preg_match('/name|street|city|address|company/i', (string)$key)) {
+                    foreach (preg_split('/[\s,]+/u', trim($part)) ?: [] as $word) if (mb_strlen($word) >= 3) $typed[$word] = true;
+                }
+            }
+            if (preg_match('/phone/i', (string)$key)) {
+                $digits = ltrim((string)preg_replace('/\D/', '', $value), '0');
+                if (strlen($digits) >= 7) $phones[] = $digits;
             }
         }
         // R63 (review round 28, medium): a numeric value ("10115") is an int key; str_ireplace() under strict_types threw in the catch block.
         $typed = array_map('strval', array_keys($typed));
         usort($typed, static fn(string $a, string $b): int => strlen($b) <=> strlen($a));
-        foreach ($typed as $value) $message = str_ireplace($value, '[input]', $message);
+        // R65: case-insensitive for every letter (str_ireplace() folds ASCII only: "JÁN NOVÁK" passed for "Ján Novák").
+        foreach ($typed as $value) $message = (string)(preg_replace('/' . preg_quote($value, '/') . '/iu', '[input]', $message) ?? str_ireplace($value, '[input]', $message));
+        // R65: the phone in another format: national (0905 123 456) for an international one typed (+421 905 123 456), or back.
+        if ($phones !== []) {
+            $message = (string)preg_replace_callback('/(?<![\w+])\+?\d[\d \-\/.()]{5,}\d(?!\w)/', static function (array $m) use ($phones): string {
+                $core = ltrim((string)preg_replace('/\D/', '', $m[0]), '0');
+                if (strlen($core) < 7) return $m[0];
+                foreach ($phones as $phone) if (str_ends_with($phone, $core) || str_ends_with($core, $phone)) return '[input]';
+                return $m[0];
+            }, $message);
+        }
         // Provider ids (cs_test_…, pi_…) and long random keys or hashes.
         return (string)preg_replace('/\b(?:(?:cs|pi|ch|re|seti|pm|tok|src)_(?:(?:live|test)_)?[A-Za-z0-9]{10,}|(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,})\b/', '[token]', $message);
     }
@@ -575,12 +598,22 @@ class CheckoutService {
      * R33 (low): the company fields of an order address without an IČ DPH VIES answered is invalid: the invoice printed
      * it as the buyer's VAT registration. An unverified one (VIES unreachable) is kept: the order was charged VAT anyway.
      * R34 (low): it is marked unverified, so the invoice does not show it as a checked registration.
+     * R65 (review round 25, medium 9): an IČ DPH of the seller's own state VIES answers is invalid is kept, marked unverified
+     * (the checkout says so, residenceView()): a domestic sale is taxed the same either way and the buyer's registration
+     * belongs on the invoice; it was dropped without a word ($sellerCountry '' keeps R33's rule for every VAT ID).
      */
-    public static function withoutInvalidVatId(array $fields, ?string $vatIdStatus): array {
-        if ($vatIdStatus === 'invalid') unset($fields['ic_dph']);
+    public static function withoutInvalidVatId(array $fields, ?string $vatIdStatus, string $sellerCountry = ''): array {
+        $domestic = $sellerCountry !== '' && self::vatIdCountry((string)($fields['ic_dph'] ?? '')) === strtoupper($sellerCountry);
+        if ($vatIdStatus === 'invalid' && !$domestic) unset($fields['ic_dph']);
         // R38 (low): nor as the registration of a buyer VIES does not name (mismatch_country / mismatch_name).
-        if (($vatIdStatus === 'unverified' || str_starts_with((string)$vatIdStatus, 'mismatch_')) && isset($fields['ic_dph'])) $fields['ic_dph_unverified'] = '1';
+        if (($vatIdStatus === 'unverified' || $vatIdStatus === 'invalid' || str_starts_with((string)$vatIdStatus, 'mismatch_')) && isset($fields['ic_dph'])) $fields['ic_dph_unverified'] = '1';
         return $fields;
+    }
+
+    /** The member state of a VAT ID by its prefix (Greece's is EL). */
+    private static function vatIdCountry(string $vatId): string {
+        $prefix = strtoupper(substr(trim($vatId), 0, 2));
+        return $prefix === 'EL' ? 'GR' : $prefix;
     }
 
     /**
@@ -710,7 +743,8 @@ class CheckoutService {
         }
         $billingCountries = ShippingService::billingCountries();
         if (!isset($billingCountries[$billingCountry])) $billingCountry = $country;
-        $label = static fn(array $a): string => implode(', ', array_filter([(string)$a['name'], (string)$a['street'], trim($a['zip'] . ' ' . $a['city']), strtoupper((string)$a['country'])], static fn(string $p): bool => $p !== ''));
+        $label = static fn(array $a): string => implode(', ', array_filter([(string)$a['name'], (string)$a['street'], trim(OrderAddress::displayPostcode((string)$a['zip'], (string)$a['country']) . ' ' . $a['city']), strtoupper((string)$a['country'])], static fn(string $p): bool => $p !== ''));
+        [$countries, $billingCountries] = [ShippingService::sortedByName($countries), ShippingService::sortedByName($billingCountries)];
         return ['values' => $values, 'country' => $country, 'countries' => $countries, 'addresses' => array_map(static fn(array $a): array => [
             'id' => (int)$a['id'], 'selected' => $picked !== null && (int)$a['id'] === (int)$picked['id'], 'label' => $label($a),
         ], $addresses), 'billing_different' => $billingDifferent, 'billing_country' => $billingCountry, 'billing_countries' => $billingCountries,

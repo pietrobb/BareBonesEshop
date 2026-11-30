@@ -6,6 +6,8 @@
 class Db {
     private static ?PDO $pdo = null;
     private static string $driver = '';
+    /** Nesting of retryDeadlocks() inside a caller's transaction: each level its own savepoint name. */
+    private static int $retryDepth = 0;
     private static ?string $configPath = null;
     /** @var WeakMap<PDO, array<string, list<string>>>|null Column lists of existing tables, per connection. */
     private static ?WeakMap $schemaCache = null;
@@ -113,6 +115,51 @@ class Db {
     /** MySQL/MariaDB rolled the transaction back as a deadlock victim (1213, SQLSTATE 40001): it may simply run again. */
     public static function deadlocked(\Throwable $e): bool {
         return $e instanceof PDOException && self::isMysql() && ((string)$e->getCode() === '40001' || (int)($e->errorInfo[1] ?? 0) === 1213);
+    }
+
+    /**
+     * $fn() in its own transaction, run again (up to three times) when MySQL picked it as a deadlock victim: the server
+     * rolled the whole transaction back, so a savepoint is gone and only the whole transaction can run again. Inside a
+     * caller's transaction it runs once in a savepoint (the caller owns the retry). $fn may roll back itself (nothing is
+     * committed then).
+     * R65 (review round 25, M2): shared by the stock paths outside checkout (shipments, returns, feeds, imports, expiry).
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    public static function retryDeadlocks(callable $fn, ?PDO $db = null): mixed {
+        $db ??= self::get();
+        if (self::transactionOpen($db)) {
+            // In a caller's transaction a failure undoes $fn's writes only (a savepoint); a deadlock took the whole
+            // transaction with the savepoint (1305), so it goes to the caller as it is.
+            $savepoint = 'retry_deadlocks_' . (++self::$retryDepth);
+            $db->exec('SAVEPOINT ' . $savepoint);
+            try {
+                $result = $fn();
+                if (self::transactionOpen($db)) $db->exec('RELEASE SAVEPOINT ' . $savepoint);
+                return $result;
+            } catch (\Throwable $e) {
+                if (!self::deadlocked($e) && self::transactionOpen($db)) {
+                    $db->exec('ROLLBACK TO SAVEPOINT ' . $savepoint);
+                    $db->exec('RELEASE SAVEPOINT ' . $savepoint);
+                }
+                throw $e;
+            } finally {
+                self::$retryDepth--;
+            }
+        }
+        for ($attempt = 1; ; $attempt++) {
+            $db->beginTransaction();
+            try {
+                $result = $fn();
+                if ($db->inTransaction()) $db->commit();
+                return $result;
+            } catch (\Throwable $e) {
+                if ($db->inTransaction()) $db->rollBack();
+                if ($attempt >= 3 || !self::deadlocked($e)) throw $e;
+                usleep(random_int(5_000, 40_000) * $attempt);
+            }
+        }
     }
 
     /** Initialize with an existing PDO (for testing) */

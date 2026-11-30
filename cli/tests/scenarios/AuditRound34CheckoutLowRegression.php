@@ -143,6 +143,8 @@ try {
         $r34cPayment = (string)$r34cChecked($form, 'payment');
         $r34cOther = (string)(array_keys(array_filter($r34cMethods, static fn(array $m, string $code): bool => $code !== $r34cDefault && $m[0] !== ($r34cMethods[$r34cDefault][0] ?? -1), ARRAY_FILTER_USE_BOTH))[0] ?? '');
         $r34cShown = $r34cQuoted($form);
+        // R65: a Packeta rate always needs a pick-up point (suite feed point for SK).
+        $r34cPoint = $r34cOther === 'packeta' ? ['pickup_point' => '9101'] : [];
         assert_true($r34cShown !== null && $r34cShown > 0 && $r34cDefault !== '' && $r34cPayment !== '' && $r34cOther !== '' && $r34cConsents[1] !== []
             && preg_match_all('~name="consents\[[a-z_]+\]" value="1"[^>]* checked>~', $form) === 0,
             "{$l}: the no-JS form carries the total it shows ({$r34cShown}); a second, differently priced method ({$r34cOther}) is offered; consents ("
@@ -151,7 +153,7 @@ try {
             && str_contains((string)$r['output'], 'data-billing-reprices="1"'), "{$l}: the e-book asks for the digital-delivery consent and the JS re-prices on the billing country");
         $r34cTicks = array_fill_keys(array_map(static fn(string $n): string => substr($n, 9, -1), $r34cConsents[1]), '1');
 
-        [$l, $r, $form] = $r34cDo('refresh', ['consents' => $r34cTicks, 'shipping_method' => $r34cOther, 'payment' => $r34cPayment]);
+        [$l, $r, $form] = $r34cDo('refresh', ['consents' => $r34cTicks, 'shipping_method' => $r34cOther, 'payment' => $r34cPayment] + $r34cPoint);
         $r34cNew = $r34cQuoted($form);
         assert_true($r['new_orders'] === [] && preg_match_all('~name="consents\[[a-z_]+\]" value="1"[^>]* checked>~', $form) === count($r34cTicks),
             "{$l}: \"Recalculate\" keeps every ticked consent ticked");
@@ -159,12 +161,12 @@ try {
             "{$l}: the recalculated form shows (and posts) the total of the other method ({$r34cShown} -> {$r34cNew})");
 
         // The buyer saw the first total, picked the other method and ordered without recalculating.
-        [$l, $r, $form] = $r34cDo('stale', ['consents' => $r34cTicks, 'shipping_method' => $r34cOther, 'payment' => $r34cPayment, 'quoted_total' => (string)$r34cShown]);
+        [$l, $r, $form] = $r34cDo('stale', ['consents' => $r34cTicks, 'shipping_method' => $r34cOther, 'payment' => $r34cPayment, 'quoted_total' => (string)$r34cShown] + $r34cPoint);
         assert_true($r['new_orders'] === [] && str_contains($r34cError($form), 'prepočítala') && $r34cQuoted($form) === $r34cNew
             && preg_match_all('~name="consents\[[a-z_]+\]" value="1"[^>]* checked>~', $form) === count($r34cTicks),
             "{$l}: an order re-priced since the form was shown is not placed; the form shows the new total to confirm, consents kept (" . $r34cError($form) . ')');
 
-        [$l, $r] = $r34cDo('confirm', ['consents' => $r34cTicks, 'shipping_method' => $r34cOther, 'payment' => $r34cPayment, 'quoted_total' => (string)$r34cNew]);
+        [$l, $r] = $r34cDo('confirm', ['consents' => $r34cTicks, 'shipping_method' => $r34cOther, 'payment' => $r34cPayment, 'quoted_total' => (string)$r34cNew] + $r34cPoint);
         assert_true(count($r['new_orders']) === 1 && (int)$r['new_orders'][0]['total'] === $r34cNew && $r['new_orders'][0]['shipping_method'] === $r34cOther,
             "{$l}: confirmed at the total shown, the order is placed at exactly that total ({$r34cNew})");
 
@@ -175,7 +177,7 @@ try {
         assert_true(isset($r34cFree[$r34cOther]) && array_unique(array_column($r34cFree, 0)) === [0] && array_unique(array_column($r34cFree, 1)) === ['Doprava zadarmo']
             && str_contains((string)$r['output'], '<span id="summary-shipping">Doprava zadarmo</span>'),
             "{$l}: with free shipping every delivery method is listed free, like the summary (" . json_encode($r34cFree, JSON_UNESCAPED_UNICODE) . ')');
-        [$l, $r] = $r34cDo('free_place', ['consents' => $r34cTicks, 'shipping_method' => $r34cOther, 'payment' => $r34cPayment, 'quoted_total' => (string)$r34cFreeShown]);
+        [$l, $r] = $r34cDo('free_place', ['consents' => $r34cTicks, 'shipping_method' => $r34cOther, 'payment' => $r34cPayment, 'quoted_total' => (string)$r34cFreeShown] + $r34cPoint);
         assert_true(count($r['new_orders']) === 1 && (int)$r['new_orders'][0]['shipping_cost'] === 0 && (int)$r['new_orders'][0]['total'] === $r34cFreeShown,
             "{$l}: the other method ordered under free shipping is charged no carriage, at the total shown ({$r34cFreeShown})");
 

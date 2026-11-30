@@ -17,7 +17,7 @@ $a064Checkout = static function(array $lines, string $ip, string $email, array $
     $_SERVER['REMOTE_ADDR'] = $ip;
     $_SESSION['csrf_token'] = 'a064-checkout';
     $_POST = array_replace(['csrf_token' => 'a064-checkout', 'name' => 'A064 Buyer', 'email' => $email, 'country' => 'SK',
-        'street' => 'Audit 4', 'city' => 'Bratislava', 'zip' => '81101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer'], $extra);
+        'street' => 'Audit 4', 'city' => 'Bratislava', 'zip' => '81101', 'pickup_point' => '9101', 'shipping_method' => 'packeta', 'payment_method' => 'bank_transfer'], $extra);
     $result = apiCheckout();
     $_POST = [];
     Cart::clear();
@@ -72,7 +72,7 @@ $_SESSION = ['cart' => ['p_9642' => ['product_id' => 9642, 'variant_id' => null,
 $_SERVER['REQUEST_METHOD'] = 'POST';
 $_SERVER['REMOTE_ADDR'] = '127.0.6.52';
 $_POST = ['checkout' => '1', 'csrf_token' => 'a064-html', 'name' => 'A064 Html', 'email' => 'a064-html@example.com', 'phone' => '',
-    'street' => 'Form 4', 'city' => 'Bratislava', 'zip' => '81101', 'country' => 'SK', 'shipping_method' => 'packeta',
+    'street' => 'Form 4', 'city' => 'Bratislava', 'zip' => '81101', 'country' => 'SK', 'pickup_point' => '9101', 'shipping_method' => 'packeta',
     'payment' => 'bank_transfer', 'notes' => "Nechajte pri dverách\r\nvďaka"];
 echo implode(' ', processCheckout());
 PHP);
