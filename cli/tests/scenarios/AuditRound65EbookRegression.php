@@ -65,9 +65,11 @@ try {
 
     // 5. "Deliver e-book" by hand: only on a paid order with a download, queued as the delivery job, audited.
     $r65eFresh('manual');
-    assert_equals([false, false], [DigitalDelivery::manualDeliveryAllowed(Orders::byId($r65eRefused)), DigitalDelivery::queueManualDelivery(Orders::byId($r65eRefused), 'r65e-admin')],
+    assert_equals([false, 'refused'], [DigitalDelivery::manualDeliveryAllowed(Orders::byId($r65eRefused)), DigitalDelivery::queueManualDelivery(Orders::byId($r65eRefused), 'r65e-admin')],
         'R65 e-book: an unpaid order offers no manual e-book delivery');
-    assert_true(DigitalDelivery::queueManualDelivery(Orders::byId($r65eInvoice), 'r65e-admin'), 'R65 e-book: a paid order\'s e-book can be delivered by hand');
+    // Ordered before the withdrawal period (R66: within it, without consent, the delivery is held, not queued).
+    $pdo->prepare('UPDATE orders SET created_at = ? WHERE id = ?')->execute([gmdate('Y-m-d H:i:s', time() - 60 * 86400), $r65eInvoice]);
+    assert_equals('queued', DigitalDelivery::queueManualDelivery(Orders::byId($r65eInvoice), 'r65e-admin'), 'R65 e-book: a paid order\'s e-book can be delivered by hand');
     assert_equals(1, $r65eJobs($r65eInvoice), 'R65 e-book: the manual delivery queues the e-book delivery job');
     $r65eAudit = $pdo->query("SELECT note FROM audit_log WHERE entity = 'digital_delivery' AND entity_id = {$r65eInvoice} ORDER BY id DESC LIMIT 1")->fetchColumn();
     I18n::setLocale('sk');

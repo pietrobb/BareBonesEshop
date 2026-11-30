@@ -3,7 +3,14 @@
 
 /** POST admin.php?p=orders&action=export — the filtered orders of the current store as CSV. */
 function handleOrdersExport(): void {
-    Security::adminRequire('orders.view');
+    // R66 (review 26, low): the export carries every customer's name, e-mail, phone and address of the period, so it needs
+    // orders.export (owner, manager; not the viewer or fulfillment roles that may only look at orders) and is in the
+    // audit log with its filters. Was: orders.view, and no trace of who took the customers' data.
+    Security::adminRequire('orders.export');
+    // Logged before the rows stream (an unbuffered MySQL read takes no further query); the search text is not kept.
+    $filters = OrderExport::filters($_POST, 'all');
+    AuditLog::log('orders_export', 0, null, ['period' => $filters['period'], 'status' => $filters['status'], 'payment_status' => $filters['payment_status'],
+        'search' => $filters['q'] !== ''], 'Admin orders export');
     header('Content-Type: text/csv; charset=UTF-8');
     header('Content-Disposition: attachment; filename="orders-' . StoreContext::current()->id() . '-' . date('Y-m-d') . '.csv"');
     header('X-Content-Type-Options: nosniff');
@@ -35,7 +42,7 @@ function handleOrdersBulkStatus(): void {
         exit;
     }
     $result = OrderWorkflow::bulkTransition($ids, $to, $note !== '' ? $note : 'Admin bulk status change', Security::adminCan('orders.refund'));
-    $message = strtr(I18n::t('admin.orders.bulk.changed'), ['{count}' => (string)count($result['changed']), '{status}' => $to]);
+    $message = strtr(I18n::t('admin.orders.bulk.changed'), ['{count}' => (string)count($result['changed']), '{status}' => OrderStatusLabels::order($to)]);
     if ($result['changed']) $message .= ' (' . implode(', ', $result['changed']) . ')';
     if ($result['rejected']) {
         $reasons = [];

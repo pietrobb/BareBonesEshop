@@ -80,8 +80,8 @@
       "ttl_days": 1826,
       "field": "received_at",
       "action": "scrub_pii",
-      "scrub_fields": ["customer_name", "customer_email", "reason"],
-      "rationale": "A withdrawal statement is proof of the withdrawal (Directive 2011/83/EU art. 11a) for claims about the refund. After 5 years from receipt the name, e-mail and optional reason are erased; order, items, receipt time and confirmation status stay. LAWYER TO REVIEW the period."
+      "scrub_fields": ["customer_name", "customer_email", "reason", "refund_iban"],
+      "rationale": "A withdrawal statement is proof of the withdrawal (Directive 2011/83/EU art. 11a) for claims about the refund. After 5 years from receipt the name, e-mail, optional reason and the refund IBAN no return took over (an order paid back by hand) are erased; order, items, receipt time and confirmation status stay. LAWYER TO REVIEW the period."
     },
     "rma_requests_text": {
       "table": "rma_requests",

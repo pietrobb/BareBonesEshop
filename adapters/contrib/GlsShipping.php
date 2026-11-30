@@ -90,7 +90,7 @@ class GlsShipping implements ShippingAdapter
     public function labelUnavailableReason(): ?string
     {
         if (!empty($_ENV['SHIP_GLS_CLIENT_ID'])) return 'GLS production API is not connected in this version: create the parcel in MyGLS and enter its tracking number when shipping.';
-        if ((string)($_ENV['SHIP_MOCK_LABELS'] ?? getenv('SHIP_MOCK_LABELS')) === '1') return null;
+        if ((string)(Env::get('SHIP_MOCK_LABELS')) === '1') return null;
         return 'GLS API is not connected: create the parcel in MyGLS and enter its tracking number when shipping (SHIP_MOCK_LABELS=1 enables mock labels for development).';
     }
 
@@ -112,7 +112,7 @@ class GlsShipping implements ShippingAdapter
     /** Without the API, an invented AWB looked like a real parcel. Mock data only when explicitly asked for. */
     private static function assertMock(string $what): void
     {
-        if ((string)($_ENV['SHIP_MOCK_LABELS'] ?? getenv('SHIP_MOCK_LABELS')) !== '1') {
+        if ((string)(Env::get('SHIP_MOCK_LABELS')) !== '1') {
             throw new \RuntimeException("GLS {$what} is not available: the GLS API is not connected (SHIP_MOCK_LABELS=1 enables mock data for development)");
         }
     }

@@ -57,7 +57,12 @@ $stores['stores']['cz'] = array_replace($stores['stores']['default'], ['id'=>'cz
 StoreContext::activate(StoreContext::resolve($stores, '/', '', $store));
 I18n::setLocale('en');
 $foreign = $store === 'default' ? 'cz' : 'default';
-$_SESSION = ['admin_role'=>'manager', 'admin_identity_id'=>1, 'admin_store_permissions'=>[$store=>['products.view','products.edit','shipping.manage','payments.manage']]];
+// R66: shipping/payment writes need the permission in every store of the provider scope (AdminStoreScope::canEveryProviderStore).
+$a05Grants = [$store => ['products.view','products.edit','shipping.manage','payments.manage']];
+foreach ($stores['stores'] as $a05Id => $a05Store) {
+    if ((string)($a05Store['provider_scope'] ?? $a05Id) === StoreContext::current()->providerId()) $a05Grants[(string)$a05Id] ??= ['shipping.manage','payments.manage'];
+}
+$_SESSION = ['admin_role'=>'manager', 'admin_identity_id'=>1, 'admin_store_permissions'=>$a05Grants];
 $tables = [
     'pages' => 'id, store_id, slug, title, status',
     'shipping_methods' => 'id, store_id, code, carrier, name, active',

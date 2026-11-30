@@ -121,7 +121,7 @@ class IncidentMonitor {
                 $threshold = self::digestThreshold($row['code'], $cfg);
                 $digest = $threshold !== null && (int)$row['occurrences'] >= $threshold;
                 if (!$critical && !$digest) continue;
-                if ($pending <= 0 || (int)$row['last_queued_at'] > $now - $cfg['cooldown_seconds']) continue;
+                if ($pending <= 0 || (int)$row['last_queued_at'] > $now - self::cooldown($row['code'], $cfg)) continue;
                 if (in_array($row['notification_status'], ['queued', 'processing'], true) && (int)$row['processing_until'] > $now) continue;
                 $claim = $db->prepare("UPDATE operational_alert_state SET notification_status = 'queued', last_queued_at = :now, processing_until = :lease, delivered_hashes = '[]'
                     WHERE fingerprint = :id AND last_queued_at = :previous AND notification_status = :status");
@@ -280,14 +280,50 @@ class IncidentMonitor {
         };
     }
 
+    /**
+     * R66 (review round 26, medium 8): browser errors come from a public endpoint anyone can post to, so their digest
+     * is alerted at most once per browser_cooldown_seconds (6 h): a shop script that stays broken is still reported
+     * four times a day, but forged reports cannot send the merchant an e-mail and a Telegram message every 15 minutes.
+     */
+    private static function cooldown(string $code, array $cfg): int {
+        return $code === 'storefront.js_error' ? max($cfg['cooldown_seconds'], $cfg['browser_cooldown_seconds']) : $cfg['cooldown_seconds'];
+    }
+
+    /** The digest window (incident_alerts.window_seconds); ClientErrorReports counts each reporter once per window. */
+    public static function windowSeconds(): int {
+        return self::settings()['window_seconds'];
+    }
+
+    /**
+     * R66 (review round 26, medium 8): incidents older than incident_alerts.retention_days (90) and alert states idle
+     * as long are deleted (daily by RetentionCleanup). Was: never, so the table grew for good, by every forged browser
+     * error too. Per store, over the (store_id, occurred_at) index; a state still queued or being sent is kept.
+     */
+    public static function purge(?int $now = null, ?int $days = null): int {
+        $now ??= time();
+        $cutoff = $now - max(1, $days ?? (int)(self::config()['incident_alerts']['retention_days'] ?? 90)) * 86400;
+        $db = Db::get();
+        $deleted = 0;
+        foreach ($db->query('SELECT DISTINCT store_id FROM operational_incidents')->fetchAll(PDO::FETCH_COLUMN) as $store) {
+            $deleted += Db::writeInBatches('operational_incidents', 'DELETE FROM operational_incidents', 'store_id = :store AND occurred_at < :cutoff',
+                [':store' => (string)$store, ':cutoff' => $cutoff], [], 'id', 1000, $db);
+        }
+        $db->prepare("DELETE FROM operational_alert_state WHERE window_started_at < :cutoff AND last_queued_at < :queued
+            AND (notification_status NOT IN ('queued', 'processing') OR processing_until < :now)")
+            ->execute([':cutoff' => $cutoff, ':queued' => $cutoff, ':now' => $now]);
+        return $deleted;
+    }
+
     /** The shop's host (app_url) that names it in a Telegram alert. */
     private static function shopHost(): string {
         return (string)(parse_url((string)(self::config()['app_url'] ?? ''), PHP_URL_HOST) ?: '');
     }
 
     private static function settings(): array {
-        $cfg = array_replace(['enabled' => false, 'recipients' => [], 'locale' => '', 'window_seconds' => 900, 'checkout_failures' => 3, 'browser_errors' => 5, 'cooldown_seconds' => 900, 'lease_seconds' => 300, 'heartbeat_max_age_seconds' => 300, 'telegram' => []], (array)(self::config()['incident_alerts'] ?? []), (array)(StoreContext::current()->config()['incident_alerts'] ?? []));
-        foreach (['window_seconds', 'checkout_failures', 'browser_errors', 'cooldown_seconds', 'lease_seconds', 'heartbeat_max_age_seconds'] as $key) $cfg[$key] = max(1, (int)$cfg[$key]);
+        $cfg = array_replace(['enabled' => false, 'recipients' => [], 'locale' => '', 'window_seconds' => 900, 'checkout_failures' => 3, 'browser_errors' => 5, 'cooldown_seconds' => 900, 'browser_cooldown_seconds' => 21600, 'lease_seconds' => 300, 'heartbeat_max_age_seconds' => 300, 'telegram' => []], (array)(self::config()['incident_alerts'] ?? []),
+            // R66: switched on and the Telegram chat saved in Admin → Alerts & integrations (OperationsSettings).
+            OperationsSettings::incidentAlerts(), (array)(StoreContext::current()->config()['incident_alerts'] ?? []));
+        foreach (['window_seconds', 'checkout_failures', 'browser_errors', 'cooldown_seconds', 'browser_cooldown_seconds', 'lease_seconds', 'heartbeat_max_age_seconds'] as $key) $cfg[$key] = max(1, (int)$cfg[$key]);
         return $cfg;
     }
 }

@@ -247,5 +247,5 @@ assert_true(str_contains($r37pSettings, "in_array(\$input['cross_border_pricing'
 assert_true(Cart::keepsNetAbroad([]) && Cart::keepsNetAbroad(['cross_border_pricing' => 'net']) && !Cart::keepsNetAbroad(['cross_border_pricing' => 'gross']),
     'R37 pricing: an unconfigured store keeps the net abroad');
 $r37pJs = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/themes/default/assets/storefront.js');
-assert_true(str_contains($r37pJs, 'repriceCheckout(result.vat_scenario, result.goods_subtotal)'),
+assert_true(str_contains($r37pJs, 'repriceCheckout(result.vat_scenario, result.goods_subtotal, result.vat_id_notice)'), // R66: + the VIES notice
     'R37 pricing: another OSS rate (another goods subtotal) re-prices the checkout from the shipping preview');

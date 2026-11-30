@@ -48,12 +48,28 @@ class DigitalDelivery {
             && self::orderHasAssets($orderId) && !self::withdrawn($orderId);
     }
 
-    /** Queue the hand-triggered delivery of manualDeliveryAllowed() (false when it is not allowed). */
-    public static function queueManualDelivery(array $order, string $actor): bool {
-        if (!self::manualDeliveryAllowed($order)) return false;
+    /**
+     * Queue the hand-triggered delivery of manualDeliveryAllowed(). R66 (review round 26, low): what it will do, for the
+     * admin's message — 'queued' (links will be mailed), 'delivered' (every download was delivered already: nothing to
+     * send), 'held' (no consent to supply within the withdrawal period: the delivery waits for its end, holdUntil()),
+     * 'refused'. Was: "the customer receives the download links" even when nothing was going to be sent.
+     */
+    public static function queueManualDelivery(array $order, string $actor): string {
+        if (!self::manualDeliveryAllowed($order)) return 'refused';
+        if (self::undelivered((int)$order['id']) === 0) return 'delivered';
+        if (self::holdUntil($order) !== null) return 'held';
         JobQueue::push('digital_fulfill', ['order_id' => (int)$order['id'], 'manual' => true], 1);
         AuditLog::log('digital_delivery', (int)$order['id'], '', 'queued', 'E-book delivery started by hand by ' . $actor);
-        return true;
+        return 'queued';
+    }
+
+    /** How many downloads of the order (line × active asset) grant() would still deliver. */
+    public static function undelivered(int $orderId): int {
+        $stmt = Db::get()->prepare("SELECT COUNT(*) FROM order_items oi JOIN digital_assets da ON da.sku = oi.sku AND da.active = 1
+            WHERE oi.order_id = :order_id AND NOT EXISTS (SELECT 1 FROM digital_entitlements e WHERE e.order_item_id = oi.id AND e.asset_id = da.id
+                AND e.status = 'active' AND e.delivered_at IS NOT NULL)");
+        $stmt->execute([':order_id' => $orderId]);
+        return (int)$stmt->fetchColumn();
     }
 
     /** Whether the consumer sent a withdrawal statement for the order (any store; before the table exists: no). */
@@ -92,6 +108,7 @@ class DigitalDelivery {
         foreach ($assets as $asset) {
             $existing = self::activeForItemAsset((int)$asset['order_item_id'], (int)$asset['id']);
             if ($existing && !empty($existing['delivered_at'])) continue;
+            if (!$existing && self::reinstateDisputed((int)$asset['order_item_id'], (int)$asset['id'])) continue;
             if ($existing) self::revokeIds([(int)$existing['id']], 'delivery_retry');
 
             $rawToken = bin2hex(random_bytes(32));
@@ -125,8 +142,28 @@ class DigitalDelivery {
         return $links;
     }
 
-    /** Why a delivery attempt revoked its entitlements: grant() rotating them, or the delivery mail failing (WorkerJobs). */
-    public const DELIVERY_RETRY_REASONS = ['delivery_retry', 'delivery_email_failed', 'delivery_email_logged'];
+    /**
+     * R66 (review round 26, low): a dispute the shop won pays the order again ('paid' → digital_fulfill). The delivered
+     * download the dispute revoked (FulfillmentDispatcher: reason 'disputed') becomes active again with its link and
+     * its download count. Was: a new link was mailed with the count back at 0. True when one was reinstated.
+     */
+    private static function reinstateDisputed(int $orderItemId, int $assetId): bool {
+        $stmt = Db::get()->prepare("SELECT id FROM digital_entitlements WHERE order_item_id = ? AND asset_id = ? AND status = 'revoked'
+            AND revoked_reason = 'disputed' AND delivered_at IS NOT NULL ORDER BY id DESC LIMIT 1");
+        $stmt->execute([$orderItemId, $assetId]);
+        $id = (int)$stmt->fetchColumn();
+        $stmt->closeCursor();
+        if ($id <= 0) return false;
+        Db::get()->prepare("UPDATE digital_entitlements SET status = 'active', revoked_at = NULL, revoked_reason = NULL, updated_at = " . Db::now() . "
+            WHERE id = ? AND status = 'revoked'")->execute([$id]);
+        return true;
+    }
+
+    /**
+     * Why a delivery attempt revoked its entitlements: grant() rotating them, or the delivery mail failing (WorkerJobs).
+     * R66: also a dispute (won later) that revoked a download not delivered yet: its new link keeps the count.
+     */
+    public const DELIVERY_RETRY_REASONS = ['delivery_retry', 'delivery_email_failed', 'delivery_email_logged', 'disputed'];
 
     /**
      * R54 (review round 19, medium 2): the downloads already counted on the entitlement an earlier delivery attempt of the

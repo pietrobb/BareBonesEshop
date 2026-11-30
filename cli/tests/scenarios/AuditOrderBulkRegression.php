@@ -56,7 +56,7 @@ $stores = Bootstrap::stores();
 $stores['stores']['cz'] = array_replace($stores['stores']['default'], ['id'=>'cz', 'url_prefix'=>'/cz', 'domains'=>[], 'catalog_scope'=>'default', 'currency'=>'czk']);
 StoreContext::activate(StoreContext::resolve($stores, '/', '', $store));
 I18n::setLocale('en');
-$perms = ['manager' => ['orders.view', 'orders.edit', 'orders.print', 'orders.refund'], 'fulfillment' => ['orders.view', 'orders.status', 'orders.print'], 'viewer' => ['orders.view'], 'none' => []][$role];
+$perms = ['manager' => ['orders.view', 'orders.edit', 'orders.print', 'orders.refund', 'orders.export'], 'fulfillment' => ['orders.view', 'orders.status', 'orders.print'], 'viewer' => ['orders.view'], 'none' => []][$role];
 if ($role === 'none') $role = 'manager';
 $_SESSION = ['admin_role'=>$role, 'admin_identity_id'=>1, 'admin_store_permissions'=>[$store=>$perms]];
 $ids = [];
@@ -127,8 +127,8 @@ foreach ($a152Drivers as $a152Driver => $_) {
 
         // CSV export: every cell a spreadsheet would run as a formula starts with an apostrophe.
         $a152Csv = $a152Request('export', []);
-        // R65: the export starts with a UTF-8 BOM (Excel).
-        $a152Rows = array_map(static fn(string $line): array => str_getcsv($line, ',', '"', ''), preg_split('/\r?\n(?=[^\r\n])/', rtrim(preg_replace('/^\xEF\xBB\xBF/', '', $a152Csv['output']), "\n")));
+        // R65: the export starts with a UTF-8 BOM (Excel); R66: ';'-separated (CsvExport::DELIMITER).
+        $a152Rows = array_map(static fn(string $line): array => str_getcsv($line, ';', '"', ''), preg_split('/\r?\n(?=[^\r\n])/', rtrim(preg_replace('/^\xEF\xBB\xBF/', '', $a152Csv['output']), "\n")));
         assert_equals('order_number', $a152Rows[0][0] ?? null, "{$a152Label}: the admin can export orders as CSV");
         $a152ByNumber = [];
         foreach (array_slice($a152Rows, 1) as $a152Row) if (count($a152Row) === count($a152Rows[0])) $a152ByNumber[$a152Row[0]] = array_combine($a152Rows[0], $a152Row);

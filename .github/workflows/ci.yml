@@ -432,8 +432,16 @@ jobs:
           tools: none
 
       - name: Install MySQL/MariaDB client tools
+        # Some hosted runners come up with only the Microsoft apt source (no Ubuntu archive), so
+        # mariadb-client has no install candidate; add the Ubuntu archive back and retry once.
         run: |
           sudo apt-get update
+          if ! apt-cache policy mariadb-client | grep -q 'Candidate: [0-9]'; then
+            . /etc/os-release
+            printf 'Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSuites: %s %s-updates %s-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+              "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" | sudo tee /etc/apt/sources.list.d/ci-ubuntu-archive.sources
+            sudo apt-get update
+          fi
           sudo apt-get install -y mariadb-client
 
       # Root only provisions; the shop and every test connect as bbe_ci, which owns nothing but the

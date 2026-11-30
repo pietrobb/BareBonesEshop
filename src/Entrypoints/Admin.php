@@ -118,6 +118,7 @@ $title = match($page) {
     'my_account' => I18n::t('admin.title.my_account'),
     'email_templates' => I18n::t('admin.title.email_templates'),
     'mail' => I18n::t('admin.title.mail'),
+    'integrations' => I18n::t('admin.title.integrations'),
     'stores' => I18n::t('admin.nav.stores'),
     'reviews'    => I18n::t('admin.title.reviews'),
     'rma'        => I18n::t('admin.title.rma'),
@@ -270,6 +271,7 @@ match($page) {
     'my_account' => pageMyAccount(),
     'email_templates' => pageEmailTemplates(),
     'mail' => pageMailDelivery(),
+    'integrations' => pageIntegrations(),
     'stores' => pageStoreSettings(),
     default      => pageDashboard(),
 };

@@ -110,16 +110,16 @@ try {
         ['https://shop.example.test/themes/default/assets/storefront.js', 0, null],
         ['https://shop.example.test/themes/default/assets/storefront.js', '7', null],
     ] as [$r64aSource, $r64aLine, $r64aExpected]) {
-        assert_equals($r64aExpected, ClientErrorReports::location($r64aSource, $r64aLine, 'shop.example.test'), 'R64 browser errors: ' . $r64aSource . ' line ' . var_export($r64aLine, true));
+        assert_equals($r64aExpected, ClientErrorReports::location($r64aSource, $r64aLine, ['shop.example.test']), 'R64 browser errors: ' . $r64aSource . ' line ' . var_export($r64aLine, true));
     }
-    assert_true(!ClientErrorReports::ingest(str_repeat('x', ClientErrorReports::MAX_BODY_BYTES + 1), 'shop.example.test') && !ClientErrorReports::ingest('{"source":1}', 'shop.example.test'),
+    assert_true(!ClientErrorReports::ingest(str_repeat('x', ClientErrorReports::MAX_BODY_BYTES + 1), ['shop.example.test']) && !ClientErrorReports::ingest('{"source":1}', ['shop.example.test']),
         'R64 browser errors: an oversized or malformed report is dropped');
     $r64aJsFingerprint = hash('sha256', 'default|storefront.js_error|browser');
     $r64aJsAlerts = static fn(): int => count(array_filter(JobQueue::pull(100), static fn(array $job): bool => ($job['payload']['fingerprint'] ?? '') === $r64aJsFingerprint));
     $r64aJs = json_encode(['source' => 'https://shop.example.test/themes/default/assets/storefront.js', 'line' => 120, 'message' => 'Jana Novakova jana@example.test']);
-    for ($r64aI = 0; $r64aI < 4; $r64aI++) assert_true(ClientErrorReports::ingest($r64aJs, 'shop.example.test'), 'R64 browser errors: a shop-script error is recorded');
+    for ($r64aI = 0; $r64aI < 4; $r64aI++) assert_true(ClientErrorReports::ingest($r64aJs, ['shop.example.test'], '198.51.100.' . ($r64aI + 1)), 'R64 browser errors: a shop-script error is recorded');
     assert_equals(0, $r64aJsAlerts(), 'R64 browser errors: four errors in the window are not alerted yet');
-    ClientErrorReports::ingest($r64aJs, 'shop.example.test');
+    ClientErrorReports::ingest($r64aJs, ['shop.example.test'], '198.51.100.5');
     assert_equals(1, $r64aJsAlerts(), 'R64 browser errors: the fifth error in the window queues one alert');
     $r64aJsRows = $r64aDb->query("SELECT context_json FROM operational_incidents WHERE code = 'storefront.js_error'")->fetchAll(PDO::FETCH_COLUMN);
     assert_equals(5, count($r64aJsRows), 'R64 browser errors: every report is an incident row');

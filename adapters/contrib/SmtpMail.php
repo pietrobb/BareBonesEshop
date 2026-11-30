@@ -32,7 +32,7 @@ class SmtpMail implements MailAdapter {
         $cfg = MailSettings::smtpConfig() + $cfg;
         // R28: an empty variable is unset (MailSettings::environmentOverrides()): `SMTP_HOST=` from an .env file or a compose
         // `${SMTP_HOST}` replaced the saved server with '' (and SMTP_PORT= with port 0) while the admin showed the saved one.
-        $env = fn(string $k, $def = '') => (string)getenv($k) !== '' ? getenv($k) : ($cfg[strtolower($k)] ?? $def);
+        $env = fn(string $k, $def = '') => (string)Env::get($k) !== '' ? Env::get($k) : ($cfg[strtolower($k)] ?? $def);
         $this->host       = (string)$env('SMTP_HOST', 'localhost');
         $this->port       = (int)$env('SMTP_PORT', 587);
         $this->username   = (string)$env('SMTP_USER', '');

@@ -52,8 +52,11 @@ class Rma {
      *               reason_required, no_items, rma_exists, iban_required, iban_invalid.
      * @param ?string  $refundIban R65 (review round 25, medium 8): the customer's IBAN for the payout of an order paid
      *               back by hand (ManualRefundPayout); null when the form did not ask for it (a shop's older theme copy).
+     *               R66: without one, the IBAN a withdrawal statement of the order gave (Withdrawal::pendingRefundIban()).
+     * @param ?int     $ownerId    R66: the account the return opened for it belongs to (a withdrawal statement opens it): stored
+     *               without the customer's checks and acknowledgement, which the statement had.
      */
-    public static function create(int $orderId, ?int $customerId, string $reason, array $items, ?string $refundIban = null): array {
+    public static function create(int $orderId, ?int $customerId, string $reason, array $items, ?string $refundIban = null, ?int $ownerId = null): array {
         if ($orderId <= 0) {
             return [false, null, 'invalid_order'];
         }
@@ -63,7 +66,10 @@ class Rma {
         }
         // A cancelled order may have shipped part of its goods first: those units come back through RMA.
         $cancelled = ($order['status'] ?? '') === 'cancelled';
-        if (($order['status'] ?? '') !== 'delivered' && !$cancelled) {
+        // R66 (capability review of M9): a parcel refused after a withdrawal came back ("returned"); the shop (not the
+        // customer: the goods are back already) opens the withdrawn lines' return carrying the refund IBAN.
+        $refusedBack = ($order['status'] ?? '') === 'returned' && ($customerId === null || $customerId <= 0);
+        if (($order['status'] ?? '') !== 'delivered' && !$cancelled && !$refusedBack) {
             return [false, null, 'order_not_returnable'];
         }
         if ($customerId !== null && $customerId > 0
@@ -81,6 +87,7 @@ class Rma {
         }
         $iban = ManualRefundPayout::normalizeIban((string)$refundIban);
         if ($iban !== '' && !BankTransferInstructions::validIban($iban)) return [false, null, 'iban_invalid'];
+        if ($iban === '' && ManualRefundPayout::paidBackByHand($order)) $iban = Withdrawal::pendingRefundIban($orderId);
         if ($iban === '' && $refundIban !== null && ManualRefundPayout::paidBackByHand($order)) return [false, null, 'iban_required'];
         // Multiple partial RMAs may be open at once. Quantity is reserved by all
         // non-rejected requests so concurrent requests cannot over-claim a line:
@@ -111,8 +118,9 @@ class Rma {
                     (store_id, rma_number, order_id, customer_id, status, reason, refund_iban)
                  VALUES (?, ?, ?, ?, 'requested', ?, ?)"
             );
-            $ins->execute([StoreContext::current()->id(), $rmaNumber, $orderId, $customerId ?: null, $reason, $iban !== '' ? $iban : null]);
+            $ins->execute([StoreContext::current()->id(), $rmaNumber, $orderId, $customerId ?: ($ownerId ?: null), $reason, $iban !== '' ? $iban : null]);
             $rmaId = (int)$db->lastInsertId();
+            if ($iban !== '') Withdrawal::handOverRefundIban($orderId);
 
             $itemIns = $db->prepare(
                 "INSERT INTO rma_items
@@ -224,7 +232,27 @@ class Rma {
         $sql .= " WHERE id = ? AND store_id = ?";
         $params[] = $rmaId;
         $params[] = StoreContext::current()->id();
-        return Db::get()->prepare($sql)->execute($params);
+        $stmt = Db::get()->prepare($sql);
+        if (!$stmt->execute($params)) return false;
+        if ($stmt->rowCount() > 0 && in_array($newStatus, ['approved', 'rejected'], true)) self::notifyDecision($current, $newStatus, $adminNote);
+        return true;
+    }
+
+    /**
+     * R66 (review 26, low): the customer is e-mailed the decision on a return request — approved (send the goods to the
+     * seller's address) or rejected (with the admin's note). Was: rma_received promised "we will let you know", then
+     * nothing came; the customer saw the decision only in the account, a guest never.
+     */
+    private static function notifyDecision(array $rma, string $status, string $adminNote): void {
+        $order = Orders::byId((int)$rma['order_id']);
+        if ($order === null || trim((string)($order['customer_email'] ?? '')) === '') return;
+        $seller = ConsumerNotice::mailVars($order);
+        JobQueue::push('email_send', ['template' => 'rma_' . $status, 'to' => (string)$order['customer_email'], 'locale' => (string)($order['locale'] ?? ''),
+            'order_id' => (int)$order['id'], 'vars' => [
+                'rma_number' => (string)$rma['rma_number'],
+                'admin_note' => $adminNote !== '' ? $adminNote : (string)($rma['admin_note'] ?? ''),
+                'seller_name' => $seller['seller_name'], 'seller_address' => $seller['seller_address'], 'seller_email' => $seller['seller_email'],
+            ]], 4);
     }
 
     public static function byId(int $id): ?array {

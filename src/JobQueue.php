@@ -23,16 +23,22 @@ class JobQueue {
         if (self::$forceFile) return null;
         if (self::$backendOverride !== null) return self::$backendOverride;
         if (self::$configuredBackend !== null) return self::$configuredBackend;
-        $cfg = require AppConfig::path(dirname(__DIR__));
+        self::$configuredBackend = self::backendFor(require AppConfig::path(dirname(__DIR__)));
+        return self::$configuredBackend;
+    }
+
+    /** The backend a config names (null = the file queue in jobs_dir). */
+    public static function backendFor(array $cfg): ?QueueBackend {
         $queue = is_array($cfg['queue'] ?? null) ? $cfg['queue'] : [];
         $name = strtolower((string)($queue['backend'] ?? 'file'));
-        self::$configuredBackend = match ($name) {
+        // R66 (review 26, high 1): a staging copy on the live Redis prefix would run live's jobs and live would run its.
+        if ($name === 'redis' && ($refused = StagingClone::sharedQueueRefusal($cfg)) !== null) throw new RuntimeException($refused);
+        return match ($name) {
             'database', 'db' => new DatabaseQueue(Db::get(), (int)($queue['lease_seconds'] ?? 300)),
             'redis' => new RedisQueue(is_array($queue['redis'] ?? null) ? $queue['redis'] + ['lease_seconds' => $queue['lease_seconds'] ?? 300] : []),
             'file' => null,
             default => throw new RuntimeException('Unknown queue backend: ' . $name),
         };
-        return self::$configuredBackend;
     }
 
     private static function dir(): string {

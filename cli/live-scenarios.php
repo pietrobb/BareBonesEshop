@@ -18,6 +18,8 @@ require_once __DIR__ . '/cli-only.php';
  *   LIVE_BASIC_AUTH            user:password of a password-protected staging
  *   LIVE_ACCOUNT_EMAIL, LIVE_ACCOUNT_PASSWORD   a test customer account to sign in with
  *   BBE_ALERT_TELEGRAM_BOT_TOKEN, BBE_ALERT_TELEGRAM_CHAT_ID   Telegram directly (also when the shop cannot alert)
+ *   LIVE_TRACE=1               keep a Playwright trace of each failure (it holds the passwords, token and cookies)
+ * The report goes to <private_runtime_dir>/live-reports/<time>-<random>/ (0700), never under the shop or the web root.
  * Exit: 0 all scenarios passed, 1 a scenario failed, 2 usage/configuration error.
  */
 require_once __DIR__ . '/../src/autoload.php';
@@ -47,12 +49,20 @@ if ($token !== '' && strlen($token) < 32) {
     exit(2);
 }
 $root = dirname(__DIR__);
-$reportDir = (string)($options['report-dir'] ?? ($root . '/live-report/' . gmdate('Ymd-His')));
-if (!is_dir($reportDir) && !mkdir($reportDir, 0775, true)) {
-    fwrite(STDERR, "Cannot create the report directory {$reportDir}\n");
+// R66 (review 26, high 2): the report holds the staging password, the token and cookies: never under the web root, 0700.
+$shopConfigFile = AppConfig::path($root);
+$shopConfig = is_file($shopConfigFile) ? (static fn(string $f): mixed => require $f)($shopConfigFile) : null;
+umask(0077);
+try {
+    $reportDir = LiveScenarioReport::reportDir($root, isset($options['report-dir']) && $options['report-dir'] !== false ? (string)$options['report-dir'] : null,
+        is_array($shopConfig) ? $shopConfig : null);
+    LiveScenarioReport::createReportDir($reportDir);
+} catch (InvalidArgumentException|RuntimeException $e) {
+    fwrite(STDERR, $e->getMessage() . "\n");
     exit(2);
 }
 $reportDir = (string)realpath($reportDir);
+$trace = getenv('LIVE_TRACE') === '1';
 $cli = $root . '/node_modules/@playwright/test/cli.js';
 if (!is_file($cli)) {
     fwrite(STDERR, "Playwright is not installed: run npm ci && npx playwright install chromium webkit\n");
@@ -61,7 +71,7 @@ if (!is_file($cli)) {
 
 $env = getenv();
 unset($env['LIVE_SYNTHETIC_TOKEN']);
-$env = array_merge($env, ['LIVE_BASE_URL' => $url, 'LIVE_REPORT_DIR' => $reportDir]);
+$env = array_merge($env, ['LIVE_BASE_URL' => $url, 'LIVE_REPORT_DIR' => $reportDir, 'LIVE_TRACE' => $trace ? '1' : '0']);
 if ($token !== '') $env['LIVE_SYNTHETIC_TOKEN'] = $token;
 foreach (['product' => 'LIVE_PRODUCT_PATH', 'category' => 'LIVE_CATEGORY_PATH', 'search' => 'LIVE_SEARCH_TERM'] as $option => $name) {
     if (isset($options[$option]) && $options[$option] !== false) $env[$name] = (string)$options[$option];
@@ -76,6 +86,10 @@ if (!is_resource($process)) {
 }
 fclose($pipes[0]);
 $playwrightExit = proc_close($process);
+$basicAuth = (string)(getenv('LIVE_BASIC_AUTH') ?: '');
+LiveScenarioReport::redact($reportDir, [$token, $basicAuth, explode(':', $basicAuth, 2)[1] ?? '',
+    (string)(getenv('LIVE_ACCOUNT_PASSWORD') ?: '')]);
+if ($trace) fwrite(STDERR, "LIVE_TRACE=1: the Playwright traces in {$reportDir} hold the staging password, the token and session cookies; delete them when done\n");
 
 $results = is_file($reportDir . '/results.json') ? json_decode((string)file_get_contents($reportDir . '/results.json'), true) : null;
 $summary = LiveScenarioReport::summarize(is_array($results) ? $results : []);

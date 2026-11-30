@@ -174,8 +174,10 @@ return [
         'locale' => '',
         'window_seconds' => 900,
         'checkout_failures' => 3,
-        'browser_errors' => 5, // shop-script errors in customers' browsers per window before an alert
+        'browser_errors' => 5, // shop-script errors per window (each client counted once) before an alert
         'cooldown_seconds' => 900,
+        'browser_cooldown_seconds' => 21600, // at most one browser-error alert per 6 h (the endpoint is public)
+        'retention_days' => 90, // incidents and idle alert states are deleted after this (daily cleanup job)
         'lease_seconds' => 300,
         'heartbeat_max_age_seconds' => 300,
         // Same alerts to a Telegram chat as well (create a bot with @BotFather; chat_id of the chat/group/@channel).

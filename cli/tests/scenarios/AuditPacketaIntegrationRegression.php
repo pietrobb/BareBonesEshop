@@ -185,8 +185,29 @@ try {
         $pkKept, PacketaSettings::apiPassword(), PacketaSettings::sender(),
         PacketaSettings::environmentOverrides(), str_contains($pkEnvForm, 'data-packeta-env="SHIP_PACKETA_SENDER"'), PacketaSettings::defaultWeightG(),
     ], 'Packeta settings: an empty password field keeps the saved one; SHIP_PACKETA_* variables win and lock their fields');
+    // A staging copy (R66 Env) sees no SHIP_PACKETA_* variable: it must not book, cancel or track live packets.
+    Env::resetForTesting(true);
+    try {
+        $pkStaging = [PacketaSettings::apiPassword(), PacketaSettings::sender(), PacketaSettings::environmentOverrides()];
+    } finally {
+        Env::resetForTesting(null);
+    }
+    assert_equals([$pkPassword, 'PK test sender', []], $pkStaging, 'Packeta settings: on a staging copy the SHIP_PACKETA_* variables read as unset');
     putenv('SHIP_PACKETA_API_PASSWORD');
     putenv('SHIP_PACKETA_SENDER');
+    // One key for the whole Packeta: without one in packeta.json, the key saved in Alerts & integrations (R66) is used.
+    rename($pkDir . '/' . PacketaSettings::FILE, $pkDir . '/' . PacketaSettings::FILE . '.pk');
+    PacketaSettings::forget();
+    try {
+        OperationsSettings::save(['packeta_api_key' => 'PkOpsKey01234567']);
+        $pkFallback = [PacketaSettings::apiKey(), PacketaSettings::configured()];
+        OperationsSettings::save(['packeta_api_key' => '', 'clear_packeta_api_key' => true]);
+    } finally {
+        rename($pkDir . '/' . PacketaSettings::FILE . '.pk', $pkDir . '/' . PacketaSettings::FILE);
+        PacketaSettings::forget();
+    }
+    assert_equals(['PkOpsKey01234567', false], $pkFallback, 'Packeta settings: the API key saved in Alerts & integrations serves labels and the widget too (no password: not connected)');
+    assert_equals($pkKey, PacketaSettings::apiKey(), 'Packeta settings: the key saved in Shipping → Packeta wins over the one in Alerts & integrations');
 } catch (Throwable $e) {
     $pkFail('client and settings', $e);
 }
@@ -403,6 +424,7 @@ try {
         if ($pkEnvValue !== null) $_ENV[$pkName] = $pkEnvValue;
     }
     @unlink($pkDir . '/' . PacketaSettings::FILE);
+    @unlink($pkDir . '/' . OperationsSettings::FILE);
     @unlink($pkDir . '/packeta-tracking.last');
     @rmdir($pkDir);
     DataOverrides::setDirForTesting(null);

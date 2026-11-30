@@ -147,8 +147,10 @@ final class MysqlUpdateDatabaseBackup implements UpdateDatabaseBackup
      * single-transaction dump of live, imported into $database with live's character set. An existing $database is
      * replaced only with $replace (a refresh of the same staging); it is never the live database.
      */
-    public function copyInto(string $database, string $workingDirectory, bool $replace): void
+    public function copyInto(string $database, string $workingDirectory, bool $replace, ?callable $mayReplace = null): void
     {
+        // R66 (review 26, medium 7): $mayReplace(server, database) throws unless the database is the staging copy's own.
+        if ($replace && $mayReplace === null) throw new InvalidArgumentException('Replacing a MySQL database needs the check that it is the staging copy');
         if (!preg_match('/^[A-Za-z0-9_]{1,64}$/D', $database) || strcasecmp($database, $this->database) === 0 || strcasecmp($database, $this->probeDatabase) === 0) {
             throw new InvalidArgumentException('The staging database must be a plain name other than the live database');
         }
@@ -158,6 +160,7 @@ final class MysqlUpdateDatabaseBackup implements UpdateDatabaseBackup
             $server = $this->serverConnection();
             if ($this->schemaExists($server, $database)) {
                 if (!$replace) throw new RuntimeException("MySQL database {$database} already exists (refresh an existing staging with --refresh)");
+                $mayReplace($server, $database);
                 $server->exec('DROP DATABASE ' . $this->quoteIdentifier($database));
             }
             $this->createSchema($server, $database, $schema);

@@ -12,8 +12,7 @@ return [
     'awaiting_payment' => 'orders.view',
     'abandoned_carts' => 'orders.view',
     'invoice_pdf' => 'orders.view',
-    'delivery_note' => 'orders.print',
-    'shipping_label' => 'orders.print',
+    'delivery_note' => 'orders.print', 'shipping_label' => 'orders.print',
     'import'     => 'import',
     'cache'      => 'cache',
     'audit'      => 'reports.view',
@@ -46,5 +45,6 @@ return [
     'my_account' => '', // R14 UX4: any signed-in admin, own password and TOTP only
     'email_templates' => 'emails.manage',
     'mail'       => 'mail.manage', // SMTP login of the whole installation: owner only
+    'integrations' => 'mail.manage', // R66: alert addresses, Telegram, Packeta key, staging copy of the whole installation: owner only
     'stores'     => 'stores.manage',
 ];

@@ -114,7 +114,8 @@ final class ConsumerNotice {
     public static function mailVars(array $order): array {
         $legal = self::sellerLegal($order);
         $adr = self::adr($legal);
-        [$ico, $dic, $icDph] = [trim((string)($legal['ico'] ?? '')), trim((string)($legal['dic'] ?? '')), trim((string)($legal['ic_dph'] ?? ''))];
+        [$ico, $icDph] = [trim((string)($legal['ico'] ?? '')), trim((string)($legal['ic_dph'] ?? ''))];
+        $dic = SellerLegal::distinctTaxNumber(trim((string)($legal['dic'] ?? '')), $icDph);
         $address = trim(implode(', ', array_filter([
             (string)($legal['street'] ?? ''), trim(OrderAddress::displayPostcode((string)($legal['zip'] ?? ''), (string)($legal['country'] ?? '')) . ' ' . (string)($legal['city'] ?? '')), (string)($legal['country'] ?? ''),
         ])));

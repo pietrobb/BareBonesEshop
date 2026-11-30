@@ -49,11 +49,10 @@ final class PacketaSettings
         return self::$cache[$path] = is_array($data) ? $data : [];
     }
 
-    /** An environment variable ($_ENV first, as the adapter always read it), trimmed; '' when unset. */
+    /** An environment variable ($_ENV first, as the adapter always read it), trimmed; '' when unset or on a staging copy (Env). */
     public static function env(string $name): string
     {
-        $value = $_ENV[$name] ?? getenv($name);
-        return is_scalar($value) ? trim((string)$value) : '';
+        return trim((string)Env::get($name));
     }
 
     /** @return array<string, string> saved field => environment variable that currently overrides it */
@@ -68,7 +67,8 @@ final class PacketaSettings
 
     public static function apiKey(?array $config = null): string
     {
-        return self::env(self::ENV['api_key']) ?: trim((string)(self::raw($config)['api_key'] ?? ''));
+        // Else the key saved in Admin → Alerts & integrations (R66, pick-up point feed): one key for the whole Packeta.
+        return self::env(self::ENV['api_key']) ?: (trim((string)(self::raw($config)['api_key'] ?? '')) ?: OperationsSettings::packetaApiKey($config));
     }
 
     /** The API key in the documented form (letters and digits; 16 characters at Packeta), else ''. */

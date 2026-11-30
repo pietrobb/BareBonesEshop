@@ -35,7 +35,7 @@ function pageMailDelivery(): void {
     <p class="muted"><?= esc(I18n::t('admin.mail.intro')) ?></p>
     <div class="card" data-mail-status="<?= esc($provider) ?>">
         <p><?= esc(I18n::format('admin.mail.current', ['provider' => adminCodeLabel('admin.mail.provider.', $provider), 'from' => MailService::sender()])) ?></p>
-        <?php if ((string)getenv('MAIL_ADAPTER') !== ''): ?><p class="muted"><?= esc(I18n::format('admin.mail.env_locked', ['name' => 'MAIL_ADAPTER'])) ?></p><?php endif; ?>
+        <?php if ((string)Env::get('MAIL_ADAPTER') !== ''): ?><p class="muted"><?= esc(I18n::format('admin.mail.env_locked', ['name' => 'MAIL_ADAPTER'])) ?></p><?php endif; ?>
         <?php if (MailSettings::mode() === null && !in_array($configured, MailSettings::MODES, true)): ?>
         <p class="muted" data-mail-config-provider><?= esc(I18n::format('admin.mail.other_provider', ['provider' => $configured])) ?></p>
         <?php endif; ?>

@@ -12,6 +12,13 @@
 final class CsvExport
 {
     /**
+     * R66 (review round 26, medium 10): ";" like the import templates (ImportTemplates::DELIMITER), so Excel in SK/CZ/DE
+     * (list separator ";") opens the admin exports in columns; was "," and every row landed in one cell. The import reads
+     * both delimiters, so an edited export still imports back.
+     */
+    public const DELIMITER = ImportTemplates::DELIMITER;
+
+    /**
      * @param resource $out
      * @param list<string> $header
      * @param callable(array<string,mixed>): list<mixed> $mapRow database row to CSV cells (already escaped)
@@ -20,11 +27,11 @@ final class CsvExport
      */
     public static function stream($out, PDOStatement $stmt, array $header, callable $mapRow, string $export): int
     {
-        fputcsv($out, $header, ',', '"', '');
+        fputcsv($out, $header, self::DELIMITER, '"', '');
         $count = 0;
         try {
             while (($row = $stmt->fetch(PDO::FETCH_ASSOC)) !== false) {
-                fputcsv($out, $mapRow($row), ',', '"', '');
+                fputcsv($out, $mapRow($row), self::DELIMITER, '"', '');
                 $count++;
             }
         } catch (PDOException $e) {

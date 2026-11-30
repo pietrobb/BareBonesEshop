@@ -8,7 +8,7 @@ function renderWithdrawal(): string {
         'name' => mb_substr(Security::str($_POST['name'] ?? ''), 0, 191),
         'reason' => mb_substr(Security::str($_POST['reason'] ?? ''), 0, 2000),
     ];
-    $view = ['error' => '', 'done' => '', 'review' => false, 'show_form' => true, 'items' => []];
+    $view = ['error' => '', 'done' => '', 'review' => false, 'show_form' => true, 'items' => [], 'asks_iban' => false];
     $step = $_SERVER['REQUEST_METHOD'] === 'POST' ? Security::str($_POST['withdrawal_step'] ?? '') : '';
     if ($step !== '') {
         if (!Security::csrfValidate()) {
@@ -20,22 +20,31 @@ function renderWithdrawal(): string {
         } else {
             $order = Withdrawal::findOrder($values['order_number'], $values['email']);
             $refusal = $order === null ? 'not_found' : Withdrawal::refusal($order);
+            $ibanError = null;
             if ($refusal === null && $step === 'confirm') {
                 $itemIds = array_map('intval', array_filter((array)($_POST['items'] ?? []), 'is_scalar'));
-                $result = Withdrawal::submit($order, $values['name'], $itemIds, $values['reason']);
+                $result = Withdrawal::submit($order, $values['name'], $itemIds, $values['reason'], isset($_POST['refund_iban']) ? mb_substr(Security::str($_POST['refund_iban']), 0, 64) : null);
                 $refusal = $result['error'];
                 if ($result['ok']) {
                     $view['done'] = $t(match ($result['confirmation']) { 'sent' => 'withdrawal.done', 'logged' => 'withdrawal.done_logged', default => 'withdrawal.done_no_mail' },
                         ['at' => ShopTime::stamp($result['received_at']), 'email' => (string)$order['customer_email'], 'order' => (string)$order['order_number']]);
                     $view['show_form'] = false;
                 }
-            } elseif ($refusal === null) {
+                // R66: a mistyped IBAN shows the review again, with the account form's message.
+                if ($refusal === 'iban_invalid') {
+                    $ibanError = $t('account.return_iban_invalid');
+                    $refusal = null;
+                }
+            }
+            if ($refusal === null && ($step !== 'confirm' || $ibanError !== null)) {
                 $view['review'] = true;
                 $view['show_form'] = false;
                 if ($values['name'] === '') $values['name'] = (string)$order['customer_name'];
                 $view['items'] = array_map(static fn(array $item): array => [
                     'id' => (int)$item['id'], 'name' => (string)$item['name'], 'quantity' => (int)$item['quantity'],
                 ], Withdrawal::openItems($order));
+                $view['asks_iban'] = Withdrawal::asksIban($order);
+                if ($ibanError !== null) $view['error'] = $ibanError;
             }
             if ($refusal !== null) {
                 if ($refusal === 'not_found') http_response_code(422);
@@ -56,5 +65,7 @@ function renderWithdrawal(): string {
         'review_hint' => $t('withdrawal.review_hint'),
         'items_label' => $t('withdrawal.items'),
         'confirm_label' => $t('withdrawal.confirm'),
+        'iban_label' => $t('account.refund_iban'),
+        'iban_hint' => $t('account.refund_iban_hint'),
     ]);
 }

@@ -36,6 +36,11 @@ if (MaintenanceMode::active(dirname(__DIR__))) {
 // The file backend needs a process lock; durable backends use per-job atomic leases
 // and intentionally permit multiple workers.
 $cfg = require AppConfig::path(dirname(__DIR__));
+// R66 (review 26, medium 7): a staging copy past its retention works on no customer's data until it is refreshed.
+if (($stagingSettings = StagingGuard::settings($cfg)) !== null && ($expired = StagingGuard::expiredRefusal($stagingSettings)) !== null) {
+    if ($verbose) echo "{$expired}\n";
+    exit(0);
+}
 $lock = null;
 $lockFile = null;
 if (!JobQueue::supportsConcurrentWorkers()) {
@@ -74,6 +79,8 @@ $handlers = [
     SalesDaily::JOB     => [SalesDaily::class, 'handleJob'],
     PacketaTracking::JOB => [PacketaTracking::class, 'handleJob'],
     'incident_notify'   => static fn(array $payload): int => IncidentMonitor::notify((string)($payload['fingerprint'] ?? '')),
+    OperationsTasks::STAGING_JOB => [OperationsTasks::class, 'handleStagingJob'],
+    Withdrawal::RETURN_JOB => static fn(array $payload): int => Withdrawal::openWithdrawnReturn($payload),
 ];
 
 // Release abandoned unpaid reservations in every store on every cron worker run. Provider
@@ -130,6 +137,15 @@ try {
     if (PacketaTracking::enqueueIfDue(WorkerJobs::workerJobsDir($cfg) . '/packeta-tracking.last') && $verbose) echo "Packeta tracking job queued\n";
 } catch (\Throwable $e) {
     Logger::exception('worker.packeta_tracking_schedule_failed', $e);
+}
+
+// R66: the Packeta pick-up point feed 4 times a day once an API key is set (no cron line for
+// cli/packeta-pickup-points.php needed: hosting without a command line could not add one).
+try {
+    $pickupPoints = OperationsTasks::refreshPickupPoints();
+    if ($verbose && $pickupPoints !== null) echo 'Packeta pick-up points: ' . json_encode($pickupPoints) . "\n";
+} catch (\Throwable $e) {
+    Logger::exception('worker.packeta_points_failed', $e);
 }
 
 // Optional daily low-stock digest (stock_alerts.digest_hour); claimed once per store and day,

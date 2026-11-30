@@ -94,8 +94,14 @@ try {
     preg_match_all('#hreflang="([^"]+)" href="([^"]*)"#', (string)(new ReflectionMethod(StorefrontSeo::class, 'hreflang'))->invoke(null, $r65hAlt), $r65hM);
     $r65hPage = array_combine($r65hM[1], array_map($r65hHref, $r65hM[2]));
     $r65hBroken = array_filter($r65hPage, static fn(string $href): bool => preg_match('#^/[a-z]{2}/at(/|$)#', $href) === 1);
-    assert_equals(['/', [], '/de/?page=contact', '/en/?page=contact'], [Bootstrap::hreflangAlternates('/at/')['pathNoPrefix'], $r65hBroken, $r65hPage['de-DE'] ?? null, $r65hPage['en'] ?? null],
-        'R65 medium 6: the /at page strips its own prefix and links the German and English pages (was: /de/at/, /en/at/, /cs/at/ — 404): ' . json_encode($r65hPage));
+    // R66 (review 26, low): the /at page announces itself under the shared de-DE (self-reference); was: de-DE → /de/.
+    assert_equals(['/', [], '/at/?page=contact', '/en/?page=contact'], [Bootstrap::hreflangAlternates('/at/')['pathNoPrefix'], $r65hBroken, $r65hPage['de-DE'] ?? null, $r65hPage['en'] ?? null],
+        'R65 medium 6 + R66: the /at page strips its own prefix, links the English page and refers to itself under de-DE (was: /de/at/, /en/at/, /cs/at/ — 404): ' . json_encode($r65hPage));
+    StoreContext::activate(StoreContext::resolve($r65hCfg, '/de/', '', 'de'));
+    preg_match_all('#hreflang="([^"]+)" href="([^"]*)"#', (string)(new ReflectionMethod(StorefrontSeo::class, 'hreflang'))->invoke(null, Bootstrap::hreflangAlternates('/de/?page=contact')), $r65hM);
+    $r65hDe = array_combine($r65hM[1], array_map($r65hHref, $r65hM[2]));
+    assert_equals('/de/?page=contact', $r65hDe['de-DE'] ?? null, 'R66: the first German store keeps de-DE on its own pages: ' . json_encode($r65hDe));
+    StoreContext::activate(StoreContext::resolve($r65hCfg, '/at/', '', 'at'));
 
     // The sitemap gives the /at home page the alternates its page announces (was: hreflang "de" → /at/ the page has not).
     preg_match_all('#hreflang="([^"]+)" href="([^"]*)"#', (string)(new ReflectionMethod(StorefrontSeo::class, 'hreflang'))->invoke(null, Bootstrap::hreflangAlternates('/at/')), $r65hM);

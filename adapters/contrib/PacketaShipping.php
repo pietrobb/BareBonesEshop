@@ -23,7 +23,7 @@ class PacketaShipping implements ShippingLifecycleAdapter
     public function __construct(array $config = [])
     {
         $this->freeAboveCents = (int)($_ENV['SHIP_PACKETA_FREE_ABOVE'] ?? 5000);
-        $dir = (string)($_ENV['SHIP_PACKETA_POINTS_DIR'] ?? getenv('SHIP_PACKETA_POINTS_DIR') ?: '');
+        $dir = (string)(Env::get('SHIP_PACKETA_POINTS_DIR') ?: '');
         $this->pointsDir = $dir !== '' ? rtrim($dir, '/\\')
             : rtrim((string)($config['private_cache_dir'] ?? $config['cache_dir'] ?? sys_get_temp_dir()), '/\\') . '/packeta';
     }
@@ -109,7 +109,7 @@ class PacketaShipping implements ShippingLifecycleAdapter
         if (PacketaSettings::configured()) return null;
         if (PacketaSettings::passwordUnreadable()) return 'Packeta production API is not connected: the saved API password cannot be decrypted (admin_identity_key changed); enter it again in Admin → Shipping → Packeta.';
         if (PacketaSettings::apiKey() !== '') return 'Packeta production API is not connected: enter the API password in Admin → Shipping → Packeta (or SHIP_PACKETA_API_PASSWORD); until then create the parcel in the Packeta client portal and enter its tracking number when shipping.';
-        if ((string)($_ENV['SHIP_MOCK_LABELS'] ?? getenv('SHIP_MOCK_LABELS')) === '1') return null;
+        if ((string)Env::get('SHIP_MOCK_LABELS') === '1') return null;
         return 'Packeta API is not connected: enter the API key and password in Admin → Shipping → Packeta, or create the parcel in the Packeta client portal and enter its tracking number when shipping (SHIP_MOCK_LABELS=1 enables mock labels for development).';
     }
 
@@ -481,7 +481,7 @@ class PacketaShipping implements ShippingLifecycleAdapter
     /** Without the API, an invented AWB looked like a real parcel. Mock data only when explicitly asked for. */
     private static function assertMock(string $what): void
     {
-        if ((string)($_ENV['SHIP_MOCK_LABELS'] ?? getenv('SHIP_MOCK_LABELS')) !== '1') {
+        if ((string)(Env::get('SHIP_MOCK_LABELS')) !== '1') {
             throw new \RuntimeException("Packeta {$what} is not available: the Packeta API is not connected (SHIP_MOCK_LABELS=1 enables mock data for development)");
         }
     }

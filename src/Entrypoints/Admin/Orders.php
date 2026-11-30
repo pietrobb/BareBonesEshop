@@ -181,7 +181,7 @@ function pageOrders(): void {
             <button class="btn" type="submit"><?= esc(I18n::t('admin.btn.apply')) ?></button>
         </form>
         <?php $filterFields = '<input type="hidden" name="csrf_token" value="' . esc(Security::csrfToken()) . '"><input type="hidden" name="status" value="' . esc(Security::str($statusFilter)) . '"><input type="hidden" name="payment_status" value="' . esc(Security::str($paymentStatusFilter)) . '">'; ?>
-        <form method="post" action="admin.php?p=orders&amp;action=export" style="margin-bottom:1rem"><?= $filterFields ?><button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.orders.export_csv')) ?></button></form>
+        <?php if (Security::adminCan('orders.export')): ?><form method="post" action="admin.php?p=orders&amp;action=export" style="margin-bottom:1rem"><?= $filterFields ?><button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.orders.export_csv')) ?></button></form><?php endif; ?>
         <form method="post" action="admin.php?p=orders&amp;action=bulk_status" id="orders-bulk">
         <?= $filterFields ?>
         <div class="sales-toolbar" style="margin-bottom:1rem">
@@ -696,7 +696,8 @@ function handleRmaStatus(): void {
         } elseif ($status !== 'refunded' && !Rma::setStatus($id, $status)) {
             throw new LogicException(I18n::t('admin.rma.transition_refused'));
         }
-        setFlash('ok', I18n::format('admin.rma.status_changed', ['id' => $id, 'status' => $status]));
+        // R66 (review 26, low): flashes name a status by its label (was: the raw code "approved").
+        setFlash('ok', I18n::format('admin.rma.status_changed', ['id' => $id, 'status' => OrderStatusLabels::rma($status)]));
     } catch (Throwable $e) {
         setFlash('err', I18n::format('admin.rma.status_failed', ['error' => $e->getMessage()]));
     }
@@ -730,7 +731,7 @@ function handleOrderStatus(): void {
 
     try {
         OrderWorkflow::transition($orderId, $newStatus, $note ?: 'Admin status change');
-        setFlash('ok', I18n::format('admin.order.msg.status_changed', ['status' => $newStatus]));
+        setFlash('ok', I18n::format('admin.order.msg.status_changed', ['status' => OrderStatusLabels::order($newStatus)]));
     } catch (\LogicException $e) {
         setFlash('err', I18n::t('admin.order.msg.invalid_transition'));
     } catch (\Throwable $e) {

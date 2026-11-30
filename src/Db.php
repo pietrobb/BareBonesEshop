@@ -118,6 +118,16 @@ class Db {
     }
 
     /**
+     * R66 (review round 26, M5): between the batches of a long SQLite writer (feed sync, CSV import, bulk stock). Writers
+     * waiting for the lock sleep in SQLite's busy handler (up to 100 ms between tries), so a writer that begins its next
+     * batch right after the commit keeps the lock: with a 30 000-item feed 3 of 10 other writes gave up after busy_timeout.
+     * A pause longer than that sleep lets them in. Not inside a caller's transaction (it keeps the lock anyway), not on MySQL.
+     */
+    public static function yieldWriteLock(): void {
+        if (self::driver() === 'sqlite' && !self::transactionOpen()) usleep(120_000);
+    }
+
+    /**
      * $fn() in its own transaction, run again (up to three times) when MySQL picked it as a deadlock victim: the server
      * rolled the whole transaction back, so a savepoint is gone and only the whole transaction can run again. Inside a
      * caller's transaction it runs once in a savepoint (the caller owns the retry). $fn may roll back itself (nothing is

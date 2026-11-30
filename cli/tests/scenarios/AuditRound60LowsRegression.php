@@ -57,7 +57,9 @@ if ($action === 'setup') {
 }
 Bootstrap::initStoreContext('/', '', 'default');
 I18n::setLocale('en');
-$_SESSION = ['admin_role' => 'manager', 'admin_identity_id' => 1, 'admin_store_permissions' => ['default' => ['shipping.manage', 'payments.manage']]];
+// R66: shipping/payment writes need the permission in every store of the provider scope (the suite may add stores).
+$_SESSION = ['admin_role' => 'manager', 'admin_identity_id' => 1, 'admin_store_permissions' => array_fill_keys(
+    array_map('strval', array_keys(Bootstrap::stores()['stores'] ?? ['default' => []])), ['shipping.manage', 'payments.manage'])];
 $_GET = [];
 $count = static fn(string $sql): int => (int)$pdo->query($sql)->fetchColumn();
 ob_start();

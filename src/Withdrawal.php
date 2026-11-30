@@ -6,13 +6,17 @@
  * withdraws without giving a reason, also before the goods are delivered, and confirms the statement in a
  * separate step. The shop records it with the time it was received and acknowledges it on a durable medium
  * (e-mail with the statement and that time). Withdrawing is not a return: the merchant then cancels or takes the
- * goods back through RMA as usual; a merchant_notify job tells the merchant.
+ * goods back through RMA as usual; a merchant_notify job tells the merchant. R66: on an order paid back by hand the
+ * statement carries the IBAN of the refund and opens the return of delivered goods itself (submit()).
  *
  * Withdrawal period: 14 days after delivery, or after the order for digital content only (withinPeriod();
  * rma_return_window_days may only extend it).
  * Wording is a technical baseline for a lawyer to review.
  */
 class Withdrawal {
+    /** R66: the job the order's delivery queues to open the return of goods withdrawn on their way (openWithdrawnReturn()). */
+    public const RETURN_JOB = 'withdrawal_return';
+
     public const PERIOD_DAYS = 14;
 
     /** Orders a consumer can no longer withdraw from: nothing left to withdraw from. */
@@ -173,12 +177,81 @@ class Withdrawal {
     }
 
     /**
-     * Record the statement for the selected open lines (order_item ids) and acknowledge it.
-     * @return array{ok: bool, error: ?string, id: int, received_at: string, confirmation: string}
+     * R66 (review round 26, medium 9): whether the form asks for the IBAN of the refund — an order paid back by hand
+     * (bank transfer, cash on delivery: ManualRefundPayout) whose money the shop has. Was: never, so a withdrawal from
+     * such an order had no way to its payout (no account to pay to, no return carrying one).
      */
-    public static function submit(array $order, string $name, array $itemIds, string $reason = ''): array {
+    public static function asksIban(array $order): bool {
+        return ManualRefundPayout::paidBackByHand($order) && in_array((string)($order['payment_status'] ?? ''), ['paid', 'partially_refunded'], true);
+    }
+
+    /**
+     * The IBAN a withdrawal statement of the order gave and no return took over yet ('' when none), newest first. A
+     * return opened later for the order (the goods were still on their way) pays to it (Rma::create()).
+     */
+    public static function pendingRefundIban(int $orderId): string {
+        if (!Db::tableExists('withdrawal_requests') || !Db::hasColumn('withdrawal_requests', 'refund_iban')) return '';
+        $stmt = Db::get()->prepare("SELECT refund_iban FROM withdrawal_requests WHERE order_id = ? AND store_id = ? AND refund_iban IS NOT NULL AND refund_iban <> '' ORDER BY id DESC LIMIT 1");
+        $stmt->execute([$orderId, StoreContext::current()->id()]);
+        $iban = (string)($stmt->fetchColumn() ?: '');
+        return BankTransferInstructions::validIban($iban) ? $iban : '';
+    }
+
+    /**
+     * R66 (capability review of M9): the withdrawal of goods still on their way left the IBAN on the statement, and for a
+     * guest (no account to open a return from) nothing ever opened the return that pays to it. The order's delivery
+     * (OrderWorkflow, job RETURN_JOB) now opens the return of the withdrawn lines carrying it. Run again it opens nothing:
+     * the return took the IBAN over. Returns the return id, 0 when none was opened.
+     */
+    public static function openWithdrawnReturn(array $payload): int {
+        $orderId = (int)($payload['order_id'] ?? 0);
+        $order = $orderId > 0 ? Orders::byId($orderId) : null;
+        if (!$order || !ManualRefundPayout::paidBackByHand($order)) return 0;
+        $iban = self::pendingRefundIban($orderId);
+        if ($iban === '') return 0;
+        $stmt = Db::get()->prepare("SELECT items, reason, received_at FROM withdrawal_requests
+            WHERE order_id = ? AND store_id = ? AND refund_iban IS NOT NULL AND refund_iban <> '' ORDER BY id");
+        $stmt->execute([$orderId, StoreContext::current()->id()]);
+        $items = [];
+        $reason = '';
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $reason = $reason !== '' ? $reason : (trim((string)$row['reason']) !== '' ? (string)$row['reason']
+                : 'Withdrawal from the contract, ' . ShopTime::stamp((string)$row['received_at'], 'en'));
+            foreach ((array)json_decode((string)$row['items'], true) as $itemId => $qty) $items[(int)$itemId] = ($items[(int)$itemId] ?? 0) + (int)$qty;
+        }
+        if ($items === []) return 0;
+        [$created, $rmaId, $error] = Rma::create($orderId, null, $reason, $items, $iban, (int)($order['customer_id'] ?? 0) ?: null);
+        if (!$created) {
+            Logger::warning('withdrawal.return_not_opened', ['order_id' => $orderId, 'error' => $error]);
+            return 0;
+        }
+        return (int)$rmaId;
+    }
+
+    /** A return took the withdrawals' IBAN over: it is kept there (and erased with the return), no longer here. */
+    public static function handOverRefundIban(int $orderId): void {
+        if (!Db::tableExists('withdrawal_requests') || !Db::hasColumn('withdrawal_requests', 'refund_iban')) return;
+        Db::get()->prepare('UPDATE withdrawal_requests SET refund_iban = NULL WHERE order_id = ? AND store_id = ? AND refund_iban IS NOT NULL')
+            ->execute([$orderId, StoreContext::current()->id()]);
+    }
+
+    /**
+     * Record the statement for the selected open lines (order_item ids) and acknowledge it. On an order paid back by
+     * hand whose money the shop has (asksIban()) the form asks for the IBAN and a mistyped one is refused (iban_invalid);
+     * it stays optional, as the withdrawal itself may not depend on more than the statement. Once the goods were delivered the statement
+     * opens a return of the withdrawn lines carrying it, so receiving them leads to the refund and its payout
+     * (ManualRefundPayout). Goods still on their way: the IBAN waits on the statement until the order is delivered or
+     * the refused parcel comes back as returned (openWithdrawnReturn()), or a return is opened before that.
+     * @return array{ok: bool, error: ?string, id: int, received_at: string, confirmation: string, rma_id: int}
+     */
+    public static function submit(array $order, string $name, array $itemIds, string $reason = '', ?string $refundIban = null): array {
         $name = mb_substr(trim($name), 0, 191);
         $reason = mb_substr(trim($reason), 0, 2000);
+        $iban = '';
+        if (self::asksIban($order)) {
+            $iban = ManualRefundPayout::normalizeIban((string)$refundIban);
+            if ($iban !== '' && !BankTransferInstructions::validIban($iban)) return ['ok' => false, 'error' => 'iban_invalid', 'id' => 0, 'received_at' => '', 'confirmation' => '', 'rma_id' => 0];
+        }
         $db = Db::get();
         $db->beginTransaction();
         try {
@@ -186,7 +259,7 @@ class Withdrawal {
             $refusal = self::refusal($order);
             if ($refusal !== null) {
                 $db->rollBack();
-                return ['ok' => false, 'error' => $refusal, 'id' => 0, 'received_at' => '', 'confirmation' => ''];
+                return ['ok' => false, 'error' => $refusal, 'id' => 0, 'received_at' => '', 'confirmation' => '', 'rma_id' => 0];
             }
             $wanted = array_flip(array_map('intval', $itemIds));
             $lines = [];
@@ -195,14 +268,15 @@ class Withdrawal {
             }
             if ($lines === []) {
                 $db->rollBack();
-                return ['ok' => false, 'error' => 'no_items', 'id' => 0, 'received_at' => '', 'confirmation' => ''];
+                return ['ok' => false, 'error' => 'no_items', 'id' => 0, 'received_at' => '', 'confirmation' => '', 'rma_id' => 0];
             }
             $receivedAt = gmdate('Y-m-d H:i:s');
-            $db->prepare('INSERT INTO withdrawal_requests (store_id, order_id, order_number, customer_name, customer_email, items, reason, received_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)')->execute([
+            $withIban = $iban !== '' && Db::hasColumn('withdrawal_requests', 'refund_iban');
+            $db->prepare('INSERT INTO withdrawal_requests (store_id, order_id, order_number, customer_name, customer_email, items, reason, received_at' . ($withIban ? ', refund_iban' : '') . ')
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?' . ($withIban ? ', ?' : '') . ')')->execute(array_merge([
                 StoreContext::current()->id(), (int)$order['id'], (string)$order['order_number'], $name !== '' ? $name : (string)$order['customer_name'],
                 (string)$order['customer_email'], json_encode(array_map(static fn(array $l): int => (int)$l['quantity'], $lines)), $reason, $receivedAt,
-            ]);
+            ], $withIban ? [$iban] : []));
             $id = (int)$db->lastInsertId();
             AuditLog::log('withdrawal', $id, null, ['order_id' => (int)$order['id'], 'items' => array_keys($lines), 'received_at' => $receivedAt]);
             $db->commit();
@@ -212,7 +286,15 @@ class Withdrawal {
         }
         $confirmation = self::acknowledge($id, $order, $name, $lines, $reason, $receivedAt);
         JobQueue::push('merchant_notify', ['order_id' => (int)$order['id'], 'event' => 'withdrawal:' . $id], 6);
-        return ['ok' => true, 'error' => null, 'id' => $id, 'received_at' => $receivedAt, 'confirmation' => $confirmation];
+        // Delivered goods come back through a return carrying the IBAN (it takes the IBAN over from the statement). The
+        // merchant is told of the withdrawal already, the customer got its acknowledgement: the return sends neither.
+        $rmaId = 0;
+        if ($iban !== '' && ($order['status'] ?? '') === 'delivered') {
+            [$created, $newRma] = Rma::create((int)$order['id'], null, $reason !== '' ? $reason : 'Withdrawal from the contract, ' . ShopTime::stamp($receivedAt, 'en'),
+                array_map(static fn(array $l): int => (int)$l['quantity'], $lines), $iban, (int)($order['customer_id'] ?? 0) ?: null);
+            if ($created) $rmaId = (int)$newRma;
+        }
+        return ['ok' => true, 'error' => null, 'id' => $id, 'received_at' => $receivedAt, 'confirmation' => $confirmation, 'rma_id' => $rmaId];
     }
 
     /** Acknowledgement of receipt on a durable medium: the statement as received and when. */

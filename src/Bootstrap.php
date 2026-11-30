@@ -168,7 +168,7 @@ class Bootstrap {
      *                       on its own domain is linked there, see storeBase())
      * Pass an explicit $uri to override $_SERVER['REQUEST_URI'] (tests).
      */
-    public static function hreflangAlternates(?string $uri = null): array {
+    public static function hreflangAlternates(?string $uri = null, bool $withSelf = true): array {
         $storesCfg = self::stores();
         $public = array_filter(is_array($storesCfg['stores'] ?? null) ? $storesCfg['stores'] : [], static fn($store): bool => is_array($store) && StoreContext::isPublicConfig($store));
         // R58 (review round 23, high V1): the country the store sells to (StoreContext::marketCountryOf()), its seller's
@@ -179,6 +179,7 @@ class Bootstrap {
         $alternates = [];
         $localeOf = [];
         $storeOf = [];
+        $shadowed = [];
         foreach ($public as $id => $store) {
             $locale = (string)($store['default_locale'] ?? 'en');
             // R59 (review round 24, finding 6): stores sharing a language (de and /at de) are each announced by their
@@ -189,7 +190,10 @@ class Bootstrap {
                 $code = preg_match('/^[A-Z]{2}$/', $country) ? $locale . '-' . $country : $locale;
             }
             // Two stores of one language and country: the first keeps the code (each code has one URL).
-            if (isset($alternates[$code])) continue;
+            if (isset($alternates[$code])) {
+                $shadowed[(string)$id] = $code;
+                continue;
+            }
             $alternates[$code] = $store['url_prefix'] ?? '';
             $localeOf[$code] = $locale;
             $storeOf[$code] = (string)$id;
@@ -243,6 +247,13 @@ class Bootstrap {
 
         $defaultStore = $storesCfg['default_store'] ?? '';
         $xDefaultPrefix = ($storesCfg['stores'][$defaultStore] ?? ['url_prefix' => ''])['url_prefix'] ?? '';
+        // R66 (review 26, low): the pages of a second store of one language and country announce themselves under the
+        // shared code (self-reference, as hreflang requires of every page). Was: the code linked only the first store.
+        $self = $withSelf && StoreContext::hasCurrent() ? StoreContext::current()->id() : '';
+        if (isset($shadowed[$self])) {
+            $alternates[$shadowed[$self]] = $public[$self]['url_prefix'] ?? '';
+            $storeOf[$shadowed[$self]] = $self;
+        }
 
         return [
             'alternates'     => $alternates,
@@ -253,6 +264,7 @@ class Bootstrap {
             'regional'       => $regional,
             'stores'         => $storeOf,
             'xDefaultStore'  => (string)$defaultStore,
+            'shadowed'       => $shadowed,
         ];
     }
 

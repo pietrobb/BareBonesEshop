@@ -1,0 +1,1 @@
+Vrátenie tovaru schválené — objednávka {{order_number}}

@@ -42,6 +42,15 @@ final class SellerLegal {
     public const IDENTITY_FIELDS = ['name', 'country', 'vat_registered', 'ico', 'dic', 'ic_dph', 'street', 'zip', 'city', 'register_note'];
 
     /**
+     * R66 (review 26, low): the tax number (dic) when it is not the VAT ID — '' for one number twice. A Czech DIČ of a VAT
+     * payer is its VAT ID (CZ12345678): documents printed "DIČ: CZ12345678, DIČ (pro DPH): CZ12345678".
+     */
+    public static function distinctTaxNumber(string $dic, string $vatId): string {
+        $normal = static fn(string $v): string => strtoupper((string)preg_replace('/[\s.-]+/', '', $v));
+        return $dic !== '' && $normal($dic) === $normal($vatId) ? '' : $dic;
+    }
+
+    /**
      * Legal details a store's documents print: its seller's, with the store's own fields over them (never the prefixes
      * and, R59, never the seller's tax identity, IDENTITY_FIELDS).
      */

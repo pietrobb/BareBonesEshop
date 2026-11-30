@@ -478,6 +478,7 @@ function apiShippingRates(): array {
         return [
             'country' => $country,
             'vat_scenario' => (string)$vat['scenario']['scenario'],
+            'vat_id_notice' => CheckoutService::vatIdNotice($vat, (string)$vat['scenario']['scenario']),
             'goods_subtotal' => (int)($cart['subtotal'] ?? 0),
             'weight_g' => 0,
             'volume_cm3' => 0,
@@ -510,6 +511,8 @@ function apiShippingRates(): array {
     return [
         'country' => $country,
         'vat_scenario' => (string)$vat['scenario']['scenario'],
+        // R66: the VAT ID's warning; another one than the page shows re-renders the checkout (storefront.js).
+        'vat_id_notice' => CheckoutService::vatIdNotice($vat, (string)$vat['scenario']['scenario']),
         'goods_subtotal' => (int)($cart['subtotal'] ?? 0),
         'weight_g' => $weightG,
         'volume_cm3' => $volumeCm3,
@@ -607,6 +610,8 @@ function apiPaymentMethods(): array {
     return [
         'country' => $country,
         'vat_scenario' => (string)$vat['scenario']['scenario'],
+        // R66: the VAT ID's warning; another one than the page shows re-renders the checkout (storefront.js).
+        'vat_id_notice' => CheckoutService::vatIdNotice($vat, (string)$vat['scenario']['scenario']),
         'currency' => $currency,
         'amount' => $amount,
         'shipping_method' => $shippingMethod,
@@ -1762,8 +1767,8 @@ function apiClientError(): array {
         return ['error' => 'Too many requests'];
     }
     $body = (string)file_get_contents('php://input', false, null, 0, ClientErrorReports::MAX_BODY_BYTES + 1);
-    $host = (string)(parse_url('http://' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST) ?: '');
-    ClientErrorReports::ingest($body, $host);
+    // R66: the shop's hosts from its configuration, never the Host header the sender chooses.
+    ClientErrorReports::ingest($body, ClientErrorReports::shopHosts());
     http_response_code(202);
     return ['ok' => true];
 }

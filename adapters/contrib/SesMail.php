@@ -25,7 +25,7 @@ class SesMail implements MailAdapter {
 
     public function __construct(array $cfg = [], ?callable $transport = null) {
         $this->transport = $transport;
-        $env = fn(string $k, $d = '') => getenv($k) !== false ? getenv($k) : ($cfg[strtolower($k)] ?? $d);
+        $env = fn(string $k, $d = '') => Env::get($k) !== false ? Env::get($k) : ($cfg[strtolower($k)] ?? $d);
         $this->region    = (string)$env('MAIL_SES_REGION', 'eu-central-1');
         $this->accessKey = (string)$env('MAIL_SES_KEY', '');
         $this->secretKey = (string)$env('MAIL_SES_SECRET', '');

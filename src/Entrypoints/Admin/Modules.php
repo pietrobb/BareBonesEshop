@@ -58,5 +58,6 @@ return [
     'my_account' => ['MyAccount'],
     'email_templates' => ['EmailTemplates'],
     'mail'       => ['MailDelivery'],
+    'integrations' => ['Integrations'],
     'stores'     => ['StoreSettings', 'StoreManagement'],
 ];

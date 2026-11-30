@@ -1,0 +1,1 @@
+Žiadosť o vrátenie tovaru neschválená — objednávka {{order_number}}
