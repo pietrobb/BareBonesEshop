@@ -78,9 +78,13 @@ try {
     assert_equals([true, false], [$r50Saved['ok'], $r50Vat()], 'R50 high 2: unticking the box switches VAT registration off');
     $r50Saved = StoreSettings::save('cz', ['vat_registered' => '1'] + $r50Input);
     assert_equals([true, true], [$r50Saved['ok'], $r50Vat()], 'R50 high 2: ticking it switches VAT registration on');
-    $r50Saved = StoreSettings::save('cz', ['ic_dph' => ''] + $r50Input);
+    // R66 (review 26, low): a Czech payer's DIČ in the VAT ID form (CZ01234567) is its VAT ID, so only both blank is "no VAT ID".
+    $r50Saved = StoreSettings::save('cz', ['ic_dph' => '', 'dic' => ''] + $r50Input);
     assert_true(!$r50Saved['ok'] && in_array(I18n::t('admin.stores.err.vat_id'), $r50Saved['errors'], true) && $r50Vat() === true,
         'R50 high 2: a VAT payer saved without a VAT ID is refused, not switched to non-payer');
+    $r50Saved = StoreSettings::save('cz', ['ic_dph' => '', 'dic' => 'CZ 01234567'] + $r50Input);
+    assert_equals([true, 'CZ01234567', ''], [$r50Saved['ok'], StoreSettings::load()['stores']['cz']['legal']['ic_dph'] ?? null, StoreSettings::load()['stores']['cz']['legal']['dic'] ?? null],
+        'R66 lows: a Czech VAT payer\'s DIČ CZ01234567 entered alone is saved as its VAT ID, not printed twice');
 } catch (Throwable $e) { $r50Fail('store settings', $e); } finally {
     $_SESSION = $r50Session;
     StoreSettings::setPathForTesting(null);

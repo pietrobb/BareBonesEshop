@@ -31,7 +31,7 @@ function renderOrderRefundPayouts(array $order): void {
                     <form method="post" action="admin.php?p=order&id=<?= $id ?>&action=refund_payout_cancel" style="display:inline" data-refund-payout-cancel data-confirm="<?= esc(I18n::t('admin.order.payout_cancel_confirm')) ?>">
                         <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
                         <input type="hidden" name="refund_id" value="<?= (int)$payout['refund_id'] ?>">
-                        <input name="note" aria-label="<?= esc(I18n::t('admin.order.manual_refund_note')) ?>" placeholder="<?= esc(I18n::t('admin.order.payout_cancel_note')) ?>" required>
+                        <input name="note" aria-label="<?= esc(I18n::t('admin.order.payout_cancel_note')) ?>" placeholder="<?= esc(I18n::t('admin.order.payout_cancel_note')) ?>" required>
                         <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.order.payout_cancel')) ?></button>
                     </form>
                     <?php endif; ?>

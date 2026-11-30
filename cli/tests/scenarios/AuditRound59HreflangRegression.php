@@ -94,9 +94,13 @@ try {
     // Cleared: the store takes the seller's country again; two stores of one language and country keep one code each.
     $r59hCleared = StoreSettings::save('at', $r59hBase + ['store_name' => 'R59 AT', 'market_country' => '']);
     $r59hStoresProp->setValue(null, StoreSettings::load());
+    // From the first store's page (the /at page announces itself under the shared code since R66 — self-reference).
+    StoreContext::activate(StoreContext::resolve(StoreSettings::load(), '/', '', $r59hDefault));
     $r59hSame = Bootstrap::hreflangAlternates('/');
-    assert_equals([true, false, ['de-DE' => '']], [$r59hCleared['ok'], array_key_exists('country', StoreSettings::load()['stores']['at']), $r59hSame['alternates']],
-        'R59 finding 6: an empty country is removed; two German stores of one country keep one de-DE (the first), never one URL per code twice');
+    StoreContext::activate(StoreContext::resolve(StoreSettings::load(), '/at/', '', 'at'));
+    $r59hSameAt = Bootstrap::hreflangAlternates('/at/');
+    assert_equals([true, false, ['de-DE' => ''], ['de-DE' => '/at']], [$r59hCleared['ok'], array_key_exists('country', StoreSettings::load()['stores']['at']), $r59hSame['alternates'], $r59hSameAt['alternates']],
+        'R59 finding 6: an empty country is removed; two German stores of one country keep one de-DE (the first; the /at page itself under it), never one URL per code twice');
 } catch (Throwable $e) { $r59hFail('stores sharing a language', $e); }
 
 $_SESSION = $r59hSession;

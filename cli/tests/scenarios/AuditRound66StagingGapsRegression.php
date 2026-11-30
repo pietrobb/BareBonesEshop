@@ -229,7 +229,8 @@ if ((Security::config()['db_driver'] ?? '') !== 'sqlite' || PHP_OS_FAMILY === 'W
     $r66gAppPrivate = $r66gBase . '/app-staging-private';
     StagingClone::run(StagingClone::plan($r66gRoot, Security::config(), $r66gExample, ['target' => $r66gAppTarget, 'url' => "http://127.0.0.1:{$r66gPort}",
         'private_dir' => $r66gAppPrivate, 'password' => 'staging-password-1']), static function (string $line): void {});
-    $r66gServer = test_spawn_server([PHP_BINARY, '-d', 'session.save_path=' . $r66gBase, '-S', "127.0.0.1:{$r66gPort}", 'router.php'],
+    // opcache.revalidate_freq=0: php -S runs opcache, and the test edits the copy's config.php (expiry) between requests.
+    $r66gServer = test_spawn_server([PHP_BINARY, '-d', 'session.save_path=' . $r66gBase, '-d', 'opcache.revalidate_freq=0', '-S', "127.0.0.1:{$r66gPort}", 'router.php'],
         [0 => ['pipe', 'r'], 1 => ['file', $r66gBase . '/server.log', 'a'], 2 => ['file', $r66gBase . '/server.log', 'a']], $r66gPipes, $r66gAppTarget);
     $r66gEvents = [];
     try {

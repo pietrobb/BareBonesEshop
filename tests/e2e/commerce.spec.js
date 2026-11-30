@@ -361,8 +361,10 @@ test('admin completes a partial RMA receipt, credit note, and refund', async ({ 
   await expect(page).toHaveURL(new RegExp(`p=order&id=${state.rma.order_id}(&|$)`));
   const payout = page.locator('[data-refund-payouts] tr[data-refund-payout]');
   await expect(payout).toHaveCount(1);
-  await payout.locator('input[name="note"]').fill('G12 bank transfer sent');
-  await payout.locator('button[type="submit"]').click();
+  // R66: the row also has "Not sent" (cancel) with its own note; "Payout sent" is the other form.
+  const sent = payout.locator('form:not([data-refund-payout-cancel])');
+  await sent.locator('input[name="note"]').fill('G12 bank transfer sent');
+  await sent.locator('button[type="submit"]').click();
   await expect(page.locator('[data-refund-payouts]')).toHaveCount(0);
   await page.goto('/admin.php?p=rma');
   await expect(page.locator('tr').filter({ hasText: 'G12 partial browser return' }).locator('.badge-refunded')).toHaveText('Refunded');
