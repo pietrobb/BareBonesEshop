@@ -572,7 +572,7 @@ function handleShippingZoneDelete(): void { providerSettingsRequire('shipping.ma
 function handleShippingCountrySave(): void {
     providerSettingsRequire('shipping.manage', 'admin.php?p=shipping');
     $db = Db::get(); $zoneCode = Security::code($_POST['zone_code'] ?? ''); $country = strtoupper(trim(Security::str($_POST['country'] ?? '')));
-    if (!$zoneCode || !preg_match('/^[A-Z]{2}$/', $country) || StoreConfig::value('shipping_zones', 'code', $zoneCode) === null) { setFlash('err', I18n::t('admin.shipping.country_required')); header('Location: admin.php?p=shipping'); exit; }
+    if (!$zoneCode || !CountryCodes::isAssigned($country) || StoreConfig::value('shipping_zones', 'code', $zoneCode) === null) { setFlash('err', I18n::t('admin.shipping.country_required')); header('Location: admin.php?p=shipping'); exit; }
     $stmt = $db->prepare(Db::insertIgnore() . " INTO shipping_zone_countries (store_id, zone_code, country, postal_min, postal_max) VALUES (:store, :zone, :country, :min, :max)");
     $stmt->execute([':store'=>StoreContext::current()->providerId(), ':zone'=>$zoneCode, ':country'=>$country, ':min'=>trim(Security::str($_POST['postal_min'] ?? '')), ':max'=>trim(Security::str($_POST['postal_max'] ?? ''))]);
     if ($stmt->rowCount() > 0) StoreConfig::audit('shipping_zone_countries', 0, null);
@@ -584,7 +584,7 @@ function handleShippingRateSave(): void {
     $db = Db::get(); $id = Security::int($_POST['id'] ?? 0); $methodCode = Security::code($_POST['method_code'] ?? ''); $zoneCode = Security::code($_POST['zone_code'] ?? ''); $country = strtoupper(trim(Security::str($_POST['country'] ?? '')));
     $from = max(0, Security::int($_POST['weight_from_g'] ?? 0)); $to = max(0, Security::int($_POST['weight_to_g'] ?? 0));
     $carrier = $methodCode ? StoreConfig::value('shipping_methods', 'code', $methodCode, 'carrier') : null;
-    if ($carrier === null || !$zoneCode || StoreConfig::value('shipping_zones', 'code', $zoneCode) === null || ($country !== '' && !preg_match('/^[A-Z]{2}$/', $country)) || $to < $from) { setFlash('err', I18n::t('admin.shipping.rate_invalid')); header('Location: admin.php?p=shipping'); exit; }
+    if ($carrier === null || !$zoneCode || StoreConfig::value('shipping_zones', 'code', $zoneCode) === null || ($country !== '' && !CountryCodes::isAssigned($country)) || $to < $from) { setFlash('err', I18n::t('admin.shipping.rate_invalid')); header('Location: admin.php?p=shipping'); exit; }
     // R60 (review round 25, low): delivery days as Admin → Shipping takes them for Standard/Express ("2", "2-3"); was any text.
     // R61 (review round 26, low 8): a text saved before that stays as it is (was: refused, so the rate could not even be turned off).
     $days = trim(Security::str($_POST['delivery_days'] ?? ''));
@@ -696,7 +696,7 @@ function handlePaymentMethodDelete(): void { providerSettingsRequire('payments.m
 function handlePaymentCountrySave(): void {
     providerSettingsRequire('payments.manage', 'admin.php?p=payments');
     $methodCode = Security::code($_POST['method_code'] ?? ''); $country = strtoupper(trim(Security::str($_POST['country'] ?? '')));
-    if (!$methodCode || !preg_match('/^[A-Z]{2}$/', $country) || StoreConfig::value('payment_methods', 'code', $methodCode) === null) { setFlash('err', I18n::t('admin.payments.country_required')); header('Location: admin.php?p=payments'); exit; }
+    if (!$methodCode || !CountryCodes::isAssigned($country) || StoreConfig::value('payment_methods', 'code', $methodCode) === null) { setFlash('err', I18n::t('admin.payments.country_required')); header('Location: admin.php?p=payments'); exit; }
     $stmt = Db::get()->prepare(Db::insertIgnore() . " INTO payment_method_countries (store_id, method_code, country) VALUES (:store, :method, :country)");
     $stmt->execute([':store'=>StoreContext::current()->providerId(), ':method'=>$methodCode, ':country'=>$country]);
     if ($stmt->rowCount() > 0) StoreConfig::audit('payment_method_countries', 0, null);

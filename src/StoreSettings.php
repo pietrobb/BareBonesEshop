@@ -183,6 +183,12 @@ final class StoreSettings {
             $legal['email'] = strtolower($legal['email']);
             // R50 (high 2): a form without the field keeps the store's VAT status (no key = registered, as checkout reads it).
             $legal['vat_registered'] = array_key_exists('vat_registered', $input) ? $input['vat_registered'] === '1' : self::vatRegistered($legal);
+            // R66 (review 26, low): a Czech VAT payer's DIČ (CZ + 8–10 digits) is its VAT ID: entered once, as either field.
+            if ($legal['country'] === 'CZ' && $legal['vat_registered']) {
+                $czDic = strtoupper((string)preg_replace('/\s+/', '', $legal['dic']));
+                if ($legal['ic_dph'] === '' && preg_match('/^CZ\d{8,10}$/D', $czDic)) $legal['ic_dph'] = $czDic;
+                $legal['dic'] = SellerLegal::distinctTaxNumber($legal['dic'], $legal['ic_dph']);
+            }
             $terms = $text('payment_terms_days');
             $legal['payment_terms_days'] = ctype_digit($terms) ? (int)$terms : -1;
 

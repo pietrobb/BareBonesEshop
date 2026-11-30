@@ -51,7 +51,7 @@ final class WorkerJobs
 
         $allowedTemplates = [
             'order_confirmation', 'order_paid', 'order_cancelled', 'order_shipped',
-            'refund_issued', 'invoice_issued', 'cart_reminder', 'bank_transfer_reminder',
+            'refund_issued', 'invoice_issued', 'cart_reminder', 'bank_transfer_reminder', 'rma_approved', 'rma_rejected',
         ];
         if (!$to || !in_array($template, $allowedTemplates, true)) return;
         if ($orderId === null && $template !== 'cart_reminder') return;
@@ -522,6 +522,8 @@ final class WorkerJobs
         JobQueue::heartbeat(true); // a fresh lease for the retention sweep
         $deleted = RetentionCleanup::run(['jobs_dir' => self::workerJobsDir($cfg)]);
         Logger::info('worker.retention_cleanup', $deleted);
+        // R66: the daily --maintain of a staging copy made in Admin → Alerts & integrations.
+        OperationsTasks::maintainStaging($cfg);
     }
 
     public static function workerJobsDir(array $cfg): string {

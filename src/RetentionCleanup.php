@@ -78,6 +78,10 @@ final class RetentionCleanup
         // CSP reports are purged on ingest too, but a quiet site would otherwise keep old ones forever.
         $deleted['csp_violations'] = Db::tableExists('csp_violations', $db) ? CspReports::purge($db, $now) : 0;
 
+        // R66: operational incidents and idle alert states (incident_alerts.retention_days, 90) only grew.
+        $deleted['incidents'] = Db::tableExists('operational_incidents', $db)
+            ? IncidentMonitor::purge($now, isset($cfg['incident_days']) ? (int)$cfg['incident_days'] : null) : 0;
+
         // R64: post-deploy smoke orders (closed at once) are deleted after a day; one that took money or became business
         // is kept and listed by `php cli/synthetic-orders.php`.
         $deleted['synthetic_orders'] = count(SyntheticCheckout::purge(max(3600, (int)($cfg['synthetic_order_seconds'] ?? 86400)), false, $now)['deleted']);

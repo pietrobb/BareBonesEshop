@@ -79,15 +79,16 @@ switch ($command) {
     case 'edit-csv':
         [, , $in, $out, $sku, $column, $value] = $argv + array_fill(0, 7, '');
         $source = fopen($in, 'rb');
-        $header = fgetcsv($source, 0, ',', '"', '');
+        $sep = ';'; // the admin exports are ";"-separated (CsvExport::DELIMITER)
+        $header = fgetcsv($source, 0, $sep, '"', '');
         $index = array_search($column, (array)$header, true);
         if ($index === false) throw new RuntimeException("CSV has no {$column} column");
         $target = fopen($out, 'wb');
-        fputcsv($target, $header, ',', '"', '');
+        fputcsv($target, $header, $sep, '"', '');
         $edited = 0;
-        while (($line = fgetcsv($source, 0, ',', '"', '')) !== false) {
+        while (($line = fgetcsv($source, 0, $sep, '"', '')) !== false) {
             if (($line[0] ?? '') === $sku) { $line[$index] = $value; $edited++; }
-            fputcsv($target, $line, ',', '"', '');
+            fputcsv($target, $line, $sep, '"', '');
         }
         fclose($source);
         fclose($target);

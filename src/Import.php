@@ -102,15 +102,14 @@ class Import {
         // A long import must keep its worker lease. The heartbeat runs only between batches, never
         // inside the open batch transaction: on the same PDO it would hold the queue row lock until
         // the commit (blocking other workers' expired-claim recovery) and be lost on a rollback.
-        $heartbeat = static function () use ($handle): void {
-            try {
-                JobQueue::heartbeat();
-            } catch (JobLeaseLost $e) {
-                fclose($handle); // the worker that took the job over re-imports the remaining rows
-                throw $e;
-            }
-        };
-        $heartbeat();
+        // A lost lease (JobLeaseLost) aborts the import: the worker that took the job over re-imports the remaining rows.
+        $heartbeat = static fn() => JobQueue::heartbeat();
+        try {
+            $heartbeat();
+        } catch (Throwable $e) {
+            fclose($handle);
+            throw $e;
+        }
         $startedAt = self::dbNow($db);
         $lineNum = $sepLine ? 2 : 1; // header = line 1 (2 after a "sep=" line)
         // R65 (review round 25, M2): the rows of a batch are read first, then imported in one transaction with their SKUs
@@ -135,8 +134,8 @@ class Import {
                     break;
                 }
                 $fields = count($row) === count($header) ? array_combine($header, array_map([self::class, 'csvCellDecode'], $row)) : null;
-                // R65: a variant row of the products export (variant_of = its product's SKU) is not a product; variants are edited in the product editor.
-                if ($fields !== null && trim((string)($fields['variant_of'] ?? '')) !== '') continue;
+                // R66 (review round 26, medium 10): a variant row of the products export (variant_of = its product's SKU) updates
+                // that variant (importVariantRow()). Was (R65): skipped without a word, so its edited price and stock were lost.
                 $pending[] = [$lineNum, $fields];
             }
             self::flushBatch($pending, $imported, $errors, $noDownload, $db, $productTypeOverride);
@@ -205,6 +204,12 @@ class Import {
             }
             try {
                 $db->exec('SAVEPOINT row_import');
+                if (trim((string)($data['variant_of'] ?? '')) !== '') {
+                    self::importVariantRow($data, $db);
+                    $db->exec('RELEASE SAVEPOINT row_import');
+                    $imported++;
+                    continue;
+                }
                 if ($productTypeOverride) $data['product_type'] = $productTypeOverride;
                 $rowType = self::importProduct($data, $db);
                 $db->exec('RELEASE SAVEPOINT row_import');
@@ -395,6 +400,65 @@ class Import {
         $productId = (int)$stmt->fetchColumn();
         self::syncProductAttrs($productId, $attrs, $db);
         return $productId;
+    }
+
+    /**
+     * R66 (review round 26, medium 10): a variant row of the products export (ProductExport: variant_of = the product's SKU,
+     * sku = the variant's, price = its effective price, status = the product's or the variant's availability) updates that
+     * variant of the product: its name (column variant), price (a changed one is stored as the variant's own price), stock
+     * (booked like the product's, through the warehouse ledger), availability and weight. Only what differs is written. A
+     * variant the product does not have is refused: new variants need attributes, added in the product editor.
+     */
+    private static function importVariantRow(array $data, PDO $db): void {
+        $parentSku = trim((string)$data['variant_of']);
+        $sku = trim((string)($data['sku'] ?? ''));
+        if ($sku === '') throw new \InvalidArgumentException('Missing required field: sku');
+        $stmt = $db->prepare('SELECT * FROM products WHERE sku = :sku AND store_id = :catalog');
+        $stmt->execute([':sku' => $parentSku, ':catalog' => StoreContext::current()->catalogId()]);
+        $product = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$product) throw new \InvalidArgumentException("variant_of '{$parentSku}' is not a product of this catalog");
+        $stmt = $db->prepare('SELECT * FROM variants WHERE product_id = :product AND sku = :sku');
+        $stmt->execute([':product' => (int)$product['id'], ':sku' => $sku]);
+        $variant = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$variant) throw new \InvalidArgumentException("Product '{$parentSku}' has no variant '{$sku}': add new variants in the product editor");
+        $cell = static fn(string $key): string => trim((string)($data[$key] ?? ''));
+        $set = [];
+        $name = Security::typedText((string)preg_replace('/[\t\r\n]+/', ' ', $cell('variant')));
+        if ($name !== '' && Security::hasControlCharacters($name)) throw new \InvalidArgumentException('Invalid variant: control characters are not allowed');
+        if ($name !== '' && $name !== (string)$variant['name']) $set['name'] = mb_substr($name, 0, 255);
+        if ($cell('price') !== '') {
+            $price = self::parsePriceToCents($cell('price'));
+            $effective = $variant['price_absolute'] !== null ? (int)$variant['price_absolute'] : (int)$product['price'] + (int)$variant['price_delta'];
+            if ($price !== $effective) $set['price_absolute'] = $price;
+        }
+        if ($cell('status') !== '') {
+            $status = strtolower($cell('status'));
+            $availability = in_array($status, VariantAvailability::statuses(), true) ? $status : VariantAvailability::ACTIVE;
+            if ($availability !== (string)$variant['availability']) $set['availability'] = $availability;
+        }
+        if ($cell('weight_g') !== '') {
+            if (!ctype_digit($cell('weight_g'))) throw new \InvalidArgumentException('Invalid weight_g');
+            $weight = (int)$cell('weight_g');
+            if ($weight !== ((int)$variant['weight_g'] > 0 ? (int)$variant['weight_g'] : (int)$product['weight_g'])) $set['weight_g'] = $weight;
+        }
+        if ($set !== []) {
+            $db->prepare('UPDATE variants SET ' . implode(', ', array_map(static fn(string $c): string => "{$c} = :{$c}", array_keys($set))) . ' WHERE id = :id')
+                ->execute(array_combine(array_map(static fn(string $c): string => ":{$c}", array_keys($set)), array_values($set)) + [':id' => (int)$variant['id']]);
+            AuditLog::log('product', (int)$product['id'], ['variant' => $sku] + array_intersect_key($variant, $set), ['variant' => $sku] + $set, 'CSV import');
+        }
+        if ($cell('stock') !== '' && !VariantAvailability::isDigitalType((string)$product['product_type']) && (int)($variant['digital'] ?? 0) !== 1) {
+            if (!ctype_digit($cell('stock'))) throw new \InvalidArgumentException('Invalid stock');
+            $stock = (int)$cell('stock');
+            $current = Warehouse::ledgered($sku) ? Warehouse::totalAvailable($sku) : (int)$variant['stock'];
+            if ($stock !== $current) {
+                if (Products::setAvailableStock($sku, (string)$product['product_type'], $stock, 'import', 'csv_import')) {
+                    Warehouse::syncProductStock([$sku]);
+                } else {
+                    $db->prepare('UPDATE variants SET stock = :stock WHERE id = :id')->execute([':stock' => $stock, ':id' => (int)$variant['id']]);
+                    Inventory::movement(null, $sku, 'import', $stock - (int)$variant['stock'], 0, $stock, 0, 'csv_import', null, null, ['variant_id' => (int)$variant['id']]);
+                }
+            }
+        }
     }
 
     /** Update only the columns present in $data that differ from the stored row; returns the product type. */

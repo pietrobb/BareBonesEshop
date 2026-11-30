@@ -167,6 +167,11 @@ test('checkout reaches the payment gateway (synthetic order)', async ({ page }) 
   await shipping.first().check({ force: true });
   const payment = process.env.LIVE_PAYMENT ? form.locator(`input[name="payment"][value="${process.env.LIVE_PAYMENT}"]`)
     : form.locator('input[name="payment"][data-online]');
+  // R66 (review 26, medium 10): a shop with only offline payments (bank transfer, cash on delivery) has no gateway to
+  // reach: skipped, not failed (was: a failed scenario and a critical alert after every upgrade of such a shop).
+  await expect(form.locator('input[name="payment"]').first(), 'a payment method').toBeAttached({ timeout: 15_000 });
+  test.skip(!process.env.LIVE_PAYMENT && await payment.count() === 0,
+    'the shop offers no online payment (no input[name="payment"][data-online]): there is no gateway to reach');
   await expect(payment.first(), 'an online payment method').toBeAttached({ timeout: 15_000 });
   await payment.first().check({ force: true });
   for (const box of await form.locator('input[type="checkbox"][required]').all()) await box.check({ force: true });

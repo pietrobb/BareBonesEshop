@@ -61,6 +61,26 @@ if (Db::isMysql()) {
     $r66qDb->exec('DROP TABLE r66q_touch');
     unset($r66qConn, $r66qOther);
 
+    // The feed cases run on a migrated database file of their own: in the full suite the shared database may hold only a
+    // stub feeds table (AuditRound7HotfixRegression / AuditRound15MutantsRegression create one when it is missing).
+    $r66fStoresProp = new ReflectionProperty(Bootstrap::class, 'stores');
+    $r66fSavedStores = $r66fStoresProp->getValue();
+    $r66fSavedContext = StoreContext::current();
+    $r66fDir = test_fixture_path('feed-r66db');
+    mkdir($r66fDir, 0700, true);
+    $r66fPath = $r66fDir . '/feed.sqlite';
+    $r66fDb = new ShopPDO('sqlite:' . $r66fPath, null, null, $r66qOptions);
+    $r66fDb->exec('PRAGMA journal_mode = WAL');
+    $r66fDb->exec('PRAGMA busy_timeout = 5000');
+    $r66fDb->exec('PRAGMA foreign_keys = ON');
+    try {
+    (new Migrator($r66fDb, TEST_CLI_DIR . '/../migrations', $r66fDir . '/migrate.lock'))->apply(static fn($m) => null);
+    $r66fDb->exec('CREATE TABLE r66f_touch (n INTEGER)');
+    Db::init($r66fDb, 'sqlite');
+    $r66fSample = json_decode((string)file_get_contents(dirname(TEST_CLI_DIR) . '/stores.example.json'), true);
+    $r66fStoresProp->setValue(null, $r66fSample);
+    StoreContext::activate(StoreContext::resolve($r66fSample, null, null, 'default', 'storefront'));
+
     // R66 (low): a feed whose second batch fails keeps its first batch committed: the catalog cache must not keep the old pages.
     $r66cWarehouse = Warehouse::save(['code' => 'r66c-wh', 'name' => 'R66C', 'is_default' => 0]);
     $r66cFeed = Warehouse::feedById(Warehouse::saveFeed(['code' => 'r66c-feed', 'name' => 'r66c', 'warehouse_id' => $r66cWarehouse,
@@ -68,7 +88,7 @@ if (Db::isMysql()) {
         'field_map' => ['SKU' => 'sku', 'NAME' => 'name', 'PRICE' => ['field' => 'price', 'transform' => 'price_to_cents'], 'STOCK' => 'stock']]));
     $r66cItems = [];
     for ($r66cI = 0; $r66cI < 600; $r66cI++) $r66cItems[] = ['SKU' => sprintf('R66C-%03d', $r66cI), 'NAME' => "R66C {$r66cI}", 'PRICE' => '10.00', 'STOCK' => '1'];
-    $r66cConn = new R66qSnapshotPdo('sqlite:' . $r66qPath, null, null, $r66qOptions);
+    $r66cConn = new R66qSnapshotPdo('sqlite:' . $r66fPath, null, null, $r66qOptions);
     $r66cConn->exec('PRAGMA busy_timeout = 5000');
     $r66cConn->exec('PRAGMA foreign_keys = ON');
     // The first batch begins normally; the second one fails to begin.
@@ -84,10 +104,10 @@ if (Db::isMysql()) {
         $r66cRun = $e->getMessage();
     } finally {
         if ($r66cConn->inTransaction()) $r66cConn->rollBack();
-        Db::init($r66qDb, 'sqlite');
+        Db::init($r66fDb, 'sqlite');
     }
     assert_equals(['R66C: the second batch failed', 500, true],
-        [$r66cRun, (int)$r66qDb->query("SELECT COUNT(*) FROM products WHERE sku LIKE 'R66C-%'")->fetchColumn(), Cache::catalogVersion() !== $r66cBefore],
+        [$r66cRun, (int)$r66fDb->query("SELECT COUNT(*) FROM products WHERE sku LIKE 'R66C-%'")->fetchColumn(), Cache::catalogVersion() !== $r66cBefore],
         'R66 feed: after a failed batch the committed batches invalidate the catalog cache (feeds and sitemaps too)');
     unset($r66cConn);
 
@@ -117,7 +137,7 @@ $result = FeedImport::applyItems(Warehouse::feedById((int)$feedId), $items);
 echo json_encode(['imported' => $result['imported'], 'stock' => $result['stock_updated'], 'seconds' => round(microtime(true) - $started, 1),
     'errors' => array_slice($result['errors'], 0, 3)], JSON_THROW_ON_ERROR);
 PHP);
-    $r66fProcess = proc_open([PHP_BINARY, $r66fRoot . '/child.php', $r66qPath, dirname(TEST_CLI_DIR), (string)$r66fFeed, (string)$r66fCount],
+    $r66fProcess = proc_open([PHP_BINARY, $r66fRoot . '/child.php', $r66fPath, dirname(TEST_CLI_DIR), (string)$r66fFeed, (string)$r66fCount],
         [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $r66fPipes);
     fclose($r66fPipes[0]);
     // proc_get_status() reports the exit code once only; proc_close() answers -1 after that.
@@ -130,16 +150,16 @@ PHP);
     // Writes start once the feed is writing.
     $r66fDeadline = microtime(true) + 120;
     while (microtime(true) < $r66fDeadline && $r66fRunning()
-        && (int)$r66qDb->query("SELECT COUNT(*) FROM products WHERE sku LIKE 'R66F-%'")->fetchColumn() === 0) usleep(50_000);
+        && (int)$r66fDb->query("SELECT COUNT(*) FROM products WHERE sku LIKE 'R66F-%'")->fetchColumn() === 0) usleep(50_000);
     $r66fWrites = ['ok' => 0, 'gave_up' => 0, 'max_wait_ms' => 0, 'during_feed' => 0];
     for ($r66fI = 0; $r66fI < 10; $r66fI++) {
-        $r66fWriter = new PDO('sqlite:' . $r66qPath, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $r66fWriter = new PDO('sqlite:' . $r66fPath, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $r66fWriter->exec('PRAGMA busy_timeout = 5000');
         if ($r66fRunning()) $r66fWrites['during_feed']++;
         $r66fStart = microtime(true);
         try {
             $r66fWriter->exec('BEGIN IMMEDIATE');
-            $r66fWriter->exec("UPDATE products SET updated_at = updated_at WHERE id = {$r66qProduct}");
+            $r66fWriter->exec('INSERT INTO r66f_touch (n) VALUES (1)');
             $r66fWriter->exec('COMMIT');
             $r66fWrites['ok']++;
         } catch (PDOException $e) {
@@ -162,4 +182,12 @@ PHP);
     assert_equals(0, $r66fWrites['gave_up'], 'R66 SQLite feed: no ordinary write gives up while a large feed syncs (' . json_encode($r66fWrites) . ', feed ' . json_encode($r66fOut) . ')');
     foreach (glob(PathPattern::quote($r66fRoot) . '/*') ?: [] as $r66fFile) @unlink($r66fFile);
     @rmdir($r66fRoot);
+    } finally {
+        Db::init($r66qDb, 'sqlite');
+        $r66fStoresProp->setValue(null, $r66fSavedStores);
+        StoreContext::activate($r66fSavedContext);
+        unset($r66fDb);
+        foreach (glob(PathPattern::quote($r66fDir) . '/*') ?: [] as $r66fFile) @unlink($r66fFile);
+        @rmdir($r66fDir);
+    }
 }

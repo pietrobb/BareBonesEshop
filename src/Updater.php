@@ -97,6 +97,26 @@ final class Updater
         return is_file($this->statePath());
     }
 
+    /**
+     * R66 (review 26, low): the release a tree is, by its CHANGELOG.md — the version of the first "## X.Y.Z — date" heading
+     * when no "## Unreleased" comes before it (a release archive); null for a development tree or no changelog. A shop
+     * installed over the web from a plain release recorded no version, and its first update stopped at "run baseline".
+     */
+    public static function treeReleaseVersion(string $root): ?string
+    {
+        $handle = @fopen($root . '/CHANGELOG.md', 'rb');
+        if ($handle === false) return null;
+        try {
+            for ($i = 0; $i < 200 && ($line = fgets($handle)) !== false; $i++) {
+                if (!str_starts_with($line, '## ')) continue;
+                return preg_match('/^## v?([0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9.+-]*) +(?:—|-) /u', $line, $m) === 1 ? $m[1] : null;
+            }
+            return null;
+        } finally {
+            fclose($handle);
+        }
+    }
+
     public function baseline(string $version): array
     {
         if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9._+\-]{0,63}$/', $version)) {
@@ -129,6 +149,12 @@ final class Updater
         $state = $this->readState();
         $installedVersion = is_string($state['version'] ?? null) ? $state['version'] : null;
         $baseVersion = $package->baseVersion();
+        // R66: no recorded version, but the tree is the very release the package updates: taken from its CHANGELOG.md
+        // (the files are still checked against the package's hashes below).
+        if ($installedVersion === null && $baseVersion !== null && self::treeReleaseVersion($this->root) === $baseVersion) {
+            $installedVersion = $baseVersion;
+            $warnings[] = "Installed version {$baseVersion} taken from CHANGELOG.md (no version was recorded at install)";
+        }
         if ($installedVersion !== null && $baseVersion !== null && $installedVersion !== $baseVersion) {
             $blockers[] = "Installed version {$installedVersion} does not match package base version {$baseVersion}";
         } elseif ($installedVersion === null && $baseVersion !== null) {

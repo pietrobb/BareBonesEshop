@@ -41,9 +41,10 @@ function handleOrderDigitalDeliver(): void {
     Security::adminRequire('orders.edit');
     $orderId = Security::int($_GET['id'] ?? 0);
     $order = Orders::byId($orderId);
-    $queued = $order !== null && Security::rateLimit('admin_digital_deliver_' . $orderId, 5, 3600, false)
-        && DigitalDelivery::queueManualDelivery($order, Security::adminUser());
-    setFlash($queued ? 'ok' : 'err', I18n::t($queued ? 'admin.order.msg.digital_delivery_queued' : 'admin.order.msg.digital_delivery_refused'));
+    $outcome = $order !== null && Security::rateLimit('admin_digital_deliver_' . $orderId, 5, 3600, false)
+        ? DigitalDelivery::queueManualDelivery($order, Security::adminUser()) : 'refused';
+    $until = $outcome === 'held' ? DigitalDelivery::holdUntil($order) : null;
+    setFlash($outcome === 'queued' ? 'ok' : 'err', I18n::format('admin.order.msg.digital_delivery_' . $outcome, ['date' => $until !== null ? I18n::dateTime(gmdate('Y-m-d H:i:s', $until)) : '']));
     header("Location: admin.php?p=order&id={$orderId}");
     exit;
 }

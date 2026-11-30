@@ -8,21 +8,35 @@ require_once __DIR__ . '/cli-only.php';
  *
  * Usage:
  *   STAGING_PASSWORD=... php cli/staging-clone.php --target=/srv/www/shop/test --url=https://shop.example/test
- *       [--private-dir=/srv/shop-private-staging] [--mysql-database=shop_staging] [--refresh] [--dry-run]
+ *       [--private-dir=/srv/shop-private-staging] [--mysql-database=shop_staging] [--retention-days=30] [--refresh] [--dry-run]
+ *   php cli/staging-clone.php --maintain --target=/srv/www/shop/test     (daily, from the live shop's cron)
  * STAGING_PASSWORD (at least 12 characters) protects every page (user "staging"); a refresh keeps the old one if unset.
+ * R66: the copy holds live's customers for --retention-days (at most 30) after each clone/refresh; --maintain applies
+ * live's GDPR erasures to it and deletes its personal data once that has passed.
  * Exit: 0 done (or the dry run's plan), 1 the copy failed, 2 usage/configuration error.
  */
 require_once __DIR__ . '/../src/autoload.php';
 
-$options = cli_long_options($argv ?? [], ['target:', 'url:', 'private-dir:', 'mysql-database:', 'refresh', 'dry-run']);
+$options = cli_long_options($argv ?? [], ['target:', 'url:', 'private-dir:', 'mysql-database:', 'retention-days:', 'refresh', 'dry-run', 'maintain']);
 $root = dirname(__DIR__);
 try {
     $live = require AppConfig::path($root);
     if (isset($live['staging'])) throw new InvalidArgumentException('This shop is itself a staging copy: run the clone in the live shop');
+    if (array_key_exists('maintain', $options)) {
+        try {
+            foreach (StagingClone::maintain($root, (string)($options['target'] ?? ''), (array)$live, Db::get()) as $line) echo "{$line}\n";
+        } catch (RuntimeException $e) {
+            Logger::exception('staging.maintain_failed', $e);
+            fwrite(STDERR, "Staging maintenance FAILED: {$e->getMessage()}\n");
+            exit(1);
+        }
+        exit(0);
+    }
     $plan = StagingClone::plan($root, (array)$live, (array)(require $root . '/config.example.php'), [
         'target' => (string)($options['target'] ?? ''), 'url' => (string)($options['url'] ?? ''),
         'private_dir' => (string)($options['private-dir'] ?? ''), 'mysql_database' => (string)($options['mysql-database'] ?? ''),
         'password' => (string)(getenv('STAGING_PASSWORD') ?: ''), 'refresh' => array_key_exists('refresh', $options),
+        'retention_days' => (int)($options['retention-days'] ?? StagingClone::RETENTION_DAYS),
     ]);
 } catch (InvalidArgumentException $e) {
     fwrite(STDERR, $e->getMessage() . "\n");

@@ -1,0 +1,1 @@
+Rücksendung genehmigt — Bestellung {{order_number}}

@@ -286,7 +286,7 @@ final class WebInstaller
             $errors['app_url'] = I18n::t('install.err.app_url');
         }
         if (!filter_var($v['email'], FILTER_VALIDATE_EMAIL)) $errors['email'] = I18n::t('install.err.email');
-        if (preg_match('/^[A-Z]{2}$/', $v['country']) !== 1) $errors['country'] = I18n::t('install.err.country');
+        if (!CountryCodes::isAssigned($v['country'])) $errors['country'] = I18n::t('install.err.country');
         if (!in_array($v['timezone'], DateTimeZone::listIdentifiers(), true)) $errors['timezone'] = I18n::t('install.err.timezone');
         // R51 (low): the shop's language and currency ('' = keep the starter's / example's, an older form without them).
         if ($v['shop_locale'] !== '' && !isset(self::LOCALES[$v['shop_locale']])) $errors['shop_locale'] = I18n::t('install.err.shop_locale');
@@ -408,7 +408,8 @@ final class WebInstaller
             $shippingPath = self::fileShippingMethodsOff(Db::get(), $stores, $config);
             $default = (string)($stores['default_store'] ?? 'default');
             $owner = AdminIdentity::createWithStore($v['admin_user'], $v['admin_password'], 'owner', true, $default, true);
-            if ($starter !== null) self::baselineRelease($starter, $config, $root);
+            // R66 (review 26, low): a plain release records its version too (CHANGELOG.md), not only a demo package.
+            self::baselineRelease($starter ?? ['version' => (string)Updater::treeReleaseVersion($root)], $config, $root);
             $leftover = $seeded ? self::removeStarter($starter, $root) : null;
             return ['admin' => ['username' => $v['admin_user']] + (array)$owner['enrollment'], 'doctor' => Setup::doctor($config, $root, Db::get()),
                 'starter' => $starter['name'] ?? null, 'leftover' => $leftover];

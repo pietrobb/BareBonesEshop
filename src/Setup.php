@@ -641,16 +641,15 @@ class Setup
      * @return array{status: string, name: string, message: string, action: string}|null
      */
     public static function pickupFeedCheck(PDO $db): ?array {
-        if (!Db::tableExists('shipping_methods', $db) || !Db::tableExists('shipping_rates', $db)) return null;
-        $countries = $db->query("SELECT DISTINCT UPPER(r.country) FROM shipping_rates r JOIN shipping_methods m ON m.code = r.method_code AND m.store_id = r.store_id
-            WHERE m.carrier = 'packeta' AND m.active = 1 AND r.country IS NOT NULL AND r.country <> '' ORDER BY 1")->fetchAll(PDO::FETCH_COLUMN);
+        $countries = OperationsTasks::packetaCountries($db);
         if ($countries === []) return null;
         $packeta = Adapters::provider('shipping', 'packeta');
         $missing = array_values(array_filter($countries, static fn($country): bool => method_exists($packeta, 'pickupPointsListed') && !$packeta->pickupPointsListed((string)$country)));
         return ['status' => $missing === [] ? 'pass' : 'warn', 'name' => 'shipping.pickup_points', 'message' => $missing === []
             ? 'Packeta has its pick-up points for ' . implode(', ', $countries) . '.'
             : 'Packeta has no pick-up points for ' . implode(', ', $missing) . ': checkout refuses its deliveries there.',
-            'action' => $missing === [] ? '' : 'Set SHIP_PACKETA_API_KEY and run php cli/packeta-pickup-points.php ' . implode(' ', $missing) . ' 1–4 times a day from cron, or switch the Packeta method off.'];
+            'action' => $missing === [] ? '' : 'Save the Packeta API key in Admin → Alerts & integrations (or set SHIP_PACKETA_API_KEY): the worker then refreshes the points 4 times a day'
+                . ' (or run php cli/packeta-pickup-points.php ' . implode(' ', $missing) . ' from cron). Or switch the Packeta method off.'];
     }
 
     /**

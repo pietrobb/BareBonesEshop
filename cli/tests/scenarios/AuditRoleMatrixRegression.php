@@ -28,8 +28,10 @@ mkdir($a071Root . '/sessions');
 // Router runs sign in as real DB identities: a legacy config session ends once the database holds an account (r10 M1).
 putenv('BBE_ADMIN_IDENTITY_KEY=' . base64_encode(str_repeat('R', 32)));
 $a071Tokens = [];
+// R66: grants in every store, as shipping/payment writes need them in all stores of the provider scope.
 foreach (['editor', 'fulfillment', 'manager'] as $a071Role) {
-    AdminIdentity::grantStore(AdminIdentity::create('a071-' . $a071Role, 'A071-password-' . $a071Role, $a071Role, false), 'default', ['*']);
+    $a071Identity = AdminIdentity::create('a071-' . $a071Role, 'A071-password-' . $a071Role, $a071Role, false);
+    foreach (array_keys(Bootstrap::stores()['stores'] ?? ['default' => []]) as $a071Store) AdminIdentity::grantStore($a071Identity, (string)$a071Store, ['*']);
     $a071Tokens[$a071Role] = (string)(AdminIdentity::authenticate('a071-' . $a071Role, 'A071-password-' . $a071Role, '', '127.0.7.2', 'A071')['token'] ?? '');
 }
 putenv('BBE_ADMIN_IDENTITY_KEY');
@@ -51,7 +53,8 @@ $_SESSION = ['csrf_token' => 'a071', 'admin_user' => 'a071-' . $role, 'admin_rol
 if ($mode === 'router') {
     $_SESSION += ['admin_identity_token' => json_decode(file_get_contents($dir . '/tokens.json'), true)[$role]];
 } else {
-    $_SESSION += ['admin_identity_id' => 1, 'admin_store_permissions' => ['default' => $post['__grants']]];
+    // R66: the grants hold in every store, as shipping/payment writes need them in all stores of the provider scope.
+    $_SESSION += ['admin_identity_id' => 1, 'admin_store_permissions' => array_fill_keys(array_map('strval', array_keys(Bootstrap::stores()['stores'] ?? ['default' => []])), $post['__grants'])];
 }
 unset($post['__grants']);
 $_SERVER['REQUEST_METHOD'] = $action === '' ? 'GET' : 'POST';

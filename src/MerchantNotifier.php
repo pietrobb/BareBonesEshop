@@ -82,9 +82,12 @@ class MerchantNotifier {
         return $sent;
     }
 
-    /** Valid merchant inbox addresses: explicit override list, else merchant_notifications.recipients, else admin_email. */
+    /**
+     * Valid merchant inbox addresses: explicit override list, else the ones saved in Admin → Alerts & integrations (R66:
+     * a merchant without a command line could not set any), else merchant_notifications.recipients, else admin_email.
+     */
     public static function recipients(array $cfg, array $override = []): array {
-        $recipients = $override ?: (array)($cfg['merchant_notifications']['recipients'] ?? []);
+        $recipients = $override ?: (OperationsSettings::recipients() ?: (array)($cfg['merchant_notifications']['recipients'] ?? []));
         if (!$recipients && !empty($cfg['admin_email'])) $recipients = [(string)$cfg['admin_email']];
         return array_values(array_unique(array_filter(
             array_map(static fn($email): string => trim((string)$email), $recipients),

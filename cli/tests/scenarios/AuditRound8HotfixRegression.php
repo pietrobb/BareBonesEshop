@@ -109,8 +109,9 @@ try {
     @unlink($r8cFile . '.lock');
 }
 $r8cFeed = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/FeedImport.php');
-// R65: each batch commits in Db::retryDeadlocks(); the recount follows the batch loop.
-assert_true(preg_match('/Db::retryDeadlocks\([^\n]*applyBatch[^\n]*\n[^\n]*cut_short[^\n]*\n\s*\}\n(?:[^\n]*\n){0,6}?\s*if \(\$importMode === self::MODE_UPSERT[^\n]*recountCategories/', $r8cFeed) === 1
+// R65: each batch commits in Db::retryDeadlocks(); the recount follows the batch loop. R66: the loop yields the write lock
+// between batches and sits in a try whose catch only invalidates the cache and rethrows; the recount follows that try.
+assert_true(preg_match('/Db::retryDeadlocks\([^\n]*applyBatch[^\n]*\n[^\n]*cut_short[^\n]*\n(?:[^\n]*\n){0,2}?\s*\}\n\s*\} catch \(Throwable \$e\) \{\n(?:[^\n]*\n){0,10}?\s*if \(\$importMode === self::MODE_UPSERT[^\n]*recountCategories/', $r8cFeed) === 1
     && substr_count($r8cFeed, 'recountCategories') === 1,
     'R8 feed sync: the category recount runs after the feed transaction commits, not inside it');
 

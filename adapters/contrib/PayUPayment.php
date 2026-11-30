@@ -25,16 +25,16 @@ class PayUPayment implements IdempotentRefundAdapter, HostedCheckoutAdapter, Sig
 
     /** Whether notifications must be signed with SHA-256 (payu_signature_algorithm / PAY_PAYU_SIGNATURE_ALGORITHM = sha256). */
     public static function sha256Only(array $cfg): bool {
-        $algorithm = getenv('PAY_PAYU_SIGNATURE_ALGORITHM') ?: ($cfg['payu_signature_algorithm'] ?? '');
+        $algorithm = Env::get('PAY_PAYU_SIGNATURE_ALGORITHM') ?: ($cfg['payu_signature_algorithm'] ?? '');
         return in_array(strtolower(trim((string)$algorithm)), ['sha256', 'sha-256'], true);
     }
 
     public function __construct(array $cfg) {
-        $this->clientId     = getenv('PAY_PAYU_CLIENT_ID')     ?: ($cfg['payu_client_id']     ?? '');
-        $this->clientSecret = getenv('PAY_PAYU_CLIENT_SECRET') ?: ($cfg['payu_client_secret'] ?? '');
-        $this->secondKey    = getenv('PAY_PAYU_SECOND_KEY')    ?: ($cfg['payu_second_key']    ?? '');
-        $this->posId        = getenv('PAY_PAYU_POS_ID')        ?: ($cfg['payu_pos_id']        ?? '');
-        $env                = getenv('PAY_PAYU_ENV')            ?: ($cfg['payu_env']            ?? 'sandbox');
+        $this->clientId     = Env::get('PAY_PAYU_CLIENT_ID')     ?: ($cfg['payu_client_id']     ?? '');
+        $this->clientSecret = Env::get('PAY_PAYU_CLIENT_SECRET') ?: ($cfg['payu_client_secret'] ?? '');
+        $this->secondKey    = Env::get('PAY_PAYU_SECOND_KEY')    ?: ($cfg['payu_second_key']    ?? '');
+        $this->posId        = Env::get('PAY_PAYU_POS_ID')        ?: ($cfg['payu_pos_id']        ?? '');
+        $env                = Env::get('PAY_PAYU_ENV')            ?: ($cfg['payu_env']            ?? 'sandbox');
         $this->sha256Only   = self::sha256Only($cfg);
         $this->baseUrl      = $env === 'production'
             ? 'https://secure.payu.com'

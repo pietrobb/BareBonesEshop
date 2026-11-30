@@ -307,7 +307,7 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   `Mgr. art.` whole. A Stripe `charge.refunded` whose refunds cannot be listed is explained by an admin refund only once
   its job has reached Stripe; one still queued no longer hides a dashboard refund of the same money.
 - **Admin layout and audit (review round 37):** desktop pages shrink around their scrollable tables instead of widening the window. Checkout radio controls keep their own width. Item-refund audit states describe refunds, not incoming payments, and the checkout-session event has a translated label.
-- **Theme assets:** the default theme is version 2.3.19 (bookshop 1.0.2), so browsers fetch the changed `storefront.css` and
+- **Theme assets:** the default theme is version 2.3.20 (bookshop 1.0.2), so browsers fetch the changed `storefront.css` and
   `storefront.js` (served with a year of cache under `?v=<theme version>`). A theme copied from the default one that
   takes over these changes bumps its own `version`.
 - **Customer sign-in needs a confirmed e-mail address.** A customer who never confirmed the address is sent the
@@ -555,6 +555,96 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   `shipping.manage` / `payments.manage` in the active store only: a manager granted one store changed another store's
   prices and turned its cash on delivery off. Saving or deleting them now needs the permission in every store sharing
   the scope; the pages say so to an admin who lacks it. Review the admin audit log for such changes.
+- **A staging copy no longer reaches live's gateways, mail, Telegram, ERP, sessions or files, and keeps personal data
+  at most 30 days (round 66, review round 26, medium 7).** Refresh every staging copy (`--refresh`), then:
+  - On a copy, the `PAY_*`, `STRIPE_*`, `SHIP_*`, `SMTP_*`, `SES_*`, `MAIL_*`, `ERP_*` and `TELEGRAM_*` environment
+    variables read as unset (`SHIP_MOCK_LABELS`, `SHIP_PACKETA_POINTS_DIR`, `MAIL_FROM` and `MAIL_REPLY_TO` stay). In
+    the same PHP-FPM pool or vhost the copy used live's `PAY_GOPAY_GOID` and `MAIL_ADAPTER=smtp`, whatever its config
+    said. Put test credentials into the copy's `config.php`.
+  - GoPay, ThePay and PayU keys are copied only with an explicit `gopay_env = 'sandbox'` / `thepay_env = 'demo'` /
+    `payu_env = 'sandbox'` that `PAY_*_ENV` does not override. A config without the key (live on
+    `PAY_GOPAY_ENV=production`) was taken for a test account, and its production keys were in the copy's
+    `config.php`; check copies made before this release.
+  - The stores' own `incident_alerts` (Telegram), `merchant_notifications` and gateway keys in `stores.json` are removed
+    from the copy. No ERP, PIM or WMS provider runs on a copy, an extension's included.
+  - The copy has its own session cookie (`BBESTAGINGSID`, path of its URL) and session files
+    (`<private>/sessions`); under `/test` on live's host it shared live's `PHPSESSID`.
+  - A `uploads_dir`, `cache_dir` or other path live keeps outside its root and private directory moves into the copy
+    (live's outside uploads are copied in).
+  - nginx: live's rules match only the root, so under `/test/` the copy served `vendor/`, `cli/`, `src/`,
+    `stores.json` and ran PHP in `uploads/`. The clone writes `<private>/nginx-staging.conf`; include it as the first
+    line of live's `server { }` block. Apache uses the copied `.htaccess`.
+  - `--refresh` replaces only the MySQL database the copy made (its `bbe_staging_copy` table, and the copy's own
+    `db_name`). `--refresh --mysql-database=<another shop's>` dropped that shop's database. A copy made before this
+    release has no marker: drop its database yourself, then refresh.
+  - Retention: a copy serves no page and runs no job `--retention-days` (default and at most 30) after its clone or
+    refresh. Add `php cli/staging-clone.php --maintain --target=<copy>` to live's daily cron. It applies live's GDPR
+    erasures to the copy (by account id, or the salted e-mail hash of a guest) and deletes the copy's database,
+    invoices, logs, jobs and sessions once it has expired.
+- **Browser-error reports can no longer flood the merchant's alerts or the database (round 66, review round 26,
+  medium 8).** `POST /api/v1/storefront/client_error` took the shop's host from the request's `Host` header, so anyone
+  could post errors of "the shop's" scripts and trigger an e-mail and a Telegram alert every 15 minutes, and the
+  incident table was never purged. Now the script must come from a configured host (`app_url` or the store's
+  `domains`); each client (IPv4 address or IPv6 /64) counts once per `window_seconds`, so the digest needs
+  `browser_errors` different clients; a store records at most 120 reports an hour; the browser-error alert repeats at
+  most once per `incident_alerts.browser_cooldown_seconds` (6 h). The daily cleanup job deletes incidents and idle alert
+  states older than `incident_alerts.retention_days` (90); the first run after the upgrade may take longer on a large
+  table.
+- **A withdrawal from an order paid by bank transfer or cash on delivery asks for the refund's IBAN (round 66, review
+  round 26, medium 9).** Migration `20261130100000_withdrawal_refund_iban` adds `withdrawal_requests.refund_iban`. The
+  withdrawal form (`?page=withdrawal`) of such an order asks for the IBAN (optional, a mistyped one is refused); on
+  delivered goods the statement opens a return of the withdrawn lines carrying it; for goods still on their way (a
+  guest's order too) the order's delivery opens that return (worker job `withdrawal_return`, queued by the delivered
+  transition of the admin, the API or carrier tracking), and so does a refused parcel coming back as returned (the
+  shop may open a return on a returned order; a customer still may not, and receiving it restocks nothing twice), so
+  receiving them leads to the refund awaiting its payout. Before, the statement
+  had no account to pay to and opened no return. A theme with its own `blocks/storefront/withdrawal.html` shows no
+  IBAN field until `refund_iban` is added (see the default block). A refund awaiting its payout can now be cancelled
+  ("Don't send", with a note): its credit note is reversed, the return can be refunded again, and the customer gets no
+  e-mail (before, the only way out was a false "Payout sent" that told the customer money was sent). A GDPR erasure
+  keeps the IBAN of a refund still awaiting its payout (the admin is told how many) and drops it once paid out or
+  cancelled; before, it erased it silently. Paid-out IBANs follow the retention of closed returns (5 years).
+- **Checkout, CSV import and exports (round 66, review round 26, medium 10).** The JavaScript checkout now shows the
+  warning for a domestic IČ DPH that VIES calls invalid: the shipping and payment quotes (API actions `shipping_rates`,
+  `payment_methods`) return it as `vat_id_notice` and the page is re-rendered when it changes (before, it was
+  shown only after a reload, since the VAT scenario stays domestic). A variant row of the products export imported back
+  updates its variant: name, price (a changed one becomes the variant's own price), stock (through the warehouse
+  ledger), availability and weight; a variant the product does not have is reported, not created. Before, variant rows
+  were skipped without a word. **The products and orders exports are now separated by `;`** (after the UTF-8 BOM), so
+  Excel in SK/CZ/DE opens them in columns; a script that reads them with `,` must switch to `;`. The import reads both.
+- **Admin → Alerts & integrations (round 66, review round 26, medium 10).** What needed `config.php`, environment
+  variables or cron can now be set by the owner (`mail.manage`): the addresses notifications and alerts go to (they win
+  over `merchant_notifications.recipients` and `incident_alerts.recipients`), switching the alerts on, the Telegram chat
+  for alerts, the Packeta API key and a staging copy. Stored in `operations.json` in the private data directory (0600;
+  the bot token and API key encrypted with a key derived from `admin_identity_key`, never shown again);
+  `SHIP_PACKETA_API_KEY` and a store's own `incident_alerts` still win. With a Packeta key the worker refreshes the
+  pick-up points of every country a Packeta method is priced for 4 times a day (no cron line for
+  `cli/packeta-pickup-points.php` needed); the page also refreshes them at once. The staging copy is queued from the
+  page and made by the worker, and the daily cleanup job maintains it (docs/OPERATIONS_RUNBOOK.md).
+- **Money and stock (round 66, review round 26, lows).** Migration `20261130110000_cod_fee_own_carrier`: where
+  `20261129130000_cod_fee_once` set the seeded COD fee to 0 although cash on delivery also goes with a carrier the
+  merchant added without a COD surcharge (or with every carrier), the seeded fee comes back (a fee saved in Admin →
+  Payments is left alone); before, cash on delivery was free with that carrier. A return credit capped at what its rate
+  has left no longer gives its last line the rounded-off cents ("Refunded in full" credited an item 1–2 cents over its
+  value). "Payout sent" completes the refund, settles the payment and records it in one transaction (a failure leaves
+  the refund awaiting its payout; the e-mail goes after the commit). An IBAN in a payout note is masked also when
+  written with double or non-breaking spaces, dots or glued to "IBAN". "Deliver e-book" says when nothing was sent
+  (every download delivered already, or held until the withdrawal period ends without the customer's consent). A
+  dispute the shop won gives the delivered download back with its link and download count instead of mailing a new
+  link counted from 0. A stock transfer form sent twice moves the units once; its audit entry is translated.
+- **Staging, web and admin (round 66, review round 26, lows).** On a staging copy the browser's Basic password is the
+  staging one only: the admin no longer reads it as an admin login (each page logged a failed login of "staging"), a
+  checked password is remembered for 12 hours in a signed cookie, and password checks are limited to 30 per address in
+  5 minutes. `cli/staging-clone.php` copies no `config.local.php`, `config-old.php`, `.env` variant, backup, dump or
+  credentials file from the live root, and refuses when the disk has no room for the copy. Country codes must be assigned
+  ISO codes ("UK" is refused; the United Kingdom is "GB") in the web installer and in the shipping zone, rate and payment
+  country forms. Logs mask a name written in lowercase or with particles ("billing_name: jan novak", "de la Cruz") whole.
+  The second store of one language and country refers to itself under the shared hreflang code. **The orders CSV export
+  needs the new permission `orders.export`** (owner and manager; viewer and fulfillment roles lose it) and is recorded
+  in the audit log. The customer is e-mailed when a return is approved or rejected (new templates `rma_approved`,
+  `rma_rejected`). Status flashes name statuses by their label. A Czech DIČ equal to the VAT ID is printed once. Every
+  `cli/` step answers `--help` and `-h` with its usage without running. A plain release installed over the web records
+  its version, so its first update no longer asks for `update.php baseline`.
 
 ### Changes
 

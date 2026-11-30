@@ -34,9 +34,20 @@ class Security {
             $configuredHttps = strtolower((string)parse_url((string)(self::cfg()['app_url'] ?? ''), PHP_URL_SCHEME)) === 'https';
             // Never adopt a client-chosen, uninitialized session ID (session fixation).
             ini_set('session.use_strict_mode', '1');
+            $path = '/';
+            if (StagingGuard::settings(self::cfg()) !== null) {
+                // R66 (review 26, medium 7): a staging copy under /test on live's host shared live's PHPSESSID (path /) and
+                // PHP's session files, so a session made on staging was a session on live. Its own cookie name, path and files.
+                session_name(StagingGuard::SESSION_NAME);
+                $path = rtrim((string)parse_url((string)(self::cfg()['app_url'] ?? ''), PHP_URL_PATH), '/') . '/';
+                $sessions = rtrim((string)(self::cfg()['private_runtime_dir'] ?? ''), '/\\') . '/sessions';
+                if (ini_get('session.save_handler') === 'files' && $sessions !== '/sessions' && (is_dir($sessions) || @mkdir($sessions, 0700, true))) {
+                    session_save_path($sessions);
+                }
+            }
             session_set_cookie_params([
                 'lifetime' => 0,
-                'path'     => '/',
+                'path'     => $path,
                 'httponly' => true,
                 'secure'   => self::requestIsHttps() || $configuredHttps,
                 'samesite' => 'Lax',
@@ -907,8 +918,10 @@ class Security {
                 self::renderAdminLogin();
             }
             $isFormLogin = $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['admin_login']);
-            $user = (string)($isFormLogin ? ($_POST['admin_username'] ?? '') : ($_SERVER['PHP_AUTH_USER'] ?? ''));
-            $pass = (string)($isFormLogin ? ($_POST['admin_password'] ?? '') : ($_SERVER['PHP_AUTH_PW'] ?? ''));
+            // R66: on a staging copy the Basic credentials are the staging password's (StagingGuard::ownsBasicAuth()).
+            $basic = StagingGuard::ownsBasicAuth() ? ['', ''] : [(string)($_SERVER['PHP_AUTH_USER'] ?? ''), (string)($_SERVER['PHP_AUTH_PW'] ?? '')];
+            $user = (string)($isFormLogin ? ($_POST['admin_username'] ?? '') : $basic[0]);
+            $pass = (string)($isFormLogin ? ($_POST['admin_password'] ?? '') : $basic[1]);
             $mfa = (string)($isFormLogin ? ($_POST['admin_mfa'] ?? '') : ($_SERVER['HTTP_X_ADMIN_MFA'] ?? ''));
             if ($isFormLogin && !self::csrfValidate()) self::renderAdminLogin('admin.login.error_form_expired');
             if ($user !== '' && $pass !== '') {
@@ -940,8 +953,8 @@ class Security {
             self::renderAdminLogin(($isFormLogin || $user !== '') ? 'admin.login.error_invalid' : null);
         }
 
-        $user = $_SERVER['PHP_AUTH_USER'] ?? '';
-        $pass = $_SERVER['PHP_AUTH_PW'] ?? '';
+        $user = StagingGuard::ownsBasicAuth() ? '' : ($_SERVER['PHP_AUTH_USER'] ?? '');
+        $pass = StagingGuard::ownsBasicAuth() ? '' : ($_SERVER['PHP_AUTH_PW'] ?? '');
         $ip = self::clientIp();
         [$throttle, $retryAfter] = $user !== '' ? self::reserveAdminLogin($user, self::rateLimitSubject($ip)) : [null, 0];
         if ($retryAfter > 0) {

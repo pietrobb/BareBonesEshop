@@ -55,7 +55,7 @@ final class PaymentReadiness
                 $checks[] = match (true) {
                     $missing !== [] => ['fail', $name, "Payment provider {$provider} lacks " . implode(', ', $missing) . " ({$used}): checkout cannot start these payments.", 'Set the listed keys in config.php or the environment, or deactivate the method.'],
                     $testMode !== null => ['warn', $name, "Payment provider {$provider} runs in test mode ({$testMode}; {$used}): orders are marked paid without real money. Fine for staging, never for a live shop.", "Switch {$provider} to production ({$testMode}) before taking real orders."],
-                    $provider === 'payu' && !in_array(strtolower(trim((string)(getenv('PAY_PAYU_SIGNATURE_ALGORITHM') ?: ($config['payu_signature_algorithm'] ?? '')))), ['sha256', 'sha-256'], true) => ['warn', $name, "Payment provider payu has its credentials ({$used}) but accepts MD5-signed notifications, a weak hash.", "Switch the POS to SHA-256 signatures in the PayU panel, then set payu_signature_algorithm = 'sha256' (PAY_PAYU_SIGNATURE_ALGORITHM)."],
+                    $provider === 'payu' && !in_array(strtolower(trim((string)(Env::get('PAY_PAYU_SIGNATURE_ALGORITHM') ?: ($config['payu_signature_algorithm'] ?? '')))), ['sha256', 'sha-256'], true) => ['warn', $name, "Payment provider payu has its credentials ({$used}) but accepts MD5-signed notifications, a weak hash.", "Switch the POS to SHA-256 signatures in the PayU panel, then set payu_signature_algorithm = 'sha256' (PAY_PAYU_SIGNATURE_ALGORITHM)."],
                     default => ['pass', $name, "Payment provider {$provider} has its credentials ({$used}).", ''],
                 };
             }
@@ -92,7 +92,7 @@ final class PaymentReadiness
     private static function missingCredentials(string $provider, array $config): array {
         $missing = [];
         foreach (self::CREDENTIALS[$provider] as $key => $env) {
-            $value = trim((string)(($env !== null ? getenv($env) : false) ?: ($config[$key] ?? '')));
+            $value = trim((string)(($env !== null ? Env::get($env) : false) ?: ($config[$key] ?? '')));
             if (!self::filled($key, $value)) $missing[] = $env !== null ? "{$key} ({$env})" : $key;
         }
         return $missing;
@@ -100,7 +100,7 @@ final class PaymentReadiness
 
     /** The setting that keeps a gateway on test payments, or null in production mode (same defaults as the adapters). */
     private static function testMode(string $provider, array $config): ?string {
-        $value = static fn(string $key, ?string $env, string $default): string => strtolower(trim((string)(($env !== null ? getenv($env) : false) ?: ($config[$key] ?? $default))));
+        $value = static fn(string $key, ?string $env, string $default): string => strtolower(trim((string)(($env !== null ? Env::get($env) : false) ?: ($config[$key] ?? $default))));
         return match ($provider) {
             'stripe' => preg_match('/^(sk|rk)_test_/', $value('stripe_secret_key', null, '')) ? 'stripe_secret_key is a test key' : null,
             'comgate' => filter_var($value('comgate_test', 'PAY_COMGATE_TEST', 'false'), FILTER_VALIDATE_BOOLEAN) ? 'comgate_test = true' : null,

@@ -43,6 +43,7 @@ function renderWarehouseStock(array $warehouse): void {
         <h4 style="margin-top:1rem"><?= esc(I18n::t('admin.warehouse.transfer')) ?></h4>
         <form method="post" action="admin.php?p=warehouse&action=stock_transfer&id=<?= $id ?>" data-stock-transfer>
             <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
+            <input type="hidden" name="transfer_key" value="<?= bin2hex(random_bytes(16)) ?>">
             <input name="sku" required aria-label="SKU" placeholder="SKU">
             <input name="qty" type="number" min="1" required aria-label="<?= esc(I18n::t('admin.warehouse.transfer_qty')) ?>" placeholder="<?= esc(I18n::t('admin.warehouse.transfer_qty')) ?>" style="width:6rem">
             <select name="to_warehouse" required aria-label="<?= esc(I18n::t('admin.warehouse.transfer_to')) ?>">
@@ -62,13 +63,18 @@ function handleWarehouseStockTransfer(): void {
     $toId = Security::int($_POST['to_warehouse'] ?? 0);
     $sku = trim(Security::str($_POST['sku'] ?? ''));
     $qty = Security::int($_POST['qty'] ?? 0);
+    $key = (string)($_POST['transfer_key'] ?? '');
     $from = Warehouse::byId($fromId);
     $to = Warehouse::byId($toId);
-    if (!$from || !$to || $fromId === $toId || $sku === '' || $qty <= 0) {
+    if (!$from || !$to || $fromId === $toId || $sku === '' || $qty <= 0 || preg_match('/^[0-9a-f]{32}$/D', $key) !== 1) {
         setFlash('err', I18n::t('admin.warehouse.transfer_invalid'));
     } else {
         try {
-            Warehouse::transfer($fromId, $toId, $sku, $qty);
+            if (!Warehouse::transfer($fromId, $toId, $sku, $qty, $key)) {
+                setFlash('err', I18n::t('admin.warehouse.transfer_repeated'));
+                header("Location: admin.php?p=warehouse&id={$fromId}&q=" . rawurlencode($sku));
+                exit;
+            }
             AuditLog::log('warehouse', $fromId, null, ['sku' => $sku, 'qty' => $qty, 'to_warehouse' => $to['code']], 'Admin stock transfer');
             setFlash('ok', strtr(I18n::t('admin.warehouse.transfer_done'), ['{qty}' => (string)$qty, '{sku}' => $sku, '{to}' => (string)$to['name']]));
         } catch (\RuntimeException $e) {

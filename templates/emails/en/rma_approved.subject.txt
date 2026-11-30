@@ -1,0 +1,1 @@
+Return approved — order {{order_number}}

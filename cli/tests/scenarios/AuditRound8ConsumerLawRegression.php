@@ -27,13 +27,14 @@ if ($phase === 'setup') {
     $db->prepare('INSERT INTO warehouse_stock (warehouse_id, sku, qty, reserved) VALUES (?, ?, 50, 0)')->execute([$warehouse, 'R8L-SKU']);
     // Guest orders: R8L-NEW not delivered yet (two lines), R8L-DONE delivered 3 days ago, R8L-OLD delivered 20 days ago, R8L-CXL cancelled.
     $product = (int)$db->query("SELECT id FROM products WHERE sku = 'R8L-SKU'")->fetchColumn();
-    $order = $db->prepare("INSERT INTO orders (order_number, status, payment_status, customer_name, customer_email, payment_method, subtotal, total, currency, store_id, locale, delivered_at)
-        VALUES (?, ?, 'paid', 'R8L Guest', 'R8L.Guest@Example.test', 'card', 3000, 3000, 'eur', 'default', 'sk', ?)");
+    // Paid by card through the provider (payment_id): its refund goes back the same way, so the withdrawal asks no IBAN (R66).
+    $order = $db->prepare("INSERT INTO orders (order_number, status, payment_status, customer_name, customer_email, payment_method, payment_id, subtotal, total, currency, store_id, locale, delivered_at)
+        VALUES (?, ?, 'paid', 'R8L Guest', 'R8L.Guest@Example.test', 'card', ?, 3000, 3000, 'eur', 'default', 'sk', ?)");
     $item = $db->prepare('INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, total) VALUES (?, ?, ?, ?, ?, ?, ?)');
     foreach ([['R8L-NEW', 'paid', null], ['R8L-DONE', 'delivered', gmdate('Y-m-d H:i:s', time() - 3 * 86400)],
               ['R8L-OLD', 'delivered', gmdate('Y-m-d H:i:s', time() - 20 * 86400)], ['R8L-CXL', 'cancelled', null],
               ['R8L-ANC', 'delivered', gmdate('Y-m-d H:i:s', strtotime('-25 months'))]] as [$number, $status, $deliveredAt]) {
-        $order->execute([$number, $status, $deliveredAt]);
+        $order->execute([$number, $status, 'pi_r8l_' . $number, $deliveredAt]);
         $orderId = (int)$db->lastInsertId();
         $item->execute([$orderId, $product, 'R8L-SKU', 'R8L Chair', 1, 2000, 2000]);
         $item->execute([$orderId, $product, 'R8L-SKU', 'R8L Table', 1, 1000, 1000]);
@@ -45,7 +46,7 @@ if ($phase === 'setup') {
     $db->prepare("INSERT INTO digital_assets (sku, storage_path, download_name) VALUES ('R8L-EBOOK', 'default/r8l.pdf', 'r8l.pdf')")->execute();
     $asset = (int)$db->lastInsertId();
     foreach (['R8L-DIG' => true, 'R8L-DIGN' => false] as $number => $consented) {
-        $order->execute([$number, 'paid', null]);
+        $order->execute([$number, 'paid', 'pi_r8l_' . $number, null]);
         $orderId = (int)$db->lastInsertId();
         $item->execute([$orderId, $product, 'R8L-SKU', 'R8L Chair', 1, 2000, 2000]);
         $item->execute([$orderId, $ebook, 'R8L-EBOOK', 'R8L E-book', 1, 500, 500]);

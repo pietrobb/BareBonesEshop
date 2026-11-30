@@ -123,7 +123,7 @@ try {
     rewind($r50Out);
     $r50Csv = (string)stream_get_contents($r50Out);
     fclose($r50Out);
-    $r50Lines = array_map('str_getcsv', array_values(array_filter(explode("\n", $r50Csv), 'strlen')));
+    $r50Lines = array_map(static fn(string $line): array => str_getcsv($line, ';', '"', ''), array_values(array_filter(explode("\n", $r50Csv), 'strlen')));
     $r50Header = array_map(static fn($h): string => ltrim((string)$h, "\xEF\xBB\xBF"), $r50Lines[0] ?? []);
     assert_equals('books', ($c = array_search('vat_class', $r50Header, true)) === false ? null : ($r50Lines[1][$c] ?? null), 'R50 high 3: the CSV export has the vat_class column (round trip)');
 

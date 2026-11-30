@@ -391,13 +391,25 @@ final class InvoiceService
             $allowedNet = (int)($rates[$key]['net'] ?? 0);
             $gross = array_sum(array_map(static fn(int $i): int => (int)$lines[$i]['gross'], $indexes));
             if ($gross > $allowedGross) {
+                // R66 (review round 26, low): the cents the proportional shares round off go to the lines from the last
+                // one, each up to its own value. Was: all to the last line, so with three lines cut by 1 cent it was
+                // credited 1001 of its 1000 (and the cut cent was spilled to another line): "Refunded in full" over value.
                 $left = $allowedGross;
-                foreach ($indexes as $position => $i) {
+                $shares = [];
+                foreach ($indexes as $i) {
+                    $shares[$i] = intdiv((int)$lines[$i]['gross'] * $allowedGross, max(1, $gross));
+                    $left -= $shares[$i];
+                }
+                for ($p = count($indexes) - 1; $left > 0 && $p >= 0; $p--) {
+                    $i = $indexes[$p];
+                    $add = min($left, max(0, (int)$lines[$i]['gross'] - $shares[$i]));
+                    $shares[$i] += $add;
+                    $left -= $add;
+                }
+                foreach ($indexes as $i) {
                     $lineGross = (int)$lines[$i]['gross'];
-                    $capped = $position === count($indexes) - 1 ? $left : intdiv($lineGross * $allowedGross, max(1, $gross));
-                    $left -= $capped;
-                    $lines[$i]['net'] = $lineGross > 0 ? (int)round((int)$lines[$i]['net'] * $capped / $lineGross) : 0;
-                    $lines[$i]['gross'] = $capped;
+                    $lines[$i]['net'] = $lineGross > 0 ? (int)round((int)$lines[$i]['net'] * $shares[$i] / $lineGross) : 0;
+                    $lines[$i]['gross'] = $shares[$i];
                 }
             }
             $net = array_sum(array_map(static fn(int $i): int => (int)$lines[$i]['net'], $indexes));
@@ -3475,7 +3487,7 @@ final class InvoiceService
         // R34: the country by name in the document's language, as the address reads everywhere else (OrderAddress::lines).
         if (!empty($p['country'])) $out[] = ShippingService::countryNameIn((string)$p['country'], $locale);
         if (!empty($p['ico']))     $out[] = $L['ico'] . ': ' . $p['ico'];
-        if (!empty($p['dic']))     $out[] = $L['dic'] . ': ' . $p['dic'];
+        if (($dic = SellerLegal::distinctTaxNumber((string)($p['dic'] ?? ''), (string)($p['ic_dph'] ?? ''))) !== '') $out[] = $L['dic'] . ': ' . $dic;
         if (!empty($p['ic_dph']))  $out[] = $L['ic_dph'] . ': ' . $p['ic_dph'] . (!empty($p['ic_dph_unverified']) ? ' (' . $L['ic_dph_unverified'] . ')' : '');
         if (!empty($p['email']))   $out[] = $p['email'];
         if (!empty($p['phone']))   $out[] = $p['phone'];

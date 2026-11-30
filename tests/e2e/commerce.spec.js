@@ -316,7 +316,8 @@ test('admin product export and bulk controls use one valid form', async ({ page 
   expect(download.suggestedFilename()).toMatch(/products.*\.csv$/);
   const csv = fs.readFileSync(await download.path(), 'utf8');
   // R65: a UTF-8 BOM so Excel reads the diacritics, then the category and variant columns (ProductExport).
-  expect(csv).toMatch(/^\uFEFFsku,name,slug,product_type,price,compare_price,stock,status,summary,weight_g,stock_low_threshold,stock_critical_threshold,vat_class,category,variant,variant_of\r?\n/);
+  // R66: ";"-separated, so Excel in SK/CZ/DE opens it in columns (CsvExport::DELIMITER).
+  expect(csv).toMatch(/^\uFEFFsku;name;slug;product_type;price;compare_price;stock;status;summary;weight_g;stock_low_threshold;stock_critical_threshold;vat_class;category;variant;variant_of\r?\n/);
   expect(csv).not.toContain('Deprecated');
 
   const firstProduct = page.locator('#bulk-form .product-check').first();
