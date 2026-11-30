@@ -1582,6 +1582,7 @@ return [
     'admin.shipping.file_reset' => 'Restore the shipped prices',
     'admin.shipping.file_saved' => 'Standard and Express settings saved.',
     'admin.shipping.file_every_store' => 'Standard and Express prices apply in every store: only an admin who manages shipping in all stores can change them.',
+    'admin.common.provider_every_store' => 'Shipping and payment methods, their countries, rates and fees are shared by several stores: only an admin who manages them in all of those stores can change them.',
     'admin.shipping.file_unwritable' => 'The settings could not be saved: the shop\'s data directory (private_runtime_dir) is not writable.',
     'admin.shipping.file_zone.local' => 'Seller\'s country (pickup)',
     'admin.shipping.file_zone.domestic' => 'Domestic',

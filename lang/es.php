@@ -1728,6 +1728,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.shipping.file_reset' => 'Restaurar los precios de fábrica',
     'admin.shipping.file_saved' => 'Ajustes de Estándar y Urgente guardados.',
     'admin.shipping.file_every_store' => 'Los precios de Standard y Express se aplican en todas las tiendas: solo puede cambiarlos un administrador que gestione el envío en todas ellas.',
+    'admin.common.provider_every_store' => 'Los métodos de envío y de pago, sus países, tarifas y comisiones son comunes a varias tiendas: solo puede cambiarlos un administrador que los gestione en todas ellas.',
     'admin.shipping.file_unwritable' => 'No se pudieron guardar los ajustes: el directorio de datos de la tienda (private_runtime_dir) no admite escritura.',
     'admin.shipping.file_zone.local' => 'País del vendedor (recogida)',
     'admin.shipping.file_zone.domestic' => 'Nacional',

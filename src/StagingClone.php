@@ -21,6 +21,7 @@ final class StagingClone
     // mail.json: SMTP saved in Admin → E-mail delivery wins over provider_defaults.mail; run() writes a log-only one instead.
     private const PRIVATE_SKIPPED = ['db', 'backups', 'updates', 'jobs', 'logs', 'cache', 'restore-recovery', MailSettings::FILE];
     public const MARKER = '.bbe-staging.json';
+    private const REDIS_PREFIX = 'staging-';
 
     /**
      * Gateway settings kept only when they are test-mode ones (staging never charges real money).
@@ -68,6 +69,7 @@ final class StagingClone
         if ($livePrivate === '') throw new InvalidArgumentException('The live config has no private_runtime_dir');
         $private = isset($opts['private_dir']) && $opts['private_dir'] !== '' ? self::absolute((string)$opts['private_dir'], '--private-dir')
             : dirname($livePrivate) . '/' . basename($livePrivate) . '-staging';
+        if (is_link($private)) throw new InvalidArgumentException("The staging private directory {$private} is a symbolic link: give the real directory");
         foreach ([$livePrivate, $root] as $taken) {
             if ($private === $taken || str_starts_with($private . '/', $taken . '/') || str_starts_with($taken . '/', $private . '/')) {
                 throw new InvalidArgumentException("The staging private directory {$private} overlaps the live {$taken}");
@@ -139,6 +141,12 @@ final class StagingClone
             else unset($config[$key]);
         }
         $config['provider_defaults']['mail'] = 'log';
+        // R66 (review 26, high 1): the same Redis server under a prefix of its own (the file and database queues already
+        // move with jobs_dir and the database). On live's prefix each side ran the other's jobs: a staging payment_refund,
+        // email_send or invoice_issue for order 123 ran on live's order 123, and staging consumed live's mail and refunds.
+        if (is_array($config['queue']['redis'] ?? null) || strtolower((string)($config['queue']['backend'] ?? '')) === 'redis') {
+            $config['queue']['redis'] = ['prefix' => self::redisPrefix($target)] + (is_array($config['queue']['redis'] ?? null) ? $config['queue']['redis'] : []);
+        }
         $config['app_url'] = $url;
         // Root-relative public URLs move under the staging path (/uploads -> /test/uploads).
         $livePath = rtrim((string)parse_url((string)($live['app_url'] ?? ''), PHP_URL_PATH), '/');
@@ -167,8 +175,10 @@ final class StagingClone
     public static function run(array $plan, callable $log): void
     {
         ['root' => $root, 'target' => $target, 'private' => $private] = $plan;
-        if (!is_dir($target) && !mkdir($target, 0755, true)) throw new RuntimeException("Cannot create {$target}");
-        if (!is_dir($private) && !mkdir($private, 0700, true)) throw new RuntimeException("Cannot create {$private}");
+        self::notAsRootThere($plan, $log);
+        $within = [$target, $private];
+        self::ensureDir($target, 0755, [$target]);
+        self::ensureDir($private, 0700, [$private]);
         @chmod($private, 0700);
         // A refresh starts from the live tree again: files live no longer has do not linger on staging.
         if ($plan['refresh']) foreach (self::CODE_DIRS as $dir) self::removeTree($target . '/' . $dir);
@@ -180,9 +190,9 @@ final class StagingClone
             if (is_link($source)) continue;
             if (is_dir($source) ? !in_array($entry, self::CODE_DIRS, true) : !preg_match(self::CODE_FILE, $entry)) continue;
             if ($source === $target || str_starts_with($target . '/', $source . '/')) continue;
-            $copied += self::mirror($source, $target . '/' . $entry, [$target, $private, $plan['live_private']]);
+            $copied += self::mirror($source, $target . '/' . $entry, [$target, $private, $plan['live_private']], $within);
         }
-        foreach (['cache'] as $dir) if (!is_dir($target . '/' . $dir)) mkdir($target . '/' . $dir, 0755, true);
+        foreach (['cache'] as $dir) self::ensureDir($target . '/' . $dir, 0755, $within);
         $log("code, themes, extensions and uploads: {$copied} files");
 
         $privateCopied = 0;
@@ -192,24 +202,22 @@ final class StagingClone
                 if ($entry === '.' || $entry === '..' || in_array($entry, self::PRIVATE_SKIPPED, true)) continue;
                 $source = $plan['live_private'] . '/' . $entry;
                 if (is_link($source) || $source === $private) continue;
-                $privateCopied += self::mirror($source, $private . '/' . $entry, [$target, $private]);
+                $privateCopied += self::mirror($source, $private . '/' . $entry, [$target, $private], $within);
             }
         }
         foreach (['db', 'jobs', 'logs', 'cache', 'backups', 'updates', 'invoices', 'downloads', 'secrets'] as $dir) {
-            if (!is_dir($private . '/' . $dir)) mkdir($private . '/' . $dir, 0700, true);
+            self::ensureDir($private . '/' . $dir, 0700, $within);
         }
-        $mailFile = $private . '/' . MailSettings::FILE;
-        if (((is_link($mailFile) || file_exists($mailFile)) && !unlink($mailFile)) || file_put_contents($mailFile, "{\"mode\":\"log\"}\n", LOCK_EX) === false) {
-            throw new RuntimeException("Cannot write {$mailFile}");
-        }
-        @chmod($mailFile, 0600);
+        self::writeFile($private . '/' . MailSettings::FILE, "{\"mode\":\"log\"}\n", 0600, $within);
         $log("store settings, legal texts, invoices, downloads and secrets: {$privateCopied} files");
 
         $config = $plan['config'];
         if ($plan['driver'] === 'sqlite') {
             $db = (string)$config['db_sqlite_path'];
             if (!str_starts_with(self::normal($db), $private . '/')) throw new RuntimeException('The staging SQLite database is not inside the staging private directory');
-            foreach (['', '-wal', '-shm', '-journal'] as $suffix) if (is_file($db . $suffix)) unlink($db . $suffix);
+            self::ensureDir(dirname($db), 0700, $within);
+            // is_file() follows a link: a dangling one left there made VACUUM INTO write wherever it pointed.
+            foreach (['', '-wal', '-shm', '-journal'] as $suffix) if (is_link($db . $suffix) || file_exists($db . $suffix)) unlink($db . $suffix);
             $liveDb = new PDO('sqlite:' . $plan['live_sqlite'], null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
             // One consistent snapshot of the live database while the shop keeps running.
             $liveDb->exec('VACUUM INTO ' . $liveDb->quote($db));
@@ -231,13 +239,10 @@ final class StagingClone
         $staging = null;
 
         $configFile = $target . '/config.php';
-        $tmp = $configFile . '.tmp';
-        file_put_contents($tmp, "<?php\n// Staging copy of {$root} (cli/staging-clone.php, " . gmdate('c') . "). Never point it at the live database.\nreturn "
-            . var_export($config, true) . ";\n", LOCK_EX);
-        @chmod($tmp, 0640);
-        rename($tmp, $configFile);
-        file_put_contents($target . '/' . self::MARKER, json_encode(['source' => $root, 'private' => $private, 'url' => $plan['url'],
-            'driver' => $plan['driver'], 'cloned_at' => gmdate('c')], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+        self::writeFile($configFile, "<?php\n// Staging copy of {$root} (cli/staging-clone.php, " . gmdate('c') . "). Never point it at the live database.\nreturn "
+            . var_export($config, true) . ";\n", 0640, $within);
+        self::writeFile($target . '/' . self::MARKER, json_encode(['source' => $root, 'private' => $private, 'url' => $plan['url'],
+            'driver' => $plan['driver'], 'cloned_at' => gmdate('c')], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n", 0644, $within);
         $log("config: {$configFile} (password-protected, noindex, mail to the log, no outbound integrations)");
     }
 
@@ -267,25 +272,149 @@ final class StagingClone
         return $cleared;
     }
 
+    /** The Redis queue prefix of the staging copy in $target: its own, and another one for each copy. */
+    public static function redisPrefix(string $target): string
+    {
+        return self::REDIS_PREFIX . substr(hash('sha256', self::normal($target)), 0, 12) . ':queue:';
+    }
+
+    /**
+     * Why a staging config must not open its Redis queue (null = it may): one whose prefix is not a staging one shares
+     * live's queue (a copy made before R66, or a prefix edited back by hand). Checked before every connection.
+     */
+    public static function sharedQueueRefusal(array $cfg): ?string
+    {
+        if (($cfg['staging']['enabled'] ?? false) !== true) return null;
+        $prefix = (string)($cfg['queue']['redis']['prefix'] ?? 'bbe:queue:');
+        if (str_starts_with($prefix, self::REDIS_PREFIX)) return null;
+        return "This staging copy uses the Redis queue prefix {$prefix}, which the live shop may share: refused, so neither runs "
+            . "the other's jobs. Run php cli/staging-clone.php --refresh (or set queue.redis.prefix to a " . self::REDIS_PREFIX . '… one).';
+    }
+
     /** Copies a file or a tree (no links, nothing inside $skip); returns the number of files. */
-    private static function mirror(string $source, string $destination, array $skip): int
+    private static function mirror(string $source, string $destination, array $skip, array $within): int
     {
         if (in_array(self::normal($source), $skip, true)) return 0;
         if (is_file($source)) {
-            if (!is_dir(dirname($destination))) mkdir(dirname($destination), 0755, true);
-            if (!copy($source, $destination)) throw new RuntimeException("Cannot copy {$source}");
-            @chmod($destination, fileperms($source) & 0777);
+            self::ensureDir(dirname($destination), 0755, $within);
+            $tmp = self::tempBeside($destination);
+            if (!copy($source, $tmp)) {
+                @unlink($tmp);
+                throw new RuntimeException("Cannot copy {$source}");
+            }
+            @chmod($tmp, fileperms($source) & 0777);
+            self::replace($tmp, $destination, $within);
             return 1;
         }
         if (!is_dir($source)) return 0;
-        if (!is_dir($destination)) mkdir($destination, 0755, true);
+        self::ensureDir($destination, 0755, $within);
         $files = 0;
         foreach ((array)scandir($source) as $entry) {
             $entry = (string)$entry;
             if ($entry === '.' || $entry === '..' || is_link($source . '/' . $entry)) continue;
-            $files += self::mirror($source . '/' . $entry, $destination . '/' . $entry, $skip);
+            $files += self::mirror($source . '/' . $entry, $destination . '/' . $entry, $skip, $within);
         }
         return $files;
+    }
+
+    /**
+     * R66 (review 26, high 3): the staging tree is one the web user can write (the staging site must), so nothing written
+     * there follows a link it planted (copy(), file_put_contents() and rename() did: root wrote the web user's content to
+     * /root/.ssh/authorized_keys). A directory is created or must be a real one inside $within; a file is written under a
+     * random new name (exclusive create: no link can be there) and renamed over the destination, which replaces a link
+     * instead of writing through it.
+     */
+    private static function ensureDir(string $dir, int $mode, array $within): void
+    {
+        $dir = self::normal($dir);
+        $base = null;
+        foreach ($within as $root) {
+            $root = self::normal($root);
+            if ($dir === $root || str_starts_with($dir, $root . '/')) $base = $root;
+        }
+        if ($base === null) throw new RuntimeException("{$dir} is outside the staging directories");
+        if (is_link($base)) throw new RuntimeException("{$base} is a symbolic link: refused (the staging copy never writes through a link)");
+        if (!is_dir($base) && !@mkdir($base, $mode, true) && !is_dir($base)) throw new RuntimeException("Cannot create {$base}");
+        $path = $base;
+        foreach ($dir === $base ? [] : explode('/', substr($dir, strlen($base) + 1)) as $part) {
+            $path .= '/' . $part;
+            if (is_link($path)) throw new RuntimeException("{$path} is a symbolic link: refused (the staging copy never writes through a link)");
+            if (!is_dir($path) && !@mkdir($path, $mode) && !is_dir($path)) throw new RuntimeException("Cannot create {$path}");
+            if (is_link($path) || !is_dir($path)) throw new RuntimeException("{$path} is not a directory");
+        }
+    }
+
+    private static function writeFile(string $path, string $content, int $mode, array $within): void
+    {
+        self::ensureDir(dirname($path), 0755, $within);
+        $tmp = self::tempBeside($path);
+        $handle = @fopen($tmp, 'xb');
+        if ($handle === false) throw new RuntimeException("Cannot write {$path}");
+        $ok = fwrite($handle, $content) === strlen($content) && fflush($handle);
+        fclose($handle);
+        if (!$ok) {
+            @unlink($tmp);
+            throw new RuntimeException("Cannot write {$path}");
+        }
+        @chmod($tmp, $mode);
+        self::replace($tmp, $path, $within);
+    }
+
+    private static function tempBeside(string $path): string
+    {
+        return dirname($path) . '/.' . basename($path) . '.' . bin2hex(random_bytes(8)) . '.staging-tmp';
+    }
+
+    /** Renames $tmp over $path once its directory still resolves inside $within (a directory swapped meanwhile is refused). */
+    private static function replace(string $tmp, string $path, array $within): void
+    {
+        $real = self::normal((string)realpath(dirname($tmp)));
+        $inside = false;
+        foreach ($within as $root) {
+            $root = self::normal((string)(realpath($root) ?: $root));
+            if ($real === $root || str_starts_with($real, $root . '/')) $inside = true;
+        }
+        if (!$inside || is_link($tmp) || !rename($tmp, $path)) {
+            @unlink($tmp);
+            throw new RuntimeException("Cannot write {$path}" . ($inside ? '' : ': its directory left the staging directories'));
+        }
+    }
+
+    /**
+     * Root makes the copy only where no other account can change anything (cli_not_root_only()); otherwise as the owner of
+     * the staging directories, which also leaves a copy the staging site can use (all root's before).
+     */
+    private static function notAsRootThere(array $plan, callable $log): void
+    {
+        $euid = function_exists('posix_geteuid') ? posix_geteuid() : null;
+        if ($euid !== 0) return;
+        foreach ([$plan['private'], $plan['target']] as $dir) {
+            if (is_link($dir)) throw new RuntimeException("{$dir} is a symbolic link: refused");
+            $stat = @lstat($dir);
+            if (!is_array($stat) || (int)$stat['uid'] === 0) continue;
+            $user = posix_getpwuid((int)$stat['uid']);
+            $gid = (int)$stat['gid'] !== 0 ? (int)$stat['gid'] : (is_array($user) ? (int)$user['gid'] : 0);
+            if (!is_array($user) || $gid === 0 || !function_exists('cli_switch_to')) {
+                throw new RuntimeException("Running as root: run the clone as the owner of {$dir} (sudo -u <owner> php cli/staging-clone.php …)");
+            }
+            cli_switch_to((int)$stat['uid'], $gid, (string)$user['name'], (string)$user['dir'], "the owner of the staging directory {$dir}",
+                static function (string $why): never {
+                    throw new RuntimeException("Running as root and {$why}: run the clone as the account the staging site runs as");
+                });
+            return;
+        }
+        if (!function_exists('cli_not_root_only')) throw new RuntimeException('Running as root: run the clone as the account the staging site runs as');
+        foreach ([$plan['target'], $plan['private']] as $dir) {
+            $probe = $dir;
+            while (!file_exists($probe) && dirname($probe) !== $probe) $probe = dirname($probe);
+            $why = cli_not_root_only($probe);
+            if ($why !== null) {
+                throw new RuntimeException("Running as root, but {$why}: root would write where another account can plant links. Run the clone as the"
+                    . ' account the staging site runs as (sudo -u <user> php cli/staging-clone.php …), or give it the staging directories first');
+            }
+        }
+        $log('NOTICE: made as root in directories only root can change: the copy is root\'s. Give the staging directory and its private'
+            . ' directory to the account the web server runs as (chown -R) before you use it');
     }
 
     private static function removeTree(string $path): void
@@ -307,6 +436,8 @@ final class StagingClone
         if (!preg_match('#^(?:/|[A-Za-z]:/)#', $path) || preg_match('#(?:^|/)\.\.?(?:/|$)#', $path) || preg_match('/[\x00-\x1F\x7F]/', $path)) {
             throw new InvalidArgumentException("{$name} must be an absolute path without . or .. segments");
         }
+        // R66 (review 26, high 3): a link there would take the copy (root's, before) to wherever it points.
+        if (is_link($path)) throw new InvalidArgumentException("{$name} {$path} is a symbolic link: give the real directory");
         $real = realpath($path);
         return $real !== false ? self::normal($real) : $path;
     }

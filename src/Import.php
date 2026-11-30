@@ -119,26 +119,33 @@ class Import {
         // MariaDB had rolled the whole transaction back, so ROLLBACK TO SAVEPOINT failed (1305) and the import died.
         $pending = [];
 
-        while (($row = fgetcsv($handle, self::MAX_ROW_BYTES, $delimiter, '"', '')) !== false) {
-            $lineNum++;
-            // Commit in batches for performance (counting every row, so a run of bad rows heartbeats too)
-            if (++$batch > $batchSize) {
-                self::flushBatch($pending, $imported, $errors, $noDownload, $db, $productTypeOverride);
-                $heartbeat();
-                $batch = 1;
+        try {
+            while (($row = fgetcsv($handle, self::MAX_ROW_BYTES, $delimiter, '"', '')) !== false) {
+                $lineNum++;
+                // Commit in batches for performance (counting every row, so a run of bad rows heartbeats too)
+                if (++$batch > $batchSize) {
+                    self::flushBatch($pending, $imported, $errors, $noDownload, $db, $productTypeOverride);
+                    $heartbeat();
+                    $batch = 1;
+                }
+                if ($lineNum > self::MAX_ROWS + 1) {
+                    self::flushBatch($pending, $imported, $errors, $noDownload, $db, $productTypeOverride);
+                    $errors[] = 'CSV exceeds the 100000 row limit; earlier committed batches remain imported';
+                    $limitExceeded = true;
+                    break;
+                }
+                $fields = count($row) === count($header) ? array_combine($header, array_map([self::class, 'csvCellDecode'], $row)) : null;
+                // R65: a variant row of the products export (variant_of = its product's SKU) is not a product; variants are edited in the product editor.
+                if ($fields !== null && trim((string)($fields['variant_of'] ?? '')) !== '') continue;
+                $pending[] = [$lineNum, $fields];
             }
-            if ($lineNum > self::MAX_ROWS + 1) {
-                self::flushBatch($pending, $imported, $errors, $noDownload, $db, $productTypeOverride);
-                $errors[] = 'CSV exceeds the 100000 row limit; earlier committed batches remain imported';
-                $limitExceeded = true;
-                break;
-            }
-            $fields = count($row) === count($header) ? array_combine($header, array_map([self::class, 'csvCellDecode'], $row)) : null;
-            // R65: a variant row of the products export (variant_of = its product's SKU) is not a product; variants are edited in the product editor.
-            if ($fields !== null && trim((string)($fields['variant_of'] ?? '')) !== '') continue;
-            $pending[] = [$lineNum, $fields];
+            self::flushBatch($pending, $imported, $errors, $noDownload, $db, $productTypeOverride);
+        } catch (Throwable $e) {
+            // R66 (review round 26, low): the batches before the failing one stay committed: their pages must not stay cached.
+            fclose($handle);
+            if ($imported > 0) self::catalogWritten($db, $startedAt);
+            throw $e;
         }
-        self::flushBatch($pending, $imported, $errors, $noDownload, $db, $productTypeOverride);
         fclose($handle);
 
         // Recount category products
@@ -173,6 +180,7 @@ class Import {
         array_push($errors, ...$batchErrors);
         array_push($noDownload, ...$batchNoDownload);
         $pending = [];
+        Db::yieldWriteLock();
     }
 
     /**

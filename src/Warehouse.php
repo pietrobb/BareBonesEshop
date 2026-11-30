@@ -209,6 +209,7 @@ class Warehouse {
             $count += $applied;
             $oversold += $below;
             array_push($skipped, ...$invalid);
+            if (count($batches) > 1) Db::yieldWriteLock();
         }
         if ($oversold > 0) IncidentMonitor::report('inventory.feed_below_reserved', 'inventory', 'warning', ['count' => $oversold]);
         if ($skipped !== []) IncidentMonitor::report('inventory.feed_invalid_rows', 'inventory', 'warning', ['count' => count($skipped)]);

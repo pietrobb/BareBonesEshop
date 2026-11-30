@@ -1608,6 +1608,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.shipping.file_reset' => 'Ausgelieferte Preise wiederherstellen',
     'admin.shipping.file_saved' => 'Einstellungen von Standard und Express gespeichert.',
     'admin.shipping.file_every_store' => 'Die Preise für Standard und Express gelten in allen Shops: Nur ein Admin, der den Versand in allen Shops verwaltet, kann sie ändern.',
+    'admin.common.provider_every_store' => 'Versand- und Zahlungsarten, ihre Länder, Tarife und Gebühren gelten für mehrere Shops: Nur ein Admin, der sie in all diesen Shops verwaltet, kann sie ändern.',
     'admin.shipping.file_unwritable' => 'Die Einstellungen konnten nicht gespeichert werden: das Datenverzeichnis des Shops (private_runtime_dir) ist nicht beschreibbar.',
     'admin.shipping.file_zone.local' => 'Land des Verkäufers (Abholung)',
     'admin.shipping.file_zone.domestic' => 'Inland',

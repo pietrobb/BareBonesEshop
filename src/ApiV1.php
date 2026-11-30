@@ -270,6 +270,9 @@ class ApiV1 {
             $skuStmt = Db::get()->prepare('SELECT sku FROM products WHERE id = :id AND store_id = :store');
             $skuStmt->execute([':id' => $productId, ':store' => StoreContext::current()->catalogId()]);
             $found = $skuStmt->fetchColumn();
+            // R66 (review round 26, M5): an open read keeps its WAL snapshot on SQLite: once another request committed,
+            // BEGIN IMMEDIATE below failed at once with "database is locked".
+            $skuStmt->closeCursor();
             $lockSku = is_string($found) && $found !== '' ? $found : null;
             if ($lockSku !== null) $lockOwners = Inventory::skuOwners([$lockSku]);
         }

@@ -1608,6 +1608,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.shipping.file_reset' => 'Obnovit dodané ceny',
     'admin.shipping.file_saved' => 'Nastavení Standard a Expres uloženo.',
     'admin.shipping.file_every_store' => 'Ceny Standard a Express platí ve všech obchodech: změnit je může jen administrátor, který spravuje dopravu ve všech obchodech.',
+    'admin.common.provider_every_store' => 'Způsoby dopravy a platby, jejich země, sazby a poplatky jsou společné pro více obchodů: změnit je může jen administrátor, který je spravuje ve všech těchto obchodech.',
     'admin.shipping.file_unwritable' => 'Nastavení se nepodařilo uložit: do datového adresáře obchodu (private_runtime_dir) nelze zapisovat.',
     'admin.shipping.file_zone.local' => 'Země prodejce (odběr)',
     'admin.shipping.file_zone.domestic' => 'Tuzemsko',

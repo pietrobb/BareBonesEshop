@@ -93,64 +93,70 @@ class Fulfillment {
     ): int {
         if (!$items || trim($idempotencyKey) === '') throw new InvalidArgumentException('Shipment items and idempotency key are required');
         if (!Orders::byId($orderId)) throw new InvalidArgumentException("Order #{$orderId} not found");
-        $db = Db::get();
-        $own = !$db->inTransaction();
-        if ($own) $db->beginTransaction();
-        try {
-            // Two concurrent partial shipments must not both pass the capacity check below.
-            Orders::lockWithin($orderId);
-            $insert = $db->prepare(Db::insertIgnore() . " INTO shipments
-                (store_id, order_id, warehouse_id, status, idempotency_key)
-                VALUES (:store, :order, :warehouse, 'planned', :key)");
-            $insert->execute([
-                ':store' => StoreContext::current()->id(), ':order' => $orderId,
-                ':warehouse' => $warehouseId, ':key' => $idempotencyKey,
-            ]);
-            $replayStatus = 'planned';
-            if ($insert->rowCount() === 1) {
-                $shipmentId = (int)$db->lastInsertId();
-            } else {
-                $existing = $db->prepare('SELECT id, order_id, status FROM shipments WHERE store_id = :store AND idempotency_key = :key');
-                $existing->execute([':store' => StoreContext::current()->id(), ':key' => $idempotencyKey]);
-                $row = $existing->fetch(PDO::FETCH_ASSOC) ?: [];
-                if ($row && (int)$row['order_id'] !== $orderId) throw new RuntimeException('Shipment idempotency key belongs to another order');
-                $shipmentId = (int)($row['id'] ?? 0);
-                $replayStatus = (string)($row['status'] ?? '');
-            }
-            if ($shipmentId <= 0) throw new RuntimeException('Shipment could not be resolved');
+        // R66 (review round 26, medium 4): on its own it runs again after a deadlock, as ship() does.
+        return Db::retryDeadlocks(static fn(): int => self::createShipmentWithin($orderId, $warehouseId, $items, $idempotencyKey));
+    }
 
-            // MySQL REPEATABLE READ: a caller may have read in this transaction before the lock, so plain SELECTs
-            // would see that stale snapshot. Locking reads see the latest committed rows (allocations, shipments).
-            $orderItems = [];
-            $itemsStmt = $db->prepare('SELECT * FROM order_items WHERE order_id = :order ORDER BY id' . (Db::isMysql() ? ' FOR UPDATE' : ''));
-            $itemsStmt->execute([':order' => $orderId]);
-            foreach ($itemsStmt->fetchAll(PDO::FETCH_ASSOC) as $orderItem) $orderItems[(int)$orderItem['id']] = $orderItem;
-            $itemInsert = $db->prepare(Db::insertIgnore() . " INTO shipment_items
-                (shipment_id, order_item_id, sku, quantity) VALUES (:shipment, :item, :sku, :quantity)");
-            foreach ($items as $item) {
-                $orderItemId = (int)($item['order_item_id'] ?? 0);
-                $sku = trim((string)($item['sku'] ?? ''));
-                $quantity = (int)($item['quantity'] ?? 0);
-                if (!isset($orderItems[$orderItemId]) || $quantity <= 0 || $sku === '') {
-                    throw new InvalidArgumentException('Invalid shipment item');
-                }
-                $capacity = self::allocatedQuantity($orderItems[$orderItemId], $sku, $warehouseId);
-                $alreadyPlanned = self::plannedQuantity($orderId, $orderItemId, $sku, $warehouseId, null, true);
-                $currentStmt = $db->prepare('SELECT quantity FROM shipment_items WHERE shipment_id = :shipment AND order_item_id = :item AND sku = :sku');
-                $currentStmt->execute([':shipment' => $shipmentId, ':item' => $orderItemId, ':sku' => $sku]);
-                $current = (int)($currentStmt->fetchColumn() ?: 0);
-                if (($current > 0 && $current !== $quantity) || ($current === 0 && $replayStatus !== 'planned')) {
-                    throw new RuntimeException('Shipment idempotency key was reused with different quantities');
-                }
-                if ($alreadyPlanned - $current + $quantity > $capacity) throw new RuntimeException("Shipment exceeds reserved allocation for SKU: {$sku}");
-                $itemInsert->execute([':shipment' => $shipmentId, ':item' => $orderItemId, ':sku' => $sku, ':quantity' => $quantity]);
-            }
-            if ($own) $db->commit();
-            return $shipmentId;
-        } catch (Throwable $e) {
-            if ($own && $db->inTransaction()) $db->rollBack();
-            throw $e;
+    private static function createShipmentWithin(int $orderId, ?int $warehouseId, array $items, string $idempotencyKey): int {
+        $db = Db::get();
+        // Two concurrent partial shipments must not both pass the capacity check below.
+        Orders::lockWithin($orderId);
+        $insert = $db->prepare(Db::insertIgnore() . " INTO shipments
+            (store_id, order_id, warehouse_id, status, idempotency_key)
+            VALUES (:store, :order, :warehouse, 'planned', :key)");
+        $insert->execute([
+            ':store' => StoreContext::current()->id(), ':order' => $orderId,
+            ':warehouse' => $warehouseId, ':key' => $idempotencyKey,
+        ]);
+        $replayStatus = 'planned';
+        if ($insert->rowCount() === 1) {
+            $shipmentId = (int)$db->lastInsertId();
+        } else {
+            $existing = $db->prepare('SELECT id, order_id, status FROM shipments WHERE store_id = :store AND idempotency_key = :key');
+            $existing->execute([':store' => StoreContext::current()->id(), ':key' => $idempotencyKey]);
+            $row = $existing->fetch(PDO::FETCH_ASSOC) ?: [];
+            if ($row && (int)$row['order_id'] !== $orderId) throw new RuntimeException('Shipment idempotency key belongs to another order');
+            $shipmentId = (int)($row['id'] ?? 0);
+            $replayStatus = (string)($row['status'] ?? '');
         }
+        if ($shipmentId <= 0) throw new RuntimeException('Shipment could not be resolved');
+
+        // MySQL REPEATABLE READ: a caller may have read in this transaction before the lock, so plain SELECTs
+        // would see that stale snapshot. Locking reads see the latest committed rows (allocations, shipments).
+        // R66 (review round 26, medium 4): by primary key. "WHERE order_id = ? FOR UPDATE" locked the order_id index
+        // range up to the next order (the supremum for the newest one), so every checkout inserting its lines waited on
+        // it and deadlocked. An order's lines never change after checkout; the order row lock serialises the rest.
+        $orderItems = [];
+        $idsStmt = $db->prepare('SELECT id FROM order_items WHERE order_id = :order ORDER BY id');
+        $idsStmt->execute([':order' => $orderId]);
+        $itemIds = array_map('intval', $idsStmt->fetchAll(PDO::FETCH_COLUMN));
+        if ($itemIds !== []) {
+            $itemsStmt = $db->prepare('SELECT * FROM order_items WHERE id IN (' . implode(',', array_fill(0, count($itemIds), '?')) . ') ORDER BY id'
+                . (Db::isMysql() ? ' FOR UPDATE' : ''));
+            $itemsStmt->execute($itemIds);
+            foreach ($itemsStmt->fetchAll(PDO::FETCH_ASSOC) as $orderItem) $orderItems[(int)$orderItem['id']] = $orderItem;
+        }
+        $itemInsert = $db->prepare(Db::insertIgnore() . " INTO shipment_items
+            (shipment_id, order_item_id, sku, quantity) VALUES (:shipment, :item, :sku, :quantity)");
+        foreach ($items as $item) {
+            $orderItemId = (int)($item['order_item_id'] ?? 0);
+            $sku = trim((string)($item['sku'] ?? ''));
+            $quantity = (int)($item['quantity'] ?? 0);
+            if (!isset($orderItems[$orderItemId]) || $quantity <= 0 || $sku === '') {
+                throw new InvalidArgumentException('Invalid shipment item');
+            }
+            $capacity = self::allocatedQuantity($orderItems[$orderItemId], $sku, $warehouseId);
+            $alreadyPlanned = self::plannedQuantity($orderId, $orderItemId, $sku, $warehouseId, null, true);
+            $currentStmt = $db->prepare('SELECT quantity FROM shipment_items WHERE shipment_id = :shipment AND order_item_id = :item AND sku = :sku');
+            $currentStmt->execute([':shipment' => $shipmentId, ':item' => $orderItemId, ':sku' => $sku]);
+            $current = (int)($currentStmt->fetchColumn() ?: 0);
+            if (($current > 0 && $current !== $quantity) || ($current === 0 && $replayStatus !== 'planned')) {
+                throw new RuntimeException('Shipment idempotency key was reused with different quantities');
+            }
+            if ($alreadyPlanned - $current + $quantity > $capacity) throw new RuntimeException("Shipment exceeds reserved allocation for SKU: {$sku}");
+            $itemInsert->execute([':shipment' => $shipmentId, ':item' => $orderItemId, ':sku' => $sku, ':quantity' => $quantity]);
+        }
+        return $shipmentId;
     }
 
     /** Ship one planned fulfillment exactly once. */

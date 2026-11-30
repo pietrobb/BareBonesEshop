@@ -31,6 +31,24 @@ final class AdminStoreScope {
     }
 
     /**
+     * R66 (review round 26, medium 6): whether the admin holds $permission in every store that shares the provider scope
+     * $providerId (a store's provider_scope, else its own id) — what a write to its shipping or payment methods, zones,
+     * rates and fees needs. Stores added in the admin share 'default': a manager granted only "sk" set CZ pickup to
+     * 999 Kč and turned cash on delivery off there. The legacy config admin (no identity) is checked by role alone.
+     */
+    public static function canEveryProviderStore(string $permission, string $providerId, array $storesCfg, array $session): bool {
+        if (!Security::adminCan($permission)) return false;
+        if (empty($session['admin_identity_id'])) return true;
+        $stores = is_array($storesCfg['stores'] ?? null) && $storesCfg['stores'] !== [] ? $storesCfg['stores'] : ['default' => []];
+        $grants = is_array($session['admin_store_permissions'] ?? null) ? $session['admin_store_permissions'] : [];
+        foreach ($stores as $storeId => $store) {
+            $scope = is_array($store) && isset($store['provider_scope']) ? (string)$store['provider_scope'] : (string)$storeId;
+            if ($scope === $providerId && !AdminIdentity::storeAllows($grants, (string)$storeId, $permission)) return false;
+        }
+        return true;
+    }
+
+    /**
      * Store for this request: an explicitly requested store must be allowed (null = reject the request);
      * otherwise the remembered choice, then the host/path store, then the first allowed store.
      */

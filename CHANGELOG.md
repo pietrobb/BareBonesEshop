@@ -519,6 +519,42 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   `account.order.invoice`, which holds the invoice only; copy the `{{#each invoices}}` cells of
   `themes/default/blocks/storefront/account-page.html` into it to show the credit notes too. `cli/theme-check.php` warns
   about such a copy.
+- **Refresh every staging copy and delete old `live-report/` folders (round 66, review round 26, high 1–2).** A staging
+  copy made by `cli/staging-clone.php` before this release shares the live shop's Redis queue (`queue.redis.prefix`):
+  each side ran the other's jobs, so a staging refund, e-mail or invoice job ran on the live order with the same id and
+  staging took live's mail and refunds. Such a copy now refuses to open the queue (its worker and pages fail with
+  "refused, so neither runs the other's jobs") until `php cli/staging-clone.php --refresh …` gives it a prefix of its
+  own (`staging-<hash>:queue:`). Check the live shop's failed and completed jobs since the copy was made for jobs it
+  should not have run. `cli/live-scenarios.php` wrote its reports to `<shop>/live-report/<time>/` (0775), which the web
+  server served with Playwright traces holding the staging password, the synthetic token, the test customer's password
+  and session cookies: delete that folder, change those passwords and rotate `monitoring.synthetic_token`. Reports now go
+  to `<private_runtime_dir>/live-reports/<time>-<random>/` (0700), a `--report-dir` under the shop or the document root
+  is refused, traces are kept only with `LIVE_TRACE=1`, and `.htaccess` and `deploy/nginx.conf` deny `/live-report/`.
+- **`cli/staging-clone.php` no longer writes through links, and root no longer makes the copy in a tree others can
+  write (round 66, review round 26, high 3).** The staging tree is one the web server's account can write, and the clone
+  followed a link planted there (`config.php.tmp`, `index.php`, `stores.json`, a dangling `db/shop.sqlite`): run as root
+  it wrote into any file, such as `/root/.ssh/authorized_keys`. Every file is now written under a new random name and
+  renamed into place, a directory that is a link is refused, and a `--target` or `--private-dir` that is a link is
+  refused. Started as root, the clone runs as the owner of the existing staging directories (so the staging site can
+  use the copy); where they are root's or not there yet, root goes on only if no other account can change anything in
+  them, and says to give the copy to the web server's account afterwards. Run the clone as that account.
+- **MariaDB/MySQL: one stock row and one order's lines locked, not a range (round 66, review round 26, medium 4).**
+  Migration `20261130090000_drop_redundant_wstock_wh_index` drops `idx_wstock_wh` (`UNIQUE(warehouse_id, sku)` covers
+  it): on a small `warehouse_stock` MariaDB planned a stock update through it and locked every stock row of the
+  warehouse, so checkouts, feeds and CSV imports of other SKUs deadlocked (28–34 of 180 checkouts in a shop with one
+  warehouse). Planning a parcel (`Fulfillment::createShipment()`) locks the order's lines by primary key instead of the
+  `order_id` range up to the next order, and runs again after a deadlock; `SyntheticCheckout::close()` too.
+- **SQLite: API stock changes and large feeds no longer make other writes fail (round 66, review round 26, medium 5).**
+  `PATCH /api/v1/products/{id}` with `stock` answered "database is locked" when another request committed meanwhile (an
+  open read kept its old snapshot). A feed sync, CSV import or bulk stock update pauses briefly between its batches of
+  500, so writes waiting for the lock get it: with a 30 000-item feed 7 of 10 other writes gave up after 5 s. A feed or
+  CSV import that fails part-way invalidates the catalog cache for the batches it had already committed.
+- **Shipping and payment settings shared by several stores need the permission in each of them (round 66, review round
+  26, medium 6).** Methods, zones, countries, rates, cash-on-delivery and payment fees belong to a store's provider scope
+  (`provider_scope`, which stores added in the admin share as `default`), but Admin → Shipping and Payments checked
+  `shipping.manage` / `payments.manage` in the active store only: a manager granted one store changed another store's
+  prices and turned its cash on delivery off. Saving or deleting them now needs the permission in every store sharing
+  the scope; the pages say so to an admin who lacks it. Review the admin audit log for such changes.
 
 ### Changes
 
