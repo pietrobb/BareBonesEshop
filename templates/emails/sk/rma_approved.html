@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="sk"><body style="font-family:Arial,sans-serif;color:#111">
-<!-- R66 the decision on a return request. -->
+<!-- R66 the decision on a return request. R68: a refused parcel's goods are back already (goods_back). -->
 <h2>Vrátenie tovaru sme schválili</h2>
-<p>Vašu žiadosť o vrátenie tovaru <strong>{{rma_number}}</strong> k objednávke <strong>{{order_number}}</strong> sme schválili. Tovar nám pošlite na adresu:</p>
-<p><strong>{{seller_name}}</strong>, {{seller_address}}</p>
+{{#if goods_back}}<p>Vašu žiadosť o vrátenie tovaru <strong>{{rma_number}}</strong> k objednávke <strong>{{order_number}}</strong> sme schválili. Tovar sa nám už vrátil (zásielku ste neprevzali), nič nám neposielajte. Peniaze vám vrátime podľa vrátenia tovaru.</p>{{else}}<p>Vašu žiadosť o vrátenie tovaru <strong>{{rma_number}}</strong> k objednávke <strong>{{order_number}}</strong> sme schválili. Tovar nám pošlite na adresu:</p>
+<p><strong>{{seller_name}}</strong>, {{seller_address}}</p>{{/if}}
 {{#if admin_note}}<p>Poznámka: {{admin_note}}</p>{{/if}}
 <p>Predávajúci: {{seller_name}} {{#if seller_email}}— {{seller_email}}{{/if}}</p>
 </body></html>

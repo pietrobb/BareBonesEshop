@@ -1,0 +1,1 @@
+Konto do zwrotu pieniędzy — zamówienie {{order_number}}

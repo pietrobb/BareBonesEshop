@@ -395,7 +395,8 @@ try {
         '910001', null,
         ['id' => '920002', 'name' => 'Z-BOX Bratislava Eurovea', 'address' => 'Pribinova 8, 811 09 Bratislava', 'street' => 'Pribinova 8', 'city' => 'Bratislava', 'zip' => '811 09', 'country' => 'SK', 'group' => 'zbox'],
         [$pkKey, '920002', 'sk', 0.6, [['country' => 'sk'], ['country' => 'sk', 'group' => 'zbox']]],
-        'pickup_point_invalid', 'pickup_point_invalid', 'pickup_point_invalid', 'Z-BOX Ružinov', 'pickup_point_required',
+        // R68 (review round 27, low): a nameless answer names the point "Packeta <id>", never the label the browser posted.
+        'pickup_point_invalid', 'pickup_point_invalid', 'pickup_point_invalid', 'Packeta 920006', 'pickup_point_required',
         ['widget', 'widget', 'widget', 'widget', 'widget'],
     ], [
         $pkFromFeed['point']['id'] ?? '', $pkFromFeed['error'], $pkZbox['point'],
@@ -534,10 +535,11 @@ try {
     $pkHomeLabel = ShippingService::generateLabel($pkSkOrder, 'packeta_home');
     $pkHomeSent = $pkAttributes($pkCalls[0]['body'] ?? '');
     $pkHomeRow = $pdo->query("SELECT * FROM shipping_labels WHERE order_id = {$pkSkOrder} ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC) ?: [];
-    assert_equals([['createPacket', 'packetCourierNumber', 'packetCourierLabelPdf'], '131', 'Hlavná', '9', 'Bratislava', '81101', true, 'Z4100000001', 'packeta_home', base64_encode($pkCourierPdf), true], [
+    // R68 (review round 27, low): packetCourierNumberV2 first; an answer without a courier number falls back to packetCourierNumber.
+    assert_equals([['createPacket', 'packetCourierNumberV2', 'packetCourierNumber', 'packetCourierLabelPdf'], '131', 'Hlavná', '9', 'Bratislava', '81101', true, 'Z4100000001', 'packeta_home', base64_encode($pkCourierPdf), true], [
         array_column($pkCalls, 'method'), $pkHomeSent['addressId'] ?? '', $pkHomeSent['street'] ?? '', $pkHomeSent['houseNumber'] ?? '', $pkHomeSent['city'] ?? '', $pkHomeSent['zip'] ?? '',
         isset($pkHomeSent['cod'], $pkHomeSent['phone']), $pkHomeLabel['awb'] ?? '', $pkHomeRow['carrier'] ?? '', $pkHomeRow['label_data'] ?? '',
-        str_contains($pkCalls[2]['body'] ?? '', '<packetId>4100000001</packetId><courierNumber>0293460958</courierNumber>'),
+        str_contains($pkCalls[3]['body'] ?? '', '<packetId>4100000001</packetId><courierNumber>0293460958</courierNumber>'),
     ], 'Packeta home: the packet goes to the country\'s carrier with street, house number, city and postal code; the label is the carrier\'s own (courier number, then its PDF)');
     $pkCalls = [];
     $pkAnswers['createPacket'] = $pkCreated('4100000002');

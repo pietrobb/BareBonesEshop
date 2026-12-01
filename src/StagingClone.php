@@ -16,6 +16,16 @@ final class StagingClone
         'import', 'lang', 'migrations', 'src', 'storage', 'templates', 'themes', 'uploads', 'vendor'];
     /** Top-level files: scripts, data and web-server files (never config.php or .env, which hold live secrets). */
     private const CODE_FILE = '/^(?:[A-Za-z0-9._-]+\.(?:php|json|txt|md|html?|xml|ico|png|svg|webmanifest)|\.htaccess|\.user\.ini|LICENSE)$/D';
+    /**
+     * R68 (review round 27, low): a top-level script or data file (*.php, *.json, *.txt) is copied only when the shop ships
+     * it (its git-tracked root files; stores.json is the shop's own and is cleared of outbound settings on the copy).
+     * Was: any such name that did not look secret, so auth.json, api_keys.php, keys.php, local-config.php,
+     * settings.local.php, oauth-token.json or an adminer.php of live went to the copy. A robots.txt is not copied either:
+     * the copy's robots.php disallows everything.
+     */
+    public const SHIPPED_ROOT_FILES = ['account.php', 'admin.php', 'config.example.php', 'download.php', 'feed.php', 'health.php', 'index.php',
+        'install.php', 'page.php', 'product.php', 'redirect.php', 'robots.php', 'router.php', 'sitemap.php', 'wishlist.php',
+        'catalog.json', 'layouts.json', 'pricing.json', 'shipping.json', 'stores.example.json', 'stores.json', '.barebones-version.json'];
     private const NEVER_COPIED = ['config.php', '.env', '.maintenance', '.maintenance.lock', '.maintenance.lock.held'];
     /**
      * R66 (review 26, low): top-level files a code-file name does not make safe — a local config or its copy
@@ -28,7 +38,12 @@ final class StagingClone
     /** Private runtime data rebuilt or not wanted on staging (its own database, queue, logs, backups and updates). */
     // mail.json: SMTP saved in Admin → E-mail delivery wins over provider_defaults.mail; run() writes a log-only one instead.
     // packeta.json: the Packeta API login; a staging copy must not create, cancel or track real packets.
-    private const PRIVATE_SKIPPED = ['db', 'backups', 'updates', 'jobs', 'logs', 'cache', 'restore-recovery', MailSettings::FILE, PacketaSettings::FILE];
+    // R68 (review round 27, high H1): operations.json held live's Telegram bot token and chat, the alert and notification
+    // addresses and the Packeta API key (encrypted with admin_identity_key, which the copy keeps for its admins' TOTP), so
+    // the copy alerted live's Telegram chat and mailed live's recipients. The copy starts without one. staging-copies/ is
+    // live's own record of its copies (StagingRegistry).
+    private const PRIVATE_SKIPPED = ['db', 'backups', 'updates', 'jobs', 'logs', 'cache', 'restore-recovery', MailSettings::FILE, PacketaSettings::FILE,
+        OperationsSettings::FILE, OperationsSettings::FILE . '.lock', StagingRegistry::DIR];
     public const MARKER = '.bbe-staging.json';
     private const REDIS_PREFIX = 'staging-';
     /**
@@ -94,25 +109,32 @@ final class StagingClone
         $private = isset($opts['private_dir']) && $opts['private_dir'] !== '' ? self::absolute((string)$opts['private_dir'], '--private-dir')
             : dirname($livePrivate) . '/' . basename($livePrivate) . '-staging';
         if (is_link($private)) throw new InvalidArgumentException("The staging private directory {$private} is a symbolic link: give the real directory");
-        foreach ([$livePrivate, $root] as $taken) {
-            if ($private === $taken || str_starts_with($private . '/', $taken . '/') || str_starts_with($taken . '/', $private . '/')) {
-                throw new InvalidArgumentException("The staging private directory {$private} overlaps the live {$taken}");
-            }
-        }
+        // R68 (review round 27, medium M1): none of live's own paths (its database, backups, jobs … anywhere) either.
+        if (($taken = self::liveOverlap($private, $root, $live)) !== null) throw new InvalidArgumentException("The staging private directory {$private} overlaps the live {$taken}");
         if ($private === $target || str_starts_with($private . '/', $target . '/')) throw new InvalidArgumentException('The staging private directory must be outside the staging web root');
 
         $refresh = ($opts['refresh'] ?? false) === true;
         $marker = $target . '/' . self::MARKER;
         $existing = null;
+        $record = StagingRegistry::find($livePrivate, $target);
         if (is_dir($target) && (array_diff((array)scandir($target), ['.', '..']) !== [])) {
-            if (!is_file($marker)) throw new InvalidArgumentException("The target {$target} is not empty and is no staging copy: refused (a live shop may be there)");
-            if (!$refresh) throw new InvalidArgumentException("The target {$target} is a staging copy already: refresh it with --refresh");
-            $markerData = json_decode((string)file_get_contents($marker), true);
-            if (!is_array($markerData) || self::normal((string)($markerData['source'] ?? '')) !== $root || self::normal((string)($markerData['private'] ?? '')) !== $private) {
-                throw new InvalidArgumentException('The staging copy was made from another shop or with another private directory');
+            if (is_file($marker)) {
+                if (!$refresh) throw new InvalidArgumentException("The target {$target} is a staging copy already: refresh it with --refresh");
+                $markerData = json_decode((string)file_get_contents($marker), true);
+                if (!is_array($markerData) || self::normal((string)($markerData['source'] ?? '')) !== $root || self::normal((string)($markerData['private'] ?? '')) !== $private) {
+                    throw new InvalidArgumentException('The staging copy was made from another shop or with another private directory');
+                }
+            } elseif ($record === null) {
+                throw new InvalidArgumentException("The target {$target} is not empty and is no staging copy: refused (a live shop may be there)");
+            } else {
+                // R68 (review round 27, medium M3): a clone of this shop that did not finish (live recorded it): made again.
+                $refresh = true;
             }
-            $existingFile = AppConfig::path($target);
-            $existing = is_file($existingFile) ? (static fn(string $f): mixed => require $f)($existingFile) : null;
+            if ($record !== null && self::normal((string)($record['private'] ?? '')) !== $private) {
+                throw new InvalidArgumentException('The staging copy was made with another private directory (' . (string)($record['private'] ?? '?') . ')');
+            }
+            // R68 (review round 27, medium M2): the copy's config.php is read as data, never run with live's rights.
+            $existing = StagingRegistry::configData($target . '/config.php');
         }
 
         $driver = (string)($live['db_driver'] ?? 'sqlite');
@@ -122,8 +144,9 @@ final class StagingClone
             if (strcasecmp($mysqlDatabase, (string)($live['db_name'] ?? '')) === 0) throw new InvalidArgumentException('--mysql-database is the live database');
             // R66 (review 26, medium 7): a refresh drops and refills the database; it is only ever the one this copy made
             // (--refresh --mysql-database=<another shop's> dropped that shop's database).
-            if (is_array($existing) && strcasecmp((string)($existing['db_name'] ?? ''), $mysqlDatabase) !== 0) {
-                throw new InvalidArgumentException('--mysql-database is not the database of this staging copy (' . (string)($existing['db_name'] ?? '?') . '): a refresh replaces only its own');
+            $own = (string)($record['mysql_database'] ?? (is_array($existing) ? ($existing['db_name'] ?? '') : ''));
+            if ($own !== '' && strcasecmp($own, $mysqlDatabase) !== 0) {
+                throw new InvalidArgumentException("--mysql-database is not the database of this staging copy ({$own}): a refresh replaces only its own");
             }
         } elseif ($driver !== 'sqlite') {
             throw new InvalidArgumentException("Unknown db_driver {$driver}");
@@ -135,7 +158,9 @@ final class StagingClone
         // R66: Admin → Alerts & integrations queues the clone with the hash only (never the password in a queued job).
         $given = (string)($opts['password_hash'] ?? '');
         if ($given !== '' && (password_get_info($given)['algo'] ?? null) === null) throw new InvalidArgumentException('The staging password hash is not a password hash');
-        $hash = $password !== '' ? password_hash($password, PASSWORD_DEFAULT) : ($given !== '' ? $given : (string)($existing['staging']['password_hash'] ?? ''));
+        $kept = (string)($existing['staging']['password_hash'] ?? '');
+        if ($kept === '' || (password_get_info($kept)['algo'] ?? null) === null) $kept = (string)($record['password_hash'] ?? '');
+        $hash = $password !== '' ? password_hash($password, PASSWORD_DEFAULT) : ($given !== '' ? $given : $kept);
         if ($password !== '' && strlen($password) < 12) throw new InvalidArgumentException('The staging password must have at least 12 characters');
         if ($hash === '') throw new InvalidArgumentException('Set the staging password in STAGING_PASSWORD (at least 12 characters)');
 
@@ -225,14 +250,34 @@ final class StagingClone
      */
     public static function run(array $plan, callable $log): void
     {
+        // R68 (review round 27, low L3): one clone or maintenance of this shop's copies at a time.
+        StagingRegistry::withLock($plan['live_private'], static function () use ($plan, $log): void {
+            self::runLocked($plan, $log);
+        });
+    }
+
+    /** @param callable(string): void $log */
+    private static function runLocked(array $plan, callable $log): void
+    {
         ['root' => $root, 'target' => $target, 'private' => $private] = $plan;
+        if (($short = self::spaceRefusal($plan, null, self::liveDatabaseBytes($plan))) !== null) throw new RuntimeException($short);
+        // R68 (review round 27, medium M1/M2/M3): live records the copy before anything is copied (a clone killed half way
+        // is still maintained and deleted once expired), in its own private directory, while the process still runs as
+        // live's user (notAsRootThere() may hand it to the staging directories' owner). Live's erasures up to now are in
+        // the snapshot taken after this; one made meanwhile is handed over again and skipped there.
+        $prefix = rtrim((string)parse_url($plan['url'], PHP_URL_PATH), '/');
+        $record = ['target' => $target, 'private' => $private, 'url' => $plan['url'], 'driver' => $plan['driver'],
+            'db_sqlite_path' => $plan['driver'] === 'sqlite' ? self::normal((string)$plan['config']['db_sqlite_path']) : '',
+            'mysql_database' => $plan['mysql_database'], 'cloned_at' => gmdate('c'), 'expires_at' => (string)$plan['config']['staging']['expires_at'],
+            'erasures_after_id' => self::liveErasureCursor($plan), 'password_hash' => (string)$plan['config']['staging']['password_hash'],
+            'nginx_prefix' => $prefix, 'status' => 'cloning'];
+        StagingRegistry::save($plan['live_private'], $record, $plan['config']);
         self::notAsRootThere($plan, $log);
         $within = [$target, $private];
         self::ensureDir($target, 0755, [$target]);
         self::ensureDir($private, 0700, [$private]);
         @chmod($private, 0700);
         // A refresh starts from the live tree again: files live no longer has do not linger on staging.
-        if (($short = self::spaceRefusal($plan)) !== null) throw new RuntimeException($short);
         if ($plan['refresh']) foreach (self::CODE_DIRS as $dir) self::removeTree($target . '/' . $dir);
         $copied = 0;
         foreach (self::liveCodeEntries($root, $target) as $entry) {
@@ -258,6 +303,12 @@ final class StagingClone
             self::ensureDir($private . '/' . $dir, 0700, $within);
         }
         self::writeFile($private . '/' . MailSettings::FILE, "{\"mode\":\"log\"}\n", 0600, $within);
+        // R68 (review round 27, high H1): a copy made before R68 got live's operations.json; a refresh takes it out.
+        $operations = $private . '/' . OperationsSettings::FILE;
+        if ($plan['refresh'] && (is_link($operations) || is_file($operations))) {
+            unlink($operations);
+            $log('removed ' . OperationsSettings::FILE . ' from the copy (one made before R68 held live\'s alerts, recipients and Packeta key there)');
+        }
         $log("store settings, legal texts, invoices, downloads and secrets: {$privateCopied} files");
         foreach ([$private . '/stores.json', $target . '/stores.json'] as $stores) {
             $removed = self::detachStores($stores, $within);
@@ -293,7 +344,7 @@ final class StagingClone
         }
         $log('database: ' . ($plan['driver'] === 'sqlite' ? 'SQLite copy ' . $config['db_sqlite_path'] : "MySQL database {$plan['mysql_database']}"));
         $log('cleared on staging: ' . implode(', ', self::detach($staging)));
-        $erasureCursor = StagingErasures::lastId($staging);
+        $erasureCursor = (int)$record['erasures_after_id'];
         $staging = null;
 
         $configFile = $target . '/config.php';
@@ -303,14 +354,62 @@ final class StagingClone
             'mysql_database' => $plan['mysql_database'], 'cloned_at' => gmdate('c'), 'expires_at' => (string)$config['staging']['expires_at'],
             'erasures_after_id' => $erasureCursor]);
         $log("config: {$configFile} (password-protected, noindex, mail to the log, no outbound integrations)");
-        $log('personal data: kept until ' . $config['staging']['expires_at'] . '; run php cli/staging-clone.php --maintain --target=' . $target
-            . ' daily from the live shop\'s cron (applies live\'s GDPR erasures, deletes the database once expired)');
-        $prefix = rtrim((string)parse_url($plan['url'], PHP_URL_PATH), '/');
+        // R68 (review round 27, low L9): the live shop's daily cleanup job maintains every copy it recorded (was: "add
+        // --maintain to cron", though the cleanup job already did it for a copy made in the admin).
+        $log('personal data: kept until ' . $config['staging']['expires_at'] . '; the live shop\'s worker (its daily cleanup job) applies live\'s'
+            . ' GDPR erasures to the copy and deletes its database once expired. Without a worker run php cli/staging-clone.php --maintain daily from cron');
         $nginx = $root . '/deploy/nginx.conf';
         if ($prefix !== '' && is_file($nginx)) {
             self::writeFile($private . '/nginx-staging.conf', self::nginxSnippet((string)file_get_contents($nginx), $prefix), 0644, $within);
+            // R68 (review round 27, low): the include is added by hand; until a request for the copy's vendor/ is refused,
+            // Admin → Alerts & integrations and the doctor warn (exposureProbe()).
             $log("nginx: include {$private}/nginx-staging.conf as the FIRST line of live's server block (live's rules match only the root, "
-                . "so {$prefix}/vendor, {$prefix}/cli, {$prefix}/src and {$prefix}/uploads/*.php were open); Apache uses the copied .htaccess");
+                . "so {$prefix}/vendor, {$prefix}/cli, {$prefix}/src and {$prefix}/uploads/*.php are open until then); Apache uses the copied .htaccess."
+                . " Until {$plan['url']}/vendor/… is refused the admin and the doctor warn");
+        }
+        $record = ['status' => 'ready', 'completed_at' => gmdate('c'), 'nginx_include' => $prefix !== '' && is_file($nginx) ? $private . '/nginx-staging.conf' : ''] + $record;
+        try {
+            StagingRegistry::save($plan['live_private'], $record);
+        } catch (RuntimeException $e) {
+            $log('NOTICE: the live shop\'s record of the copy could not be marked complete (' . $e->getMessage() . '); it is maintained all the same');
+        }
+    }
+
+    /** Live's last GDPR event id now (the copy's erasure cursor); 0 when it cannot be read (every erasure is handed over). */
+    private static function liveErasureCursor(array $plan): int
+    {
+        try {
+            if ($plan['driver'] === 'sqlite') {
+                $db = new PDO('sqlite:' . $plan['live_sqlite'], null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            } else {
+                $live = $plan['live_db'];
+                $db = new PDO(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=%s', $live['db_host'], (int)($live['db_port'] ?? 3306), $live['db_name'], $live['db_charset'] ?? 'utf8mb4'),
+                    (string)$live['db_user'], (string)($live['db_password'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            }
+            return StagingErasures::lastId($db);
+        } catch (PDOException $e) {
+            Logger::exception('staging.erasure_cursor_failed', $e);
+            return 0;
+        }
+    }
+
+    /**
+     * R68 (review round 27, low): the size of live's MySQL database, whose dump is written to the copy's private
+     * directory before it is loaded; 0 for SQLite (counted as its file) or when it cannot be read.
+     */
+    private static function liveDatabaseBytes(array $plan): int
+    {
+        if ($plan['driver'] !== 'mysql') return 0;
+        try {
+            $live = $plan['live_db'];
+            $db = new PDO(sprintf('mysql:host=%s;port=%d;charset=%s', $live['db_host'], (int)($live['db_port'] ?? 3306), $live['db_charset'] ?? 'utf8mb4'),
+                (string)$live['db_user'], (string)($live['db_password'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 5]);
+            $stmt = $db->prepare('SELECT COALESCE(SUM(data_length + index_length), 0) FROM information_schema.TABLES WHERE table_schema = ?');
+            $stmt->execute([(string)$live['db_name']]);
+            return (int)$stmt->fetchColumn();
+        } catch (PDOException $e) {
+            Logger::exception('staging.database_size_failed', $e);
+            return 0;
         }
     }
 
@@ -398,50 +497,166 @@ final class StagingClone
      * R66 (review 26, medium 7): the live shop's daily duty to its staging copy in $target (cli/staging-clone.php
      * --maintain): live's GDPR erasures since the copy's cursor are applied there (StagingErasures); once the copy is
      * past its retention its database and the personal data in its private directory are deleted instead.
-     * @param null|callable(list<array>): array $applyOnCopy runs the copy's cli/staging-erasures.php (tests pass their own)
+     * R68 (review round 27, medium M1/M2): everything is taken from live's own record of the copy (StagingRegistry), never
+     * from the copy's marker or config.php, which the staging site can write; a copy made before R68 is recorded once from
+     * its marker only when it sits in the default private directory (StagingClone::adopt()).
+     * @param null|callable(list<array>): array $applyOnCopy applies the erasures on the copy (default: live's own
+     *     cli/staging-erasures.php on the copy's database; tests pass their own)
      * @return list<string>
      */
     public static function maintain(string $root, string $target, array $live, PDO $liveDb, ?callable $applyOnCopy = null, ?int $now = null): array
     {
         $root = self::normal((string)(realpath($root) ?: $root));
         $target = self::absolute($target, '--target');
-        $marker = self::marker($target);
-        if ($marker === null || self::normal((string)($marker['source'] ?? '')) !== $root) throw new InvalidArgumentException("{$target} is no staging copy of this shop");
-        $configFile = AppConfig::path($target);
-        $cfg = is_file($configFile) ? (static fn(string $f): mixed => require $f)($configFile) : null;
-        $settings = is_array($cfg) ? StagingGuard::settings($cfg) : null;
-        if ($settings === null) throw new InvalidArgumentException("{$target} has no staging config");
-        if (StagingGuard::expiredRefusal($settings, $now) !== null) return self::purge($target, $marker, $cfg, $live);
-        $erasures = StagingErasures::since($liveDb, (int)($marker['erasures_after_id'] ?? 0));
-        if ($erasures === []) return ['no live erasures since the last run; personal data kept until ' . ($settings['expires_at'] ?: '?')];
-        $result = ($applyOnCopy ?? static fn(array $e): array => self::runOnCopy($target, $e))($erasures);
-        $marker['erasures_after_id'] = max(array_column($erasures, 'id'));
-        self::writeMarker($target, $marker);
+        $livePrivate = self::normal((string)($live['private_runtime_dir'] ?? ''));
+        if ($livePrivate === '') throw new InvalidArgumentException('The live config has no private_runtime_dir');
+        return StagingRegistry::withLock($livePrivate, static function () use ($root, $target, $live, $livePrivate, $liveDb, $applyOnCopy, $now): array {
+            $record = StagingRegistry::find($livePrivate, $target) ?? self::adopt($root, $target, $live, $livePrivate);
+            return self::maintainRecord($root, $record, $live, $livePrivate, $liveDb, $applyOnCopy, $now);
+        });
+    }
+
+    /**
+     * R68 (review round 27, medium M3): every copy live recorded, whatever became of the last request in the admin (a
+     * failed refresh, a job the web worker's time limit killed, a new target or database left the old copy unmaintained
+     * for good). $adopt: targets of copies made before R68 to record first (the admin's last one). A copy under a URL
+     * path is also probed (exposureProbe()) for the nginx include.
+     * @param list<string> $adopt
+     * @param null|callable(string): int $probe HTTP status of a GET of a URL (0: no answer); null: not probed
+     * @return array<string, array{lines: list<string>, error: string}> per copy (its target)
+     */
+    public static function maintainAll(string $root, array $live, PDO $liveDb, array $adopt = [], ?callable $probe = null, ?callable $applyOnCopy = null, ?int $now = null): array
+    {
+        $root = self::normal((string)(realpath($root) ?: $root));
+        $livePrivate = self::normal((string)($live['private_runtime_dir'] ?? ''));
+        if ($livePrivate === '') return [];
+        return StagingRegistry::withLock($livePrivate, static function () use ($root, $live, $livePrivate, $liveDb, $adopt, $probe, $applyOnCopy, $now): array {
+            $results = [];
+            foreach ($adopt as $target) {
+                try {
+                    $target = self::absolute($target, 'target');
+                    if (StagingRegistry::find($livePrivate, $target) === null && self::marker($target) !== null) self::adopt($root, $target, $live, $livePrivate);
+                } catch (Throwable $e) {
+                    $results[$target] = ['lines' => [], 'error' => Str::clip($e->getMessage(), 500)];
+                }
+            }
+            foreach (StagingRegistry::all($livePrivate) as $record) {
+                $target = (string)$record['target'];
+                if (($record['purged_at'] ?? '') !== '') continue;
+                try {
+                    $results[$target] = ['lines' => self::maintainRecord($root, $record, $live, $livePrivate, $liveDb, $applyOnCopy, $now), 'error' => ''];
+                    $record = StagingRegistry::find($livePrivate, $target) ?? $record;
+                    if ($probe !== null && ($record['purged_at'] ?? '') === '' && (string)($record['nginx_prefix'] ?? '') !== '') {
+                        $record = ['exposed' => self::exposureProbe($record, $probe), 'probed_at' => gmdate('c')] + $record;
+                        StagingRegistry::save($livePrivate, $record);
+                    }
+                } catch (Throwable $e) {
+                    $results[$target] = ['lines' => [], 'error' => Str::clip($e->getMessage(), 500)];
+                    StagingRegistry::save($livePrivate, ['maintenance_error' => Str::clip($e->getMessage(), 500), 'maintained_at' => gmdate('c')] + $record);
+                }
+            }
+            return $results;
+        });
+    }
+
+    /** @return list<string> */
+    private static function maintainRecord(string $root, array $record, array $live, string $livePrivate, PDO $liveDb, ?callable $applyOnCopy, ?int $now): array
+    {
+        $target = (string)$record['target'];
+        if (($record['purged_at'] ?? '') !== '') return ['expired: the staging copy\'s personal data was deleted on ' . $record['purged_at'] . '; refresh it to use it again'];
+        // The copy may have shortened its own retention (its config, read as data); it never lengthens live's.
+        $expires = strtotime((string)($record['expires_at'] ?? '')) ?: 0;
+        $own = StagingRegistry::configData($target . '/config.php');
+        $ownExpires = is_array($own) ? strtotime((string)($own['staging']['expires_at'] ?? '')) : false;
+        if ($ownExpires !== false && $ownExpires < $expires) $expires = $ownExpires;
+        if (($now ?? time()) >= $expires) return self::purge($root, $record, $live, $livePrivate);
+        $done = static function (array $lines) use ($livePrivate, &$record): array {
+            StagingRegistry::save($livePrivate, ['maintenance_error' => '', 'maintained_at' => gmdate('c')] + $record);
+            return $lines;
+        };
+        $kept = 'personal data kept until ' . gmdate('c', $expires);
+        if ($record['driver'] === 'sqlite' && !is_file((string)$record['db_sqlite_path'])) return $done(['the copy has no database (its clone did not finish); ' . $kept]);
+        $erasures = StagingErasures::since($liveDb, (int)($record['erasures_after_id'] ?? 0));
+        if ($erasures === []) return $done(['no live erasures since the last run; ' . $kept]);
+        $result = ($applyOnCopy ?? static fn(array $e): array => self::runErasures($root, $livePrivate, $target, $e))($erasures);
+        $record['erasures_after_id'] = max(array_column($erasures, 'id'));
         $lines = [sprintf('live erasures applied on staging: %d accounts, %d guests, %d not on the copy',
             (int)($result['customers'] ?? 0), (int)($result['guests'] ?? 0), (int)($result['skipped'] ?? 0))];
+        // The copy's marker shows its cursor too (informational; live never reads it back).
+        $marker = self::marker($target);
+        if ($marker !== null) {
+            try {
+                self::writeMarker($target, ['erasures_after_id' => $record['erasures_after_id']] + $marker);
+            } catch (RuntimeException $e) {
+                Logger::exception('staging.marker_write_failed', $e);
+            }
+        }
         // A guest is found on the copy by live's salted hash: a salt live made after the clone is not the copy's.
         $salt = static function (array $c): string {
             if ((string)($c['gdpr_hash_salt'] ?? '') !== '') return 'config:' . $c['gdpr_hash_salt'];
             $file = (string)($c['gdpr_salt_file'] ?? '');
-            return 'file:' . ($file !== '' && is_file($file) ? trim((string)file_get_contents($file)) : '');
+            return 'file:' . ($file !== '' && is_file($file) && !is_link($file) ? trim((string)DataOverrides::readRegularFile($file)) : '');
         };
-        if (in_array(null, array_column($erasures, 'customer_id'), true) && !hash_equals($salt($live), $salt($cfg))) {
+        $copy = StagingRegistry::configData(StagingRegistry::configFile($livePrivate, $target)) ?? [];
+        if (in_array(null, array_column($erasures, 'customer_id'), true) && !hash_equals($salt($live), $salt($copy))) {
             $lines[] = 'WARNING: the copy has another GDPR salt than live (live made its salt after the clone), so erased guests cannot be found on'
                 . ' it: refresh the copy';
         }
-        return $lines;
+        return $done($lines);
     }
 
-    /** @return array{customers: int, guests: int, skipped: int} */
-    private static function runOnCopy(string $target, array $erasures): array
+    /**
+     * R68 (review round 27, medium M1): a copy made before R68 has no record on live's side. It is recorded once from its
+     * marker (data), and only when its private directory is the default one next to live's (what Admin → Alerts &
+     * integrations always used): any other path is the copy's word alone, and live would delete there. Its config, as
+     * live records it, is made again from live's config, as the clone made it.
+     */
+    private static function adopt(string $root, string $target, array $live, string $livePrivate): array
     {
-        $script = $target . '/cli/staging-erasures.php';
-        if (!is_file($script)) throw new RuntimeException('The staging copy cannot take live\'s erasures (made before R66): refresh it');
-        // R66: from the web worker (operations.web_worker) PHP_BINARY is php-fpm or the web server, not the PHP command line.
-        $php = PHP_SAPI === 'cli' ? PHP_BINARY : (is_executable(PHP_BINDIR . '/php') ? PHP_BINDIR . '/php' : 'php');
+        $marker = self::marker($target);
+        if ($marker === null || self::normal((string)($marker['source'] ?? '')) !== $root) throw new InvalidArgumentException("{$target} is no staging copy of this shop");
+        $private = self::normal((string)($marker['private'] ?? ''));
+        $default = dirname($livePrivate) . '/' . basename($livePrivate) . '-staging';
+        if ($private !== $default) {
+            throw new RuntimeException("The staging copy in {$target} was made before R68 with the private directory {$private}: the live shop has no record of it"
+                . ' and does not take a path to delete from the copy itself. Refresh it once (php cli/staging-clone.php --refresh --target=' . $target
+                . " --private-dir={$private} …) so the live shop records it");
+        }
+        $driver = in_array($marker['driver'] ?? '', ['sqlite', 'mysql'], true) ? (string)$marker['driver'] : (string)($live['db_driver'] ?? 'sqlite');
+        $database = (string)($marker['mysql_database'] ?? '');
+        if ($driver === 'mysql' && !preg_match('/^[A-Za-z0-9_]{1,64}$/D', $database)) throw new RuntimeException("The staging copy in {$target} names no valid MySQL database");
+        $url = (string)($marker['url'] ?? '');
+        if (!preg_match('#^https?://[^/?\#\s]+(/[^?\#\s]*)?$#i', $url)) $url = rtrim((string)($live['app_url'] ?? 'https://staging.invalid'), '/') . '/staging';
+        $limit = time() + self::RETENTION_DAYS * 86400;
+        $expires = strtotime((string)($marker['expires_at'] ?? '')) ?: (($cloned = strtotime((string)($marker['cloned_at'] ?? ''))) !== false ? $cloned + self::RETENTION_DAYS * 86400 : time());
+        $warnings = $outside = [];
+        $config = self::config($root, $target, $livePrivate, $private, $url, $live, (array)(require $root . '/config.example.php'), null, $warnings, $outside);
+        if ($driver === 'mysql') $config['db_name'] = $database;
+        $config['staging'] = ['enabled' => true, 'user' => 'staging', 'password_hash' => '', 'source' => $root, 'cloned_at' => (string)($marker['cloned_at'] ?? ''),
+            'expires_at' => gmdate('c', min($expires, $limit))];
+        $record = ['target' => $target, 'private' => $private, 'url' => $url, 'driver' => $driver,
+            'db_sqlite_path' => $driver === 'sqlite' ? $private . '/db/shop.sqlite' : '', 'mysql_database' => $driver === 'mysql' ? $database : '',
+            'cloned_at' => (string)($marker['cloned_at'] ?? ''), 'expires_at' => $config['staging']['expires_at'],
+            'erasures_after_id' => (int)($marker['erasures_after_id'] ?? 0), 'password_hash' => '', 'nginx_prefix' => rtrim((string)parse_url($url, PHP_URL_PATH), '/'),
+            'status' => 'adopted', 'adopted_at' => gmdate('c')];
+        StagingRegistry::save($livePrivate, $record, $config);
+        return $record;
+    }
+
+    /**
+     * R68 (review round 27, medium M2): live's own cli/staging-erasures.php (not the copy's, which the staging site can
+     * change) on the copy's database and private directory, through the copy's config as live recorded it, with an
+     * environment of its own: none of live's variables (credentials, BBE_ADMIN_IDENTITY_KEY) reach it.
+     * @return array{customers: int, guests: int, skipped: int}
+     */
+    private static function runErasures(string $root, string $livePrivate, string $target, array $erasures): array
+    {
+        $configFile = StagingRegistry::configFile($livePrivate, $target);
+        if (is_link($configFile) || !is_file($configFile)) throw new RuntimeException('The live shop has no recorded config of the staging copy: refresh it');
         if (!function_exists('proc_open')) throw new RuntimeException('proc_open is disabled on this server: the staging copy cannot take live\'s erasures (it is still deleted when it expires)');
-        $process = proc_open([$php, $script], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $target);
-        if (!is_resource($process)) throw new RuntimeException('Cannot run the staging copy\'s cli/staging-erasures.php');
+        [$command, $env] = self::erasureCommand($root, $configFile);
+        $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root, $env);
+        if (!is_resource($process)) throw new RuntimeException('Cannot run cli/staging-erasures.php');
         fwrite($pipes[0], (string)json_encode($erasures));
         fclose($pipes[0]);
         $out = (string)stream_get_contents($pipes[1]);
@@ -454,15 +669,37 @@ final class StagingClone
         return $result;
     }
 
-    /** @return list<string> */
-    private static function purge(string $target, array $marker, array $cfg, array $live): array
+    /**
+     * The command that applies live's erasures on a copy, and its whole environment (only what PHP needs to start).
+     * @return array{0: list<string>, 1: array<string, string>}
+     */
+    public static function erasureCommand(string $root, string $configFile): array
     {
-        $private = self::normal((string)($marker['private'] ?? ''));
-        if ($private === '' || self::normal((string)($cfg['private_runtime_dir'] ?? '')) !== $private) throw new RuntimeException('The staging config and its marker name different private directories');
+        // R66: from the web worker (operations.web_worker) PHP_BINARY is php-fpm or the web server, not the PHP command line.
+        $php = PHP_SAPI === 'cli' ? PHP_BINARY : (is_executable(PHP_BINDIR . '/php') ? PHP_BINDIR . '/php' : 'php');
+        $env = [];
+        foreach (['PATH', 'LANG', 'LC_ALL', 'TMPDIR', 'SYSTEMROOT'] as $name) {
+            $value = getenv($name);
+            if (is_string($value) && $value !== '') $env[$name] = $value;
+        }
+        $env['PATH'] ??= '/usr/local/bin:/usr/bin:/bin';
+        return [[$php, self::normal($root) . '/cli/staging-erasures.php', '--config=' . $configFile], $env];
+    }
+
+    /**
+     * R68 (review round 27, medium M1): deletes the copy's database and personal data at the paths live recorded, and
+     * only when none of them is live's (purgeRefusal()). Was: paths from the copy's marker and config.php, checked only
+     * against each other — a copy that named live's private directory had live's database and backups deleted.
+     * @return list<string>
+     */
+    private static function purge(string $root, array $record, array $live, string $livePrivate): array
+    {
+        if (($why = self::purgeRefusal($root, $record, $live)) !== null) throw new RuntimeException($why);
+        $target = (string)$record['target'];
+        $private = self::normal((string)$record['private']);
         $lines = [];
-        if (($cfg['db_driver'] ?? 'sqlite') === 'mysql') {
-            $database = (string)($cfg['db_name'] ?? '');
-            if (!preg_match('/^[A-Za-z0-9_]{1,64}$/D', $database) || strcasecmp($database, (string)($live['db_name'] ?? '')) === 0) throw new RuntimeException('The staging database name is the live one or invalid');
+        if ($record['driver'] === 'mysql') {
+            $database = (string)$record['mysql_database'];
             $server = new PDO(sprintf('mysql:host=%s;port=%d;charset=utf8mb4', (string)($live['db_host'] ?? ''), (int)($live['db_port'] ?? 3306)),
                 (string)($live['db_user'] ?? ''), (string)($live['db_password'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
             $exists = $server->prepare('SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?');
@@ -473,8 +710,7 @@ final class StagingClone
                 $lines[] = "MySQL database {$database} deleted";
             }
         } else {
-            $db = self::normal((string)($cfg['db_sqlite_path'] ?? ''));
-            if (!str_starts_with($db, $private . '/')) throw new RuntimeException('The staging SQLite database is not inside its private directory');
+            $db = self::normal((string)$record['db_sqlite_path']);
             foreach (['', '-wal', '-shm', '-journal'] as $suffix) {
                 if (is_link($db . $suffix) || file_exists($db . $suffix)) {
                     unlink($db . $suffix);
@@ -489,7 +725,119 @@ final class StagingClone
                 $lines[] = "{$dir}/ deleted";
             }
         }
+        StagingRegistry::save($livePrivate, ['purged_at' => gmdate('c'), 'maintenance_error' => '', 'maintained_at' => gmdate('c')] + $record);
         return ['expired: past its retention, the staging copy\'s personal data was deleted (' . ($lines !== [] ? implode(', ', $lines) : 'nothing left') . '); refresh it to use it again'];
+    }
+
+    /** Why the recorded paths of a copy must not be deleted (null = they may): one of them is, holds or is inside live's. */
+    public static function purgeRefusal(string $root, array $record, array $live): ?string
+    {
+        $private = self::normal((string)($record['private'] ?? ''));
+        if (!preg_match('#^(?:/|[A-Za-z]:/)#', $private) || preg_match('#(?:^|/)\.\.?(?:/|$)#', $private) || $private === '/') return "The staging private directory {$private} is not an absolute path: nothing deleted";
+        if (is_link($private) || (file_exists($private) && self::normal((string)realpath($private)) !== $private)) return "The staging private directory {$private} is or passes a symbolic link: nothing deleted";
+        if (($taken = self::liveOverlap($private, self::normal((string)(realpath($root) ?: $root)), $live)) !== null) {
+            return "The staging private directory {$private} overlaps the live shop's {$taken}: nothing deleted";
+        }
+        if (($record['driver'] ?? '') === 'mysql') {
+            $database = (string)($record['mysql_database'] ?? '');
+            if (!preg_match('/^[A-Za-z0-9_]{1,64}$/D', $database) || strcasecmp($database, (string)($live['db_name'] ?? '')) === 0) return 'The staging database name is the live one or invalid: nothing deleted';
+            return null;
+        }
+        $db = self::normal((string)($record['db_sqlite_path'] ?? ''));
+        $liveDb = self::normal((string)($live['db_sqlite_path'] ?? ''));
+        if (!str_starts_with($db, $private . '/') || $db === $liveDb || ($liveDb !== '' && self::normal((string)realpath($liveDb)) === self::normal((string)realpath($db)))) {
+            return 'The staging SQLite database is not inside its private directory, or is live\'s: nothing deleted';
+        }
+        // The staging account owns its private directory: a db/ it swapped for a link would take the delete elsewhere.
+        $dir = dirname($db);
+        if (is_link($dir) || (file_exists($dir) && self::normal((string)realpath($dir)) !== $dir)) return "The staging database directory {$dir} is or passes a symbolic link: nothing deleted";
+        return null;
+    }
+
+    /**
+     * The live path $path collides with (null: none): live's root and private directory may neither contain it, be it nor
+     * lie inside it; any other directory or file live's config names (database, backups, jobs, invoices …) may not be it
+     * or lie inside it.
+     */
+    private static function liveOverlap(string $path, string $root, array $live): ?string
+    {
+        $mine = array_unique(array_filter([self::normal($path), file_exists($path) ? self::normal((string)realpath($path)) : '']));
+        $taken = [self::normal($root) => true, self::normal((string)($live['private_runtime_dir'] ?? '')) => true];
+        foreach ($live as $key => $value) {
+            if (is_string($value) && preg_match('/_(?:dir|path|file)$/D', (string)$key) && preg_match('#^(?:/|[A-Za-z]:[\\\\/])#', $value)) $taken[self::normal($value)] ??= false;
+        }
+        foreach ($taken as $livePath => $both) {
+            $livePath = (string)$livePath;
+            if ($livePath === '') continue;
+            foreach (array_unique(array_filter([$livePath, file_exists($livePath) ? self::normal((string)realpath($livePath)) : ''])) as $own) {
+                foreach ($mine as $candidate) {
+                    if ($candidate === $own || $candidate === '/' || str_starts_with($own . '/', $candidate . '/')) return $livePath;
+                    if ($both && str_starts_with($candidate . '/', $own . '/')) return $livePath;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * R68 (review round 27, low): whether the copy under a URL path serves its code (true), refuses it (false) or is
+     * not known (null). live's nginx rules match only the root, and nginx-staging.conf is included by hand: until then
+     * /<path>/vendor, /cli and /src were open. A file of the copy's vendor/bbf other than its browser assets is asked
+     * for: 403/404 (or 401) is refused.
+     * @param callable(string): int $status HTTP status of a GET of a URL (0: no answer)
+     */
+    public static function exposureProbe(array $record, callable $status): ?bool
+    {
+        $target = (string)($record['target'] ?? '');
+        foreach (['README.md', 'LICENSE', 'CHANGELOG.md'] as $file) {
+            if (!is_file($target . '/vendor/bbf/' . $file)) continue;
+            $code = $status(rtrim((string)$record['url'], '/') . '/vendor/bbf/' . $file);
+            if ($code >= 200 && $code < 300) return true;
+            return in_array($code, [401, 403, 404], true) ? false : null;
+        }
+        return null;
+    }
+
+    /** The default probe: a GET without redirects or proxies, 5 seconds at most. */
+    public static function httpStatus(string $url): int
+    {
+        if (!function_exists('curl_init') || !preg_match('#^https?://#i', $url)) return 0;
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_NOBODY => false, CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => 5,
+            CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_PROXY => '', CURLOPT_RANGE => '0-0', CURLOPT_USERAGENT => 'BareBonesEshop-StagingProbe/1']);
+        curl_exec($ch);
+        return (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    }
+
+    /**
+     * Warnings about the copies live recorded, for the admin page and the doctor: one served under a URL path whose code
+     * is open (or not yet known to be closed: the nginx include), and one whose daily maintenance failed.
+     * @return list<array{status: string, name: string, message: string, action: string, vars: array<string, string>}>
+     */
+    public static function warnings(array $live, bool $nginx = false): array
+    {
+        $livePrivate = self::normal((string)($live['private_runtime_dir'] ?? ''));
+        if ($livePrivate === '' || isset($live['staging'])) return [];
+        $out = [];
+        foreach (StagingRegistry::all($livePrivate) as $record) {
+            if (($record['purged_at'] ?? '') !== '') continue;
+            $exposed = $record['exposed'] ?? null;
+            $url = (string)($record['url'] ?? '');
+            if ((string)($record['nginx_prefix'] ?? '') !== '' && ($exposed === true || ($exposed === null && $nginx))) {
+                $include = (string)($record['nginx_include'] ?? '') !== '' ? (string)$record['nginx_include'] : $record['private'] . '/nginx-staging.conf';
+                $out[] = ['status' => 'warn', 'name' => 'staging_exposed', 'vars' => ['url' => $url, 'file' => $include],
+                    'message' => "The staging copy {$url} " . ($exposed === true ? 'serves' : 'may serve') . ' its code (vendor/, cli/, src/, uploads/*.php) to anyone:'
+                        . ' on nginx live\'s rules match only the root.',
+                    'action' => "Include {$include} as the first line of live's server block and reload nginx. This warning stays until a request to"
+                        . " {$url}/vendor/… is refused (the worker checks daily)."];
+            }
+            if ((string)($record['maintenance_error'] ?? '') !== '') {
+                $out[] = ['status' => 'warn', 'name' => 'staging_maintenance_failed', 'vars' => ['url' => $url, 'error' => (string)$record['maintenance_error']],
+                    'message' => "The daily maintenance of the staging copy {$url} failed: {$record['maintenance_error']}",
+                    'action' => 'Fix the cause or refresh the copy: until then live\'s GDPR erasures do not reach it (it is still deleted when it expires).'];
+            }
+        }
+        return $out;
     }
 
     /** The marker of the staging copy in $target (null: none, or not one). */
@@ -581,7 +929,8 @@ final class StagingClone
             if ($entry === '.' || $entry === '..' || in_array($entry, self::NEVER_COPIED, true)) continue;
             $source = $root . '/' . $entry;
             if (is_link($source)) continue;
-            if (is_dir($source) ? !in_array($entry, self::CODE_DIRS, true) : (!preg_match(self::CODE_FILE, $entry) || preg_match(self::SECRET_FILE, $entry))) continue;
+            if (is_dir($source) ? !in_array($entry, self::CODE_DIRS, true) : (!preg_match(self::CODE_FILE, $entry) || preg_match(self::SECRET_FILE, $entry)
+                || (preg_match('/\.(?:php|json|txt)$/iD', $entry) && !in_array($entry, self::SHIPPED_ROOT_FILES, true)))) continue;
             if ($source === $target || str_starts_with($target . '/', $source . '/')) continue;
             $entries[] = $entry;
         }
@@ -595,7 +944,7 @@ final class StagingClone
      * live shop on the same disk failing to write.
      * @param (callable(string): (float|false))|null $free free bytes of the filesystem holding a directory (disk_free_space)
      */
-    public static function spaceRefusal(array $plan, ?callable $free = null): ?string
+    public static function spaceRefusal(array $plan, ?callable $free = null, int $databaseBytes = 0): ?string
     {
         $free ??= static fn(string $dir): float|false => @disk_free_space($dir);
         $code = 0;
@@ -609,6 +958,8 @@ final class StagingClone
             }
         }
         if ($plan['driver'] === 'sqlite' && is_file((string)($plan['live_sqlite'] ?? ''))) $private += (int)filesize((string)$plan['live_sqlite']);
+        // R68 (review round 27, low): a MySQL shop's dump goes to the private directory first.
+        $private += max(0, $databaseBytes);
         $needs = [];
         foreach ([[$plan['target'], $code], [$plan['private'], $private]] as [$dir, $bytes]) {
             $existing = $dir;

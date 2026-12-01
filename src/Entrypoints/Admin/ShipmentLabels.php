@@ -53,14 +53,23 @@ function renderShipmentCod(array $order, int $shipmentId): void {
  * cannot be picked: no tracking number is invented, the parcel is booked in the carrier's portal instead.
  * @param array<string,?string> $carriers carrier id => why labels are unavailable (null = ready)
  */
-function renderShipmentLabelForm(array $order, array $shipment, array $labels, array $carriers, string $action): void {
+/**
+ * The active carrier labels of one parcel: tracking number, the carrier's own tracking number (Packeta home delivery),
+ * the cash on delivery the carrier collects and "Download label". R68 (review round 27, low): also for a parcel already
+ * shipped or delivered (renderOrderShipments()), so its label can be printed again (was: only while planned).
+ */
+function renderShipmentLabelLinks(array $order, array $labels): void {
     foreach ($labels as $label): ?>
-    <p class="muted" data-shipment-label="<?= esc((string)$label['awb']) ?>"><?= esc(I18n::t('admin.shipment.label')) ?>: <?= esc(MethodLabels::carrier((string)$label['carrier']) . ' ' . (string)$label['awb']) ?> —
+    <p class="muted" data-shipment-label="<?= esc((string)$label['awb']) ?>"><?= esc(I18n::t('admin.shipment.label')) ?>: <?= esc(MethodLabels::carrier((string)$label['carrier']) . ' ' . (string)$label['awb']) ?><?php if ((string)($label['courier_tracking'] ?? '') !== ''): ?> (<?= esc(I18n::format('admin.shipment.label_courier_tracking', ['number' => (string)$label['courier_tracking']])) ?>)<?php endif; ?> —
         <?= (int)($label['cod_amount'] ?? 0) > 0
             ? esc(I18n::format('admin.shipment.label_cod', ['amount' => I18n::price((int)$label['cod_amount'], (string)$order['currency'])]))
             : esc(I18n::t('admin.shipment.label_prepaid')) ?>
         <?php if (!empty($label['id']) && Security::adminCan('orders.print')): ?> · <a href="admin.php?p=shipping_label&amp;id=<?= (int)$order['id'] ?>&amp;label=<?= (int)$label['id'] ?>" target="_blank" rel="noopener" data-label-download><?= esc(I18n::t('admin.shipment.label_download')) ?></a><?php endif; ?></p>
     <?php endforeach;
+}
+
+function renderShipmentLabelForm(array $order, array $shipment, array $labels, array $carriers, string $action): void {
+    renderShipmentLabelLinks($order, $labels);
     if ($labels || !$carriers) return;
     $carriers = adminOrderLabelCarriers($order, $carriers);
     $ready = array_keys(array_filter($carriers, static fn(?string $reason): bool => $reason === null));

@@ -146,15 +146,29 @@ class Fulfillment {
                 throw new InvalidArgumentException('Invalid shipment item');
             }
             $capacity = self::allocatedQuantity($orderItems[$orderItemId], $sku, $warehouseId);
-            $alreadyPlanned = self::plannedQuantity($orderId, $orderItemId, $sku, $warehouseId, null, true);
             $currentStmt = $db->prepare('SELECT quantity FROM shipment_items WHERE shipment_id = :shipment AND order_item_id = :item AND sku = :sku');
             $currentStmt->execute([':shipment' => $shipmentId, ':item' => $orderItemId, ':sku' => $sku]);
             $current = (int)($currentStmt->fetchColumn() ?: 0);
             if (($current > 0 && $current !== $quantity) || ($current === 0 && $replayStatus !== 'planned')) {
                 throw new RuntimeException('Shipment idempotency key was reused with different quantities');
             }
-            if ($alreadyPlanned - $current + $quantity > $capacity) throw new RuntimeException("Shipment exceeds reserved allocation for SKU: {$sku}");
+            if (!Db::isMysql()) {
+                // SQLite has one writer: a plain read sees every committed parcel.
+                $alreadyPlanned = self::plannedQuantity($orderId, $orderItemId, $sku, $warehouseId);
+                if ($alreadyPlanned - $current + $quantity > $capacity) throw new RuntimeException("Shipment exceeds reserved allocation for SKU: {$sku}");
+                $itemInsert->execute([':shipment' => $shipmentId, ':item' => $orderItemId, ':sku' => $sku, ':quantity' => $quantity]);
+                continue;
+            }
+            // R68 (review round 27, verification): on MySQL the line is inserted first and the total then read with a
+            // locking read, which sees every parcel committed meanwhile (a caller may have read in this transaction
+            // before the order lock: a plain read would see that stale snapshot and plan the same goods twice). Read
+            // after the insert, the range lock up to the next key never meets another parcel's insert still to come,
+            // so two parcels of different orders only wait one for the other (R66: the read before the insert locked the
+            // gap up to the supremum in both and each insert then waited for the other: a deadlock).
             $itemInsert->execute([':shipment' => $shipmentId, ':item' => $orderItemId, ':sku' => $sku, ':quantity' => $quantity]);
+            if (self::plannedQuantity($orderId, $orderItemId, $sku, $warehouseId, null, true) > $capacity) {
+                throw new RuntimeException("Shipment exceeds reserved allocation for SKU: {$sku}");
+            }
         }
         return $shipmentId;
     }
@@ -333,17 +347,29 @@ class Fulfillment {
         return $values;
     }
 
-    /** Quantity of an order line already in non-cancelled shipments of one warehouse (optionally ignoring one idempotency key). */
+    /**
+     * Quantity of an order line already in non-cancelled shipments of one warehouse (optionally ignoring one idempotency key).
+     * R68 (review round 27, medium 6): $locking reads the rows by primary key. "… FOR UPDATE" over the shipments join
+     * locked the idx_shipment_items_order_item range up to the next order line (the supremum for the newest order), so two
+     * parcels of different orders each waited for the other's shipment_items insert and deadlocked (4 of 24 under load).
+     * Every change of an order's parcels (createShipmentWithin, shipWithin, cancel) runs under its order row lock, which
+     * the caller holds and took before its first read (adminShipmentAction()), so the ids read here are current; the
+     * rows themselves are then read by id with a locking read (the latest committed version, record locks only).
+     */
     private static function plannedQuantity(int $orderId, int $orderItemId, string $sku, ?int $warehouseId, ?string $exceptKey = null, bool $locking = false): int {
-        $stmt = Db::get()->prepare("SELECT COALESCE(SUM(si.quantity), 0)
-            FROM shipment_items si JOIN shipments s ON s.id = si.shipment_id
-            WHERE s.order_id = :order AND si.order_item_id = :item AND si.sku = :sku AND si.status <> 'cancelled'
-              AND ((s.warehouse_id = :warehouse) OR (s.warehouse_id IS NULL AND :warehouse2 IS NULL))
-              AND s.idempotency_key <> :except" . ($locking && Db::isMysql() ? ' FOR UPDATE' : ''));
-        $stmt->execute([
+        $db = Db::get();
+        $params = [
             ':order' => $orderId, ':item' => $orderItemId, ':sku' => $sku,
             ':warehouse' => $warehouseId, ':warehouse2' => $warehouseId, ':except' => $exceptKey ?? '',
-        ]);
+        ];
+        $scope = "FROM shipment_items si JOIN shipments s ON s.id = si.shipment_id
+            WHERE s.order_id = :order AND si.order_item_id = :item AND si.sku = :sku
+              AND ((s.warehouse_id = :warehouse) OR (s.warehouse_id IS NULL AND :warehouse2 IS NULL))
+              AND s.idempotency_key <> :except";
+        // $locking (MySQL): a locking read, so rows committed after this transaction's snapshot count too. createShipment()
+        // reads it only after inserting its own line (see there: no deadlock between parcels of different orders).
+        $stmt = $db->prepare("SELECT COALESCE(SUM(si.quantity), 0) {$scope} AND si.status <> 'cancelled'" . ($locking && Db::isMysql() ? ' FOR UPDATE' : ''));
+        $stmt->execute($params);
         return (int)$stmt->fetchColumn();
     }
 

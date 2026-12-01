@@ -522,7 +522,8 @@ final class WorkerJobs
         JobQueue::heartbeat(true); // a fresh lease for the retention sweep
         $deleted = RetentionCleanup::run(['jobs_dir' => self::workerJobsDir($cfg)]);
         Logger::info('worker.retention_cleanup', $deleted);
-        // R66: the daily --maintain of a staging copy made in Admin → Alerts & integrations.
+        // R66: the daily --maintain of a staging copy made in Admin → Alerts & integrations. R68 (review round 27, medium
+        // M3): of every copy the live shop recorded (StagingRegistry), wherever it was made.
         OperationsTasks::maintainStaging($cfg);
     }
 

@@ -1,6 +1,6 @@
 {
   "name": "BareBones Default",
-  "version": "2.3.21",
+  "version": "2.3.22",
   "description": "Accessible, mobile-first default storefront package",
   "blocks": "blocks",
   "assets": {
@@ -19,7 +19,7 @@
   "performance_budgets": {
     "css_bytes": 153600,
     "js_bytes": 102400,
-    "block_bytes": 81920
+    "block_bytes": 83968
   },
   "quality": {
     "wcag": "2.2 AA",

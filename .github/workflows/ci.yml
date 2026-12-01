@@ -382,7 +382,8 @@ jobs:
   database-qualification:
     name: Application & updater (${{ matrix.name }})
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # The full suite on MySQL 8.4 alone takes ~38 min (29 min before Packeta); 40 cancelled main 2da1cb11 and PR #322.
+    timeout-minutes: 60
 
     strategy:
       fail-fast: false

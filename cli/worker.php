@@ -6,7 +6,8 @@ require_once __DIR__ . '/cli-only.php';
  * Processes pending jobs from the configured queue backend (queue.backend): `file` (JSON files in
  * jobs_dir, the default), `database` or `redis`. Before the job loop, every run also expires abandoned
  * unpaid orders, delivers the outbound-webhook outbox, sends due abandoned-cart reminders (when enabled), schedules the
- * daily retention cleanup and the Packeta tracking poll (when enabled), and runs the per-store low-stock digest,
+ * daily retention cleanup, the daily backup and GDPR retention (ScheduledMaintenance) and the Packeta tracking poll
+ * (when enabled), and runs the per-store low-stock digest,
  * backorder allocation and incident sweep.
  * Job handlers: src/WorkerJobs.php (a class, so this script declares no global function).
  * Usage: php cli/worker.php [--once] [--verbose]
@@ -80,6 +81,8 @@ $handlers = [
     PacketaTracking::JOB => [PacketaTracking::class, 'handleJob'],
     'incident_notify'   => static fn(array $payload): int => IncidentMonitor::notify((string)($payload['fingerprint'] ?? '')),
     OperationsTasks::STAGING_JOB => [OperationsTasks::class, 'handleStagingJob'],
+    ScheduledMaintenance::BACKUP_JOB => static fn(array $payload, array $job): string => ScheduledMaintenance::handleBackupJob($payload, $job),
+    ScheduledMaintenance::RETENTION_JOB => static fn(array $payload, array $job): string => ScheduledMaintenance::handleRetentionJob($payload, $job),
     Withdrawal::RETURN_JOB => static fn(array $payload): int => Withdrawal::openWithdrawnReturn($payload),
 ];
 
@@ -130,6 +133,14 @@ try {
     if (RetentionCleanup::enqueueIfDue(WorkerJobs::workerJobsDir($cfg) . '/retention-cleanup.last') && $verbose) echo "Cleanup job queued\n";
 } catch (\Throwable $e) {
     Logger::exception('worker.cleanup_schedule_failed', $e);
+}
+
+// R68 (review round 27, high H2): the daily backup and GDPR retention, with cron or the web worker alike (was: only
+// cli/backup.php and cli/gdpr-gc.php --apply from cron, which hosting without a shell cannot add).
+try {
+    if (ScheduledMaintenance::enqueueIfDue(WorkerJobs::workerJobsDir($cfg) . '/scheduled-maintenance.last', $cfg) && $verbose) echo "Daily backup and GDPR retention queued\n";
+} catch (\Throwable $e) {
+    Logger::exception('worker.maintenance_schedule_failed', $e);
 }
 
 // Packeta parcel tracking (Admin → Shipping → Packeta, off by default): one polling job every few hours at most.

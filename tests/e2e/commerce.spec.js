@@ -361,8 +361,9 @@ test('admin completes a partial RMA receipt, credit note, and refund', async ({ 
   await expect(page).toHaveURL(new RegExp(`p=order&id=${state.rma.order_id}(&|$)`));
   const payout = page.locator('[data-refund-payouts] tr[data-refund-payout]');
   await expect(payout).toHaveCount(1);
-  // R66: the row also has "Not sent" (cancel) with its own note; "Payout sent" is the other form.
-  const sent = payout.locator('form:not([data-refund-payout-cancel])');
+  // R66: the row also has "Not sent" (cancel) with its own note. R68: with no confirmed IBAN the admin may also enter one.
+  await expect(payout.locator('form[data-refund-payout-iban]')).toHaveCount(1);
+  const sent = payout.locator('form[data-refund-payout-sent]');
   await sent.locator('input[name="note"]').fill('G12 bank transfer sent');
   await sent.locator('button[type="submit"]').click();
   await expect(page.locator('[data-refund-payouts]')).toHaveCount(0);

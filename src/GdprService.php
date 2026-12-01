@@ -997,8 +997,17 @@ class GdprService {
         // R66 (review round 26, medium 9): the IBAN of a refund still awaiting its payout stays until it is paid out or
         // cancelled (Art.17(3)(b): the shop owes the money; ManualRefundPayout drops it then) and the erasure says so.
         // Was: erased silently, and the merchant found a payout with no account to pay to.
-        $owed = "EXISTS (SELECT 1 FROM order_refunds r WHERE r.rma_id = rma_requests.id AND r.status = 'pending')";
+        // R68 (review round 27, medium M7c): also while the return can still lead to a payout — requested, approved or
+        // received (one a withdrawal just opened, one whose payout was cancelled) — on an order paid back by hand.
+        // ManualRefundPayout::forgetErasedIban() drops it once the return is refunded or rejected. Was: only with a payout
+        // already pending, so the IBAN of an open return was erased and its refund later had no account to go to.
+        $owed = "(EXISTS (SELECT 1 FROM order_refunds r WHERE r.rma_id = rma_requests.id AND r.status = 'pending')
+            OR (rma_requests.status IN ('requested', 'approved', 'received')
+                AND EXISTS (SELECT 1 FROM orders ro WHERE ro.id = rma_requests.order_id AND (ro.payment_id IS NULL OR ro.payment_id = ''))))";
         $hasIban = in_array('refund_iban', self::tableColumns($db, 'rma_requests'), true);
+        // R68 (review round 27, low L2): the erasure flags what it ran over (was: read from the reason's marker, which a
+        // withdrawal's return of an erased guest never carried, so its kept IBAN stayed after the payout).
+        $flagErased = in_array('erased_at', self::tableColumns($db, 'rma_requests'), true) ? 'erased_at = COALESCE(erased_at, ' . Db::now() . '), ' : '';
         self::$keptRefundIbans = 0;
         if ($hasIban) {
             $stmt = self::prepare($db, "SELECT COUNT(*) FROM rma_requests WHERE {$rmaScope} AND refund_iban IS NOT NULL AND refund_iban <> '' AND {$owed}");
@@ -1007,7 +1016,7 @@ class GdprService {
         }
         $stmt = self::prepare($db, "UPDATE rma_requests SET reason = :marker,
                 admin_note = CASE WHEN admin_note IS NULL OR admin_note = '' THEN admin_note ELSE :note_marker END,
-                " . ($hasIban ? "refund_iban = CASE WHEN {$owed} THEN refund_iban ELSE NULL END, " : '') . "updated_at = " . Db::now() . "
+                " . ($hasIban ? "refund_iban = CASE WHEN {$owed} THEN refund_iban ELSE NULL END, " : '') . $flagErased . "updated_at = " . Db::now() . "
             WHERE {$rmaScope}");
         $stmt->execute($ownership + [':marker' => $marker, ':note_marker' => $marker, ':rma_store' => $store, ':rma_customer' => $customerId]);
         $rows['rma_requests'] = $stmt->rowCount();
@@ -1026,8 +1035,16 @@ class GdprService {
             $rows['withdrawal_requests'] = $stmt->rowCount();
             // R66: a withdrawal's IBAN no return took over yet stays while the order's money is with the shop (paid by hand,
             // not refunded): the payout still needs it. Otherwise it is erased.
-            if (in_array('refund_iban', self::tableColumns($db, 'withdrawal_requests'), true)) {
-                $owing = "order_id IN (SELECT o.id FROM orders o WHERE (o.payment_id IS NULL OR o.payment_id = '') AND o.payment_status IN ('paid', 'partially_refunded'))";
+            $withdrawalColumns = self::tableColumns($db, 'withdrawal_requests');
+            if (in_array('erased_at', $withdrawalColumns, true)) {
+                $stmt = self::prepare($db, "UPDATE withdrawal_requests SET erased_at = COALESCE(erased_at, " . Db::now() . ") WHERE store_id = ?" . self::inList(' AND order_id', $orderIds));
+                $stmt->execute(array_merge([$store], $orderIds));
+            }
+            if (in_array('refund_iban', $withdrawalColumns, true)) {
+                // R68 (review round 27, M7b/M7c): also cash on delivery still on its way (the money comes at delivery and is
+                // owed back then): while the order is not cancelled or refunded and the money not all back.
+                $owing = "order_id IN (SELECT o.id FROM orders o WHERE (o.payment_id IS NULL OR o.payment_id = '')
+                    AND (o.payment_status IN ('paid', 'partially_refunded') OR (o.payment_status = 'pending' AND o.status IN ('processing', 'shipped'))))";
                 $stmt = self::prepare($db, "SELECT COUNT(*) FROM withdrawal_requests WHERE store_id = ? AND refund_iban IS NOT NULL AND refund_iban <> '' AND {$owing}" . self::inList(' AND order_id', $orderIds));
                 $stmt->execute(array_merge([$store], $orderIds));
                 self::$keptRefundIbans += (int)$stmt->fetchColumn();

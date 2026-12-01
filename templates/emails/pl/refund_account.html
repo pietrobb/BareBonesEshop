@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="pl"><body style="font-family:Arial,sans-serif;color:#111">
+<!-- R68 the link to give or confirm the IBAN of a return's refund (an order paid back by hand). -->
+<h2>Konto do zwrotu pieniędzy</h2>
+<p>Dzień dobry {{customer_name}},</p>
+<p>do zamówienia <strong>{{order_number}}</strong> otworzyliśmy zwrot <strong>{{rma_number}}</strong>. Zwrócimy pieniądze przelewem bankowym.</p>
+{{#if has_iban}}<p>W formularzu odstąpienia od umowy podano konto <strong>{{iban_masked}}</strong>. Dla ochrony przed nadużyciem potwierdź je przed wypłatą (lub podaj inne):</p>{{else}}<p>Nie znamy jeszcze konta, na które mamy przesłać pieniądze. Podaj je, proszę:</p>{{/if}}
+<p><a href="{{iban_url}}">Podaj lub potwierdź konto</a></p>
+<p>Jeśli ta prośba o zwrot nie pochodzi od Ciebie, zignoruj tę wiadomość i daj nam znać.</p>
+<p>Sprzedawca: {{seller_name}} {{#if seller_email}}— {{seller_email}}{{/if}}</p>
+</body></html>

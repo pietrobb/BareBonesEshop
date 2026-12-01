@@ -174,8 +174,16 @@ final class OssThreshold
         }
         $credit = json_decode((string)($doc['credit_snapshot'] ?? ''), true);
         $credit = is_array($credit) ? $credit : [];
-        // A reversal undoes the credit note it reverses, exactly.
-        if (($credit['kind'] ?? '') === 'reversal') return -self::storedNet($db, (int)($credit['reverses_credit_note_id'] ?? 0));
+        // A reversal undoes the credit note it reverses, exactly. R68 (review round 27, M2): one that could not credit a rate
+        // again (InvoiceService::reversalBreakdown()) carries less net: in proportion to the net it reverses.
+        if (($credit['kind'] ?? '') === 'reversal') {
+            $reversedId = (int)($credit['reverses_credit_note_id'] ?? 0);
+            $reversedNet = self::storedNet($db, $reversedId);
+            if (!isset($credit['outside_moves'])) return -$reversedNet;
+            $reversed = self::invoiceRow($db, $reversedId);
+            $reversedTotal = (int)($reversed['total_net'] ?? 0);
+            return $reversedTotal === 0 ? -$reversedNet : (int)round($reversedNet * (int)($doc['total_net'] ?? 0) / $reversedTotal);
+        }
         $source = self::invoiceRow($db, (int)($doc['refers_to_invoice_id'] ?? 0));
         if ($source === null) return 0;
         [$goods, $digital] = self::distance($order, (string)($source['vat_scenario'] ?? ''), $sellerCountry);

@@ -225,6 +225,44 @@ class IncidentMonitor {
         }
     }
 
+    /**
+     * R68 (review round 27, low L5): Admin → Alerts & integrations "Send test alert". A test incident goes out at once on
+     * every configured channel (each alert e-mail recipient, the Telegram chat), alerts switched on or not; nothing is
+     * recorded. Was: only `php cli/monitor.php --probe-alerts`, which a shop without a command line cannot run.
+     * @return array{mail: array<string, string>, telegram: ?string} per recipient sent|logged|failed; Telegram
+     *   accepted|failed|invalid, null when no chat is set
+     */
+    public static function sendTest(): array {
+        $cfg = self::settings();
+        $incident = ['code' => 'monitoring.test_alert', 'phase' => 'monitoring', 'severity' => 'warning', 'store_id' => StoreContext::current()->id(),
+            'correlation_id' => Logger::correlationId(), 'count' => 1, 'occurred_at' => gmdate('c')];
+        $result = ['mail' => [], 'telegram' => null];
+        $logged = MailService::adapter()->adapterId() === 'log';
+        foreach (MerchantNotifier::recipients(self::config(), $cfg['recipients']) as $recipient) {
+            $result['mail'][$recipient] = 'failed';
+            try {
+                $sent = MailService::send('merchant_incident', $recipient, $cfg['locale'], $incident);
+                if (($sent['status'] ?? '') === 'sent') $result['mail'][$recipient] = $logged ? 'logged' : 'sent';
+            } catch (Throwable $e) {
+                Logger::safeWrite('error', 'monitoring.test_alert_mail_failed', ['phase' => 'notification']);
+            }
+        }
+        $telegram = (array)($cfg['telegram'] ?? []);
+        if (trim((string)($telegram['bot_token'] ?? '')) !== '' || trim((string)($telegram['chat_id'] ?? '')) !== '') {
+            $target = TelegramNotifier::target($cfg);
+            $result['telegram'] = $target === null ? 'invalid' : 'failed';
+            try {
+                if ($target !== null) {
+                    TelegramNotifier::send($target, TelegramNotifier::incidentText($incident, self::shopHost()));
+                    $result['telegram'] = 'accepted';
+                }
+            } catch (Throwable $e) {
+                Logger::safeWrite('error', 'monitoring.test_alert_telegram_failed', ['phase' => 'notification']);
+            }
+        }
+        return $result;
+    }
+
     public static function heartbeat(string $probe, string $status = 'ok'): void {
         try {
             $db = Db::get();
@@ -244,7 +282,9 @@ class IncidentMonitor {
     public static function snapshot(?string $storeId = null): array {
         $storeId ??= StoreContext::current()->id();
         $cfg = self::settings();
-        $result = ['available' => false, 'enabled' => $cfg['enabled'], 'incidents' => [], 'notifications' => [], 'probes' => [], 'worker_cron' => (string)(self::config()['operations']['worker_cron'] ?? ''), 'monitor_cron' => (string)(self::config()['operations']['monitor_cron'] ?? '')];
+        $result = ['available' => false, 'enabled' => $cfg['enabled'], 'incidents' => [], 'notifications' => [], 'probes' => [], 'worker_cron' => (string)(self::config()['operations']['worker_cron'] ?? ''), 'monitor_cron' => (string)(self::config()['operations']['monitor_cron'] ?? ''),
+            // R68 (review round 27, high H2): page requests run the worker: the dashboard asks for no cron line.
+            'web_worker' => WebWorker::enabled(self::config())];
         try {
             $db = Db::get();
             foreach (['incidents' => 'SELECT * FROM operational_incidents WHERE store_id = ? ORDER BY occurred_at DESC LIMIT 20', 'notifications' => 'SELECT code, phase, occurrences, correlation_id, notification_status, last_notification_at FROM operational_alert_state WHERE store_id = ? ORDER BY last_queued_at DESC LIMIT 20', 'probes' => 'SELECT probe, status, checked_at FROM operational_monitor_state WHERE store_id = ?'] as $key => $sql) {

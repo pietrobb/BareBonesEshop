@@ -18,15 +18,17 @@ function renderOrderRefundPayouts(array $order): void {
                 <td><?= esc($payout['rma_number'] !== '' ? $payout['rma_number'] : '—') ?><br><span class="muted"><?= esc(I18n::dateTime($payout['created_at'])) ?></span></td>
                 <td><strong><?= I18n::price($payout['amount'], (string)$order['currency']) ?></strong></td>
                 <?php /* The account the money goes to, whole only for whoever may refund it. */ ?>
-                <td><?php if ($payout['iban'] === ''): ?><span class="muted"><?= esc(I18n::t('admin.order.payout_no_iban')) ?></span><?php else: ?><code><?= esc($canRefund ? ManualRefundPayout::formatIban($payout['iban']) : ManualRefundPayout::maskIban($payout['iban'])) ?></code><?php endif; ?></td>
+                <td><?php renderPayoutIbanCell($payout, $id, $canRefund); ?></td>
                 <td>
                     <?php if ($canRefund): ?>
-                    <form method="post" action="admin.php?p=order&id=<?= $id ?>&action=refund_payout" style="display:inline">
+                    <?php if ($payout['iban'] === '' || $payout['iban_usable']): // R68 (L6): not to an IBAN the customer has not confirmed ?>
+                    <form method="post" action="admin.php?p=order&id=<?= $id ?>&action=refund_payout" style="display:inline" data-refund-payout-sent>
                         <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
                         <input type="hidden" name="refund_id" value="<?= (int)$payout['refund_id'] ?>">
                         <input name="note" aria-label="<?= esc(I18n::t('admin.order.manual_refund_note')) ?>" placeholder="<?= esc(I18n::t('admin.order.payout_note')) ?>" required>
                         <button class="btn btn-sm btn-primary" type="submit"><?= esc(I18n::t('admin.order.payout_confirm')) ?></button>
                     </form>
+                    <?php endif; ?>
                     <?php /* R66: or not sent at all (wrong click, the transfer came back): the refund is reversed, no e-mail. */ ?>
                     <form method="post" action="admin.php?p=order&id=<?= $id ?>&action=refund_payout_cancel" style="display:inline" data-refund-payout-cancel data-confirm="<?= esc(I18n::t('admin.order.payout_cancel_confirm')) ?>">
                         <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
@@ -41,6 +43,25 @@ function renderOrderRefundPayouts(array $order): void {
         </table>
     </div>
     <?php
+}
+
+/**
+ * The IBAN a payout goes to, whole only for whoever may refund it. R68 (review round 27, low L6): where it came from; one
+ * typed on the public withdrawal form waits for the customer's confirmation through the e-mailed link, and the admin may
+ * enter one the customer gave another way.
+ */
+function renderPayoutIbanCell(array $payout, int $orderId, bool $canRefund): void {
+    if ($payout['iban'] === ''): ?><span class="muted"><?= esc(I18n::t('admin.order.payout_no_iban')) ?></span><?php else: ?><code><?= esc($canRefund ? ManualRefundPayout::formatIban($payout['iban']) : ManualRefundPayout::maskIban($payout['iban'])) ?></code><?php endif; ?>
+    <?php if ($payout['iban'] !== '' && $payout['iban_source'] !== ''): ?><br><span class="muted" data-payout-iban-source="<?= esc($payout['iban_source']) ?>"><?= esc(I18n::t('admin.order.payout_iban_source.' . $payout['iban_source'])) ?></span><?php endif; ?>
+    <?php if ($payout['iban'] !== '' && !$payout['iban_usable']): ?><br><span class="badge badge-pending" data-payout-iban-unconfirmed><?= esc(I18n::t('admin.order.payout_iban_unconfirmed')) ?></span><?php endif; ?>
+    <?php if ($canRefund && !$payout['iban_usable'] && $payout['rma_id'] > 0): ?>
+    <form method="post" action="admin.php?p=order&id=<?= $orderId ?>&action=refund_payout_iban" data-refund-payout-iban>
+        <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
+        <input type="hidden" name="rma_id" value="<?= (int)$payout['rma_id'] ?>">
+        <input name="refund_iban" maxlength="42" autocomplete="off" spellcheck="false" aria-label="<?= esc(I18n::t('admin.order.payout_set_iban')) ?>" placeholder="IBAN" required>
+        <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.order.payout_set_iban')) ?></button>
+    </form>
+    <?php endif;
 }
 
 /** The return list's note on a return whose refund awaits its payout (its "Refunded" is done, the payout is on the order page). */
@@ -64,6 +85,24 @@ function handleOrderRefundPayout(): void {
         setFlash($confirmed ? 'ok' : 'err', I18n::t($confirmed ? 'admin.order.msg.payout_confirmed' : 'admin.order.msg.payout_refused'));
     } catch (\Throwable $e) {
         Logger::phpLog("Refund payout error [{$orderId}]: " . $e->getMessage());
+        setFlash('err', I18n::t('admin.order.msg.refund_error'));
+    }
+    header("Location: admin.php?p=order&id={$orderId}");
+    exit;
+}
+
+/**
+ * POST ?p=order&id=N&action=refund_payout_iban — R68 (review round 27, M7b + L6): the admin enters the IBAN of a return's
+ * refund the customer gave another way (ManualRefundPayout::setIbanByAdmin(); it may be paid to at once).
+ */
+function handleOrderRefundPayoutIban(): void {
+    Security::adminRequire('orders.refund');
+    $orderId = Security::int($_GET['id'] ?? 0);
+    try {
+        $saved = ManualRefundPayout::setIbanByAdmin($orderId, Security::int($_POST['rma_id'] ?? 0), mb_substr(Security::str($_POST['refund_iban'] ?? ''), 0, 64), Security::adminUser());
+        setFlash($saved ? 'ok' : 'err', I18n::t($saved ? 'admin.order.msg.payout_iban_saved' : 'account.return_iban_invalid'));
+    } catch (\Throwable $e) {
+        Logger::phpLog("Refund payout IBAN error [{$orderId}]: " . $e->getMessage());
         setFlash('err', I18n::t('admin.order.msg.refund_error'));
     }
     header("Location: admin.php?p=order&id={$orderId}");

@@ -2336,6 +2336,72 @@ class BackupService
         }
     }
 
+    /**
+     * R68 (review round 27, high H2): when the newest backup of the configured storage was made (Unix time), without
+     * init(): the doctor asks on every dashboard. A .gz companion and a pre-restore snapshot do not count (as
+     * latestRestorePoint()). Null when the storage holds none.
+     */
+    public static function newestBackupTime(array $appCfg, string $rootDir): ?int
+    {
+        $storageRoot = (string)($appCfg['backup_storage_dir'] ?? dirname($rootDir) . '/bareboneseshop-private/backups');
+        $storageClass = (string)($appCfg['backup_storage_adapter'] ?? 'LocalBackupStorage');
+        if (!is_dir($storageRoot) || !class_exists($storageClass)) return null;
+        $storage = new $storageClass($storageRoot);
+        if (!$storage instanceof BackupStorage) return null;
+        $newest = null;
+        foreach ($storage->list() as $row) {
+            if (str_ends_with((string)($row['path'] ?? ''), '.files.tar') || self::isCompressedCopy($row)
+                || (string)($row['meta']['label'] ?? '') === self::SNAPSHOT_LABEL) continue;
+            $newest = max($newest ?? 0, self::rowTime($row));
+        }
+        return $newest;
+    }
+
+    /** A backup row's creation time (Unix): its microsecond stamp, else its metadata timestamp, else the file's mtime. */
+    public static function rowTime(array $row): int
+    {
+        $createdUs = (string)($row['meta']['created_us'] ?? '');
+        return ctype_digit($createdUs) ? intdiv((int)$createdUs, 1000000) : self::rowWhen($row)->getTimestamp();
+    }
+
+    /**
+     * R68 (review round 27, high H2): why a MySQL shop cannot make its backups here (null when it can, or on SQLite): the
+     * dump client (update_mysql_dump_binary, mysqldump or mariadb-dump) is missing, or PHP may not start programs.
+     * Hosting without a shell often has neither: the doctor fails with this instead of passing on the configuration alone.
+     */
+    public static function mysqlDumpProblem(array $appCfg, ?string $path = null): ?string
+    {
+        if (strtolower((string)($appCfg['db_driver'] ?? 'sqlite')) !== 'mysql') return null;
+        if (!function_exists('proc_open')) return 'PHP may not start programs on this hosting (proc_open is disabled), so the shop cannot run the MySQL dump client';
+        // proc_open() finds a bare name on PATH, or on the system default path when the web server runs PHP without one.
+        $path ??= (string)getenv('PATH') ?: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+        $binary = self::mysqlBinary((string)($appCfg['update_mysql_dump_binary'] ?? 'mysqldump'), 'mysqldump', 'mariadb-dump', $path);
+        $suffix = DIRECTORY_SEPARATOR === '\\' && !str_ends_with(strtolower($binary), '.exe') ? '.exe' : '';
+        if (str_contains($binary, '/') || str_contains($binary, '\\')) {
+            return is_file($binary) && is_executable($binary) ? null : "The MySQL dump client {$binary} (update_mysql_dump_binary) is not an executable file";
+        }
+        foreach (explode(PATH_SEPARATOR, $path) as $dir) {
+            if ($dir !== '' && is_file($dir . '/' . $binary . $suffix) && is_executable($dir . '/' . $binary . $suffix)) return null;
+        }
+        return "The MySQL dump client ({$binary}" . ($binary === 'mysqldump' ? ' or mariadb-dump' : '') . ') is not installed on this server (not found on the PATH of PHP)';
+    }
+
+    /** R68: another process is making or restoring a backup right now (it holds the backup lock). */
+    public static function busy(): bool
+    {
+        $lockPath = self::lockPath();
+        if (!is_file($lockPath)) return false;
+        $handle = @fopen($lockPath, 'c');
+        if ($handle === false) return false;
+        try {
+            if (!flock($handle, LOCK_EX | LOCK_NB)) return true;
+            flock($handle, LOCK_UN);
+            return false;
+        } finally {
+            fclose($handle);
+        }
+    }
+
     /** The newest backup to restore: never a .gz companion and never a pre-restore snapshot (a copy of a past live). */
     public static function latestRestorePoint(): ?array
     {
@@ -2552,11 +2618,16 @@ class BackupService
 
     // ---------- locking ----------
 
-    private static function acquireLock()
+    private static function lockPath(): string
     {
-        $lockPath = self::$storage instanceof LocalBackupStorage
+        return self::$storage instanceof LocalBackupStorage
             ? self::$storage->root() . DIRECTORY_SEPARATOR . '.backup.lock'
             : sys_get_temp_dir() . DIRECTORY_SEPARATOR . '.bbe-backup-' . hash('sha256', (string)self::$rootDir) . '.lock';
+    }
+
+    private static function acquireLock()
+    {
+        $lockPath = self::lockPath();
 
         $dir = dirname($lockPath);
         if (!is_dir($dir)) @mkdir($dir, 0775, true);

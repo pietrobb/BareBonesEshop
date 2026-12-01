@@ -18,6 +18,10 @@ final class AppConfig
 
     public static function path(string $root): string
     {
+        // R68 (review round 27, medium M2): cli/staging-erasures.php --config=, started by the live shop's staging
+        // maintenance, runs live's code on a staging copy's database through the copy's config as live recorded it.
+        // Only that script defines the constant, after checking the file (command line only).
+        if (defined('BBE_STAGING_CONFIG_FILE') && in_array(PHP_SAPI, ['cli', 'phpdbg'], true)) return (string)constant('BBE_STAGING_CONFIG_FILE');
         $dir = self::suiteDataDir($root);
         if ($dir !== null && is_file($dir . '/' . self::SUITE_FILE)) return $dir . '/' . self::SUITE_FILE;
         return $root . '/config.php';
@@ -70,6 +74,9 @@ final class AppConfig
         if (isset($config['provider_defaults']) && is_array($config['provider_defaults'])) {
             $config['provider_defaults']['mail'] = $example['provider_defaults']['mail'] ?? 'log';
         }
+        // R68 (review round 27, high H2): the suite's worker runs make no daily backup of the suite database and apply no
+        // GDPR retention to the fixtures (scenarios of the old orders they need); ScheduledMaintenance's tests call it directly.
+        $config['operations'] = ['scheduled_backup' => false, 'scheduled_gdpr_retention' => false] + (array)($config['operations'] ?? []);
         return $config;
     }
 

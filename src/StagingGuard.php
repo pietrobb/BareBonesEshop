@@ -58,7 +58,8 @@ final class StagingGuard
         // password's hash can sign, and checks of the password are limited per address. Was: bcrypt on every request,
         // as many guesses as a client cared to send.
         if (self::passValid($settings, (string)($_COOKIE[self::PASS_COOKIE] ?? ''))) return;
-        if (!Security::rateLimit('staging_basic', self::ATTEMPTS, self::ATTEMPT_WINDOW)) {
+        $attempt = self::attempt($settings, $_SERVER);
+        if ($attempt === 'limited') {
             if (!headers_sent()) {
                 http_response_code(429);
                 header('Retry-After: ' . self::ATTEMPT_WINDOW);
@@ -68,7 +69,7 @@ final class StagingGuard
             echo "Staging: too many password attempts, try again later.\n";
             exit;
         }
-        if (self::allows($settings, $_SERVER)) {
+        if ($attempt === 'ok') {
             if (!headers_sent()) {
                 $path = rtrim((string)parse_url((string)(Security::config()['app_url'] ?? ''), PHP_URL_PATH), '/') . '/';
                 setcookie(self::PASS_COOKIE, self::pass($settings, time() + self::PASS_SECONDS), ['expires' => 0, 'path' => $path, 'httponly' => true,
@@ -112,6 +113,22 @@ final class StagingGuard
     public static function ownsBasicAuth(): bool
     {
         return self::active();
+    }
+
+    /**
+     * One check of the request's Basic credentials: 'none' (none sent), 'ok', 'wrong' or 'limited' (too many wrong ones
+     * from this address: not checked). R68 (review round 27, low L2): only a wrong password counts against the limit; a
+     * right one gives its slot back (was: every check counted, so a team behind one address, or a client without the pass
+     * cookie, was locked out by its own successful logins). The slot is taken before bcrypt runs, atomically.
+     */
+    public static function attempt(array $settings, array $server): string
+    {
+        if (self::credentials($server)[0] === null) return 'none';
+        $hit = Security::rateLimitReserve('staging_basic', self::ATTEMPTS, self::ATTEMPT_WINDOW);
+        if ($hit === null) return 'limited';
+        if (!self::allows($settings, $server)) return 'wrong';
+        Security::rateLimitRelease($hit);
+        return 'ok';
     }
 
     /** Whether the request's Basic credentials ($_SERVER) match the staging user and password. */

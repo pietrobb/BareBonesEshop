@@ -10,6 +10,7 @@ require_once __DIR__ . '/Storefront/CatalogPages.php';
 require_once __DIR__ . '/Storefront/ProductStatusPages.php';
 require_once __DIR__ . '/Storefront/CheckoutPages.php';
 require_once __DIR__ . '/Storefront/WithdrawalPages.php';
+require_once __DIR__ . '/Storefront/RefundAccountPages.php'; // R68: the e-mailed refund IBAN link
 require_once __DIR__ . '/Storefront/ComplaintPages.php';
 require_once __DIR__ . '/Storefront/PaymentLinkPages.php';
 require_once __DIR__ . '/Storefront/GuestPages.php';
@@ -151,6 +152,11 @@ switch ($page) {
     case 'withdrawal':
         $title = Template::pageTitle($t('withdrawal.title'));
         $content = renderWithdrawal();
+        break;
+
+    case 'refund-account': // R68: the e-mailed link to give or confirm the refund's IBAN
+        $title = Template::pageTitle($t('refund_account.title'));
+        $content = renderRefundAccount();
         break;
 
     case 'complaint':

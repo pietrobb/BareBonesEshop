@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="es"><body style="font-family:Arial,sans-serif;color:#111">
+<!-- R68 the link to give or confirm the IBAN of a return's refund (an order paid back by hand). -->
+<h2>Cuenta para su reembolso</h2>
+<p>Hola, {{customer_name}}:</p>
+<p>hemos abierto la devolución <strong>{{rma_number}}</strong> del pedido <strong>{{order_number}}</strong>. Le reembolsaremos por transferencia bancaria.</p>
+{{#if has_iban}}<p>En el formulario de desistimiento indicó la cuenta <strong>{{iban_masked}}</strong>. Para protegerle de usos indebidos, confírmela antes del pago (o indique otra):</p>{{else}}<p>Aún no conocemos la cuenta a la que enviarle el dinero. Indíquela, por favor:</p>{{/if}}
+<p><a href="{{iban_url}}">Indicar o confirmar la cuenta</a></p>
+<p>Si no ha solicitado ningún reembolso, ignore este correo y avísenos.</p>
+<p>Vendedor: {{seller_name}} {{#if seller_email}}— {{seller_email}}{{/if}}</p>
+</body></html>

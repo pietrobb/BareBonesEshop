@@ -11,8 +11,12 @@ declare(strict_types=1);
 final class Env
 {
     private const OUTBOUND = '/^(?:PAY_|STRIPE_|SHIP_|SMTP_|SES_|MAIL_|ERP_|TELEGRAM_)/';
-    /** Not credentials: a mock switch and a local data directory (MAIL_FROM/MAIL_REPLY_TO only name the sender). */
-    private const KEPT = ['SHIP_MOCK_LABELS', 'SHIP_PACKETA_POINTS_DIR', 'MAIL_FROM', 'MAIL_REPLY_TO'];
+    /**
+     * Not credentials: a mock switch (MAIL_FROM/MAIL_REPLY_TO only name the sender). R68 (review round 27, high H1):
+     * SHIP_PACKETA_POINTS_DIR is no longer kept: it is live's directory, and the copy wrote its branch-*.json and
+     * carriers-home.json there; unset on the copy, Packeta keeps them in the copy's private cache directory.
+     */
+    private const KEPT = ['SHIP_MOCK_LABELS', 'MAIL_FROM', 'MAIL_REPLY_TO'];
     private static ?bool $staging = null;
 
     /** getenv($name) ($_ENV first, as the carrier adapters read it), false on a staging copy for an outbound one. */

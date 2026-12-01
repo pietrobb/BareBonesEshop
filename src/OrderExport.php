@@ -75,7 +75,8 @@ final class OrderExport {
         return CsvExport::stream($out, $stmt, self::COLUMNS, static function (array $order) use ($zone): array {
             $address = json_decode((string)($order['shipping_addr'] ?? ''), true);
             $address = is_array($address) ? $address : [];
-            $money = static fn(string $key): string => Import::formatCents((int)($order[$key] ?? 0));
+            // R68 (review round 27, low): a decimal comma, and the ZIP codes and phone numbers kept as text for Excel.
+            $money = static fn(string $key): string => CsvExport::money((int)($order[$key] ?? 0));
             $utc = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', substr((string)$order['created_at'], 0, 19), new DateTimeZone('UTC'));
             $created = $utc ? $utc->setTimezone($zone)->format('Y-m-d H:i:s') : (string)$order['created_at'];
             $row = [
@@ -90,18 +91,18 @@ final class OrderExport {
             $breakdown = $order['invoice_vat_breakdown'] !== null ? json_decode((string)$order['invoice_vat_breakdown'], true) : ($snapshot['breakdown'] ?? null);
             $row[] = (string)($order['invoice_number'] ?? '');
             $row[] = self::vatBreakdownCell(is_array($breakdown) ? $breakdown : []);
-            return array_map(static fn($cell): string => Security::csvCell(is_scalar($cell) ? (string)$cell : ''), $row);
+            return array_map([CsvExport::class, 'cell'], $row);
         }, 'orders');
     }
 
-    /** "23%: net 8.13, VAT 1.87; 10% AT: net …" — a breakdown group supplied in another country (OSS) names it. */
+    /** "23%: net 8,13 / VAT 1,87; 10% AT: net …" — a breakdown group supplied in another country (OSS) names it. */
     private static function vatBreakdownCell(array $rates): string {
         $parts = [];
         foreach ($rates as $key => $info) {
             if (!is_array($info)) continue;
             $country = strtoupper(trim((string)($info['country'] ?? '')));
-            $parts[] = explode(' ', (string)$key)[0] . '%' . ($country !== '' ? ' ' . $country : '') . ': net ' . Import::formatCents((int)($info['net'] ?? 0))
-                . ', VAT ' . Import::formatCents((int)($info['vat'] ?? 0));
+            $parts[] = explode(' ', (string)$key)[0] . '%' . ($country !== '' ? ' ' . $country : '') . ': net ' . CsvExport::money((int)($info['net'] ?? 0))
+                . ' / VAT ' . CsvExport::money((int)($info['vat'] ?? 0));
         }
         return implode('; ', $parts);
     }

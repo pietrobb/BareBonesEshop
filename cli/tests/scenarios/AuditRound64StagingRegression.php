@@ -201,5 +201,7 @@ if ((Security::config()['db_driver'] ?? '') === 'sqlite' && PHP_OS_FAMILY !== 'W
     } finally {
         proc_terminate($r64gServer);
         proc_close($r64gServer);
+        // R68: the suite's own record of this copy goes too (later worker runs would maintain it).
+        if (class_exists('StagingRegistry')) foreach (glob(StagingRegistry::dir((string)Security::config()['private_runtime_dir']) . '/' . StagingRegistry::id($r64gAppPlan['target']) . '.*') ?: [] as $r64gFile) @unlink($r64gFile);
     }
 }

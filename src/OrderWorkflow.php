@@ -348,7 +348,7 @@ class OrderWorkflow {
     private static function handleReturn(array $order): array {
         Orders::restoreStock($order['id'], 'return');
         // R15 high 4: a refused cash-on-delivery parcel came back unpaid: its invoice gets a cancellation credit note.
-        return array_merge([['closure_credit_note', ['order_id' => $order['id']], 3]], self::withdrawnReturnJob($order));
+        return array_merge([['closure_credit_note', ['order_id' => $order['id']], 3]], self::withdrawnReturnJob(array_merge($order, ['status' => 'returned'])));
     }
 
     /**
@@ -356,7 +356,11 @@ class OrderWorkflow {
      * the return of the withdrawn lines carrying the IBAN is opened after commit (Withdrawal::openWithdrawnReturn()).
      */
     private static function withdrawnReturnJob(array $order): array {
-        return ManualRefundPayout::paidBackByHand($order) && Withdrawal::pendingRefundIban((int)$order['id']) !== ''
+        // R68 (review round 27, medium M7b): also a statement without an IBAN (cash on delivery withdrawn from on its way):
+        // its return opens and the customer is asked for the IBAN by e-mail. Was: no IBAN, no job, no return.
+        // A refused parcel nobody paid for (cash on delivery) owes nothing back: no return, no e-mail asking for an IBAN.
+        $unpaidBack = ($order['status'] ?? '') === 'returned' && !in_array((string)($order['payment_status'] ?? ''), ['paid', 'partially_refunded'], true);
+        return ManualRefundPayout::paidBackByHand($order) && !$unpaidBack && Withdrawal::awaitsReturn((int)$order['id'])
             ? [[Withdrawal::RETURN_JOB, ['order_id' => (int)$order['id']], 4]] : [];
     }
 

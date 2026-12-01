@@ -9,10 +9,12 @@ require_once __DIR__ . '/cli-only.php';
  * Usage:
  *   STAGING_PASSWORD=... php cli/staging-clone.php --target=/srv/www/shop/test --url=https://shop.example/test
  *       [--private-dir=/srv/shop-private-staging] [--mysql-database=shop_staging] [--retention-days=30] [--refresh] [--dry-run]
- *   php cli/staging-clone.php --maintain --target=/srv/www/shop/test     (daily, from the live shop's cron)
+ *   php cli/staging-clone.php --maintain [--target=/srv/www/shop/test]   (daily: the worker's cleanup job does it; cron without a worker)
  * STAGING_PASSWORD (at least 12 characters) protects every page (user "staging"); a refresh keeps the old one if unset.
  * R66: the copy holds live's customers for --retention-days (at most 30) after each clone/refresh; --maintain applies
  * live's GDPR erasures to it and deletes its personal data once that has passed.
+ * R68: the live shop records each copy in its private staging-copies/ directory and maintains it by that record alone
+ * (never by the copy's own files); --maintain without --target maintains every recorded copy.
  * Exit: 0 done (or the dry run's plan), 1 the copy failed, 2 usage/configuration error.
  */
 require_once __DIR__ . '/../src/autoload.php';
@@ -24,7 +26,19 @@ try {
     if (isset($live['staging'])) throw new InvalidArgumentException('This shop is itself a staging copy: run the clone in the live shop');
     if (array_key_exists('maintain', $options)) {
         try {
-            foreach (StagingClone::maintain($root, (string)($options['target'] ?? ''), (array)$live, Db::get()) as $line) echo "{$line}\n";
+            // R68 (review round 27, medium M3): without --target every copy the live shop recorded (as its cleanup job does).
+            if ((string)($options['target'] ?? '') === '') {
+                $failed = false;
+                foreach (StagingClone::maintainAll($root, (array)$live, Db::get()) as $target => $result) {
+                    foreach ($result['lines'] as $line) echo "{$target}: {$line}\n";
+                    if ($result['error'] !== '') {
+                        fwrite(STDERR, "{$target}: Staging maintenance FAILED: {$result['error']}\n");
+                        $failed = true;
+                    }
+                }
+                exit($failed ? 1 : 0);
+            }
+            foreach (StagingClone::maintain($root, (string)$options['target'], (array)$live, Db::get()) as $line) echo "{$line}\n";
         } catch (RuntimeException $e) {
             Logger::exception('staging.maintain_failed', $e);
             fwrite(STDERR, "Staging maintenance FAILED: {$e->getMessage()}\n");
