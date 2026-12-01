@@ -9,7 +9,7 @@
  * store's shipping_rates rows of carrier "packeta_home" (Packeta's built-in tiers as a fallback). No pick-up point is
  * chosen. A country is served only with a carrier for it, within the carrier's maximum weight and, for cash on delivery,
  * by a carrier that takes it (the stored carrier list, syncCarriers()). The label is the carrier's own label
- * (packetCourierNumber + packetCourierLabelPdf, A6) as Packeta asks for home delivery; a carrier without API labels
+ * (packetCourierNumberV2 + packetCourierLabelPdf, A6) as Packeta asks for home delivery; a carrier without API labels
  * gets Packeta's label. Every home-delivery carrier requires the recipient's phone (requiresPhone in the carrier list).
  */
 class PacketaHomeShipping extends PacketaShipping
@@ -59,21 +59,64 @@ class PacketaHomeShipping extends PacketaShipping
      */
     private const DESTINATION_PHONE = ['HU' => '36'];
 
+    /** Longest street (without the house number), house number, city, name and surname a home-delivery packet takes (docs: PacketAttributes). */
+    public const MAX_STREET = 32;
+    public const MAX_HOUSE_NUMBER = 16;
+    public const MAX_CITY = 32;
+    public const MAX_NAME = 32;
+
     /**
-     * Checkout refusal (i18n key) for this delivery: every home-delivery carrier needs the recipient's phone; where the
-     * carrier takes only a local number, an international one must have the destination's calling code (a number
-     * without one is read as local by Packeta).
+     * R68 (review round 27, medium 3): what may follow the house number in a Slovak, Czech, Polish, Hungarian or Austrian
+     * address line without being part of it: the flat, door, entrance or floor ("byt 4", "č. b. 4", "č.d. 12" = door,
+     * "m. 4", "lok. 2", "3. em. 4", "Top 5", "vchod B", "3. poschodie", "apt 2").
      */
-    public function checkoutError(string $country, string $phone): ?string
+    private const UNIT_MARKERS = '(?:byt|č\.\s*b\.|čb\.|č\.\s*d(?:v)?\.|č\.\s*dverí|dvere|vchod|poschodie|posch\.|podlažie|podlaží|patro|apt\.?|apartment|flat|unit|suite'
+        . '|m\.|lok\.|lokal|mieszkanie|em\.|emelet|ajtó|fsz\.?|top|stiege|stg\.|tür|whg\.?|wohnung)';
+
+    /**
+     * Checkout refusal (i18n key) for this delivery: the recipient's phone where the carrier requires it (every
+     * home-delivery carrier does; requiresPhone in the stored carrier list), 6 to 15 digits, and where the carrier takes
+     * only a local number, an international one must have the destination's calling code (a number without one is read
+     * as local by Packeta). R68 (review round 27, medium 2/3): then the address ($address: street, city, name) within
+     * Packeta's limits (street 32 characters without the house number, house number 16, city 32, name and surname 32
+     * each), with a house number where the carrier needs it apart (separateHouseNumber). Was: cut at 64 characters on the
+     * label, or refused by Packeta only when the merchant created it.
+     */
+    public function checkoutError(string $country, string $phone, array $address = []): ?string
     {
+        $carrier = $this->homeCarrierList()[PacketaSettings::homeCarrier($country)] ?? null;
         $digits = (string)preg_replace('/\D/', '', $phone);
-        if (strlen($digits) < 6) return 'checkout.error.phone_required_home';
+        $national = str_starts_with($digits, '00') ? substr($digits, 2) : $digits;
+        if ($digits === '' && $carrier !== null && ($carrier['requires_phone'] ?? true) === false) return self::addressError($carrier, $address);
+        if (strlen($national) < 6) return 'checkout.error.phone_required_home';
+        if (strlen($national) > 15) return 'checkout.error.phone_invalid_home';
         $code = self::DESTINATION_PHONE[strtoupper($country)] ?? null;
         $international = str_starts_with(trim($phone), '+') || str_starts_with($digits, '00');
-        if ($code !== null && $international && !str_starts_with(ltrim(str_starts_with($digits, '00') ? substr($digits, 2) : $digits, '0'), $code)) {
+        if ($code !== null && $international && !str_starts_with(ltrim($national, '0'), $code)) {
             return 'checkout.error.phone_country_home';
         }
+        return self::addressError($carrier, $address);
+    }
+
+    /** The address check of checkoutError(): an i18n key, or null. Without the carrier list the house number is optional. */
+    private static function addressError(?array $carrier, array $address): ?string
+    {
+        if (!isset($address['street']) && !isset($address['city']) && !isset($address['name'])) return null;
+        [$street, $houseNumber] = self::splitStreet((string)($address['street'] ?? ''));
+        if ($street !== '' && $houseNumber === '' && !empty($carrier['separate_house_number'])) return 'checkout.error.house_number_home';
+        if (mb_strlen($street) > self::MAX_STREET || mb_strlen($houseNumber) > self::MAX_HOUSE_NUMBER) return 'checkout.error.street_too_long_home';
+        if (mb_strlen(trim((string)($address['city'] ?? ''))) > self::MAX_CITY) return 'checkout.error.city_too_long_home';
+        $name = trim((string)($address['name'] ?? ''));
+        if ($name !== '' && self::nameTooLong($name)) return 'checkout.error.name_too_long_home';
         return null;
+    }
+
+    /** The name or the surname (the last word) is longer than Packeta takes, after its characters are cleaned. */
+    private static function nameTooLong(string $fullName): bool
+    {
+        $words = explode(' ', self::packetText($fullName, 400));
+        $surname = (string)array_pop($words);
+        return mb_strlen($surname) > self::MAX_NAME || mb_strlen(implode(' ', $words)) > self::MAX_NAME;
     }
 
     public function pickupPointRequired(): bool
@@ -113,25 +156,49 @@ class PacketaHomeShipping extends PacketaShipping
 
     /**
      * The home-delivery packet: the recipient and parcel as for a pick-up point, addressId = the destination country's
-     * home-delivery carrier, then the delivery address. The house number is sent apart when the street ends in one
-     * (some carriers require it, separateHouseNumber).
+     * home-delivery carrier, then the delivery address: street, the house number apart (parseStreet()), city and postal
+     * code; a flat or floor written after the house number goes to the note. R68 (review round 27, medium 2/3): an
+     * address beyond Packeta's limits, a carrier needing the house number apart without one, or a recipient without the
+     * e-mail or phone the carrier requires is refused with what to correct (PacketaApiException, shown in the admin) —
+     * was: street and city cut at 64 characters (Packeta takes 32) and a wrong house number for "Hlavná 1, byt 4".
      * @return array<string, string>
      */
     public function packetAttributes(array $order): array
     {
         $address = self::shippingAddress($order);
         $country = strtoupper(trim((string)($address['country'] ?? '')));
-        $carrier = PacketaSettings::homeCarrier($country);
-        if ($carrier === '') throw new \RuntimeException("Packeta home delivery has no carrier for {$country} (Admin → Shipping → Packeta)");
-        if (self::recipientPhone($order) === '') throw new \RuntimeException('Packeta home delivery needs the recipient\'s phone number (every home-delivery carrier requires it)');
-        [$street, $houseNumber] = self::splitStreet(trim((string)($address['street'] ?? '')));
+        $carrierId = PacketaSettings::homeCarrier($country);
+        if ($carrierId === '') throw new \RuntimeException("Packeta home delivery has no carrier for {$country} (Admin → Shipping → Packeta)");
+        $carrier = $this->homeCarrierList()[$carrierId] ?? null;
+        [$street, $houseNumber, $unit] = self::parseStreet(trim((string)($address['street'] ?? '')));
         $city = trim((string)($address['city'] ?? ''));
         $zip = trim((string)($address['zip'] ?? ''));
         if ($street === '' || $city === '' || $zip === '') throw new \RuntimeException('Packeta home delivery needs the street, city and postal code of the delivery address');
-        return $this->recipientAttributes($order, $carrier, [
-            'street' => mb_substr($street, 0, 64),
-            'houseNumber' => $houseNumber !== '' ? mb_substr($houseNumber, 0, 16) : null,
-            'city' => mb_substr($city, 0, 64),
+        $faults = [];
+        if (self::recipientPhone($order) === '' && ($carrier['requires_phone'] ?? true) !== false) {
+            $faults[] = ['name' => 'phone', 'message' => 'the carrier requires the recipient\'s phone number (6 to 15 digits); the order has none'];
+        }
+        if (!empty($carrier['requires_email']) && !filter_var(trim((string)($order['customer_email'] ?? '')), FILTER_VALIDATE_EMAIL)) {
+            $faults[] = ['name' => 'email', 'message' => 'the carrier requires the recipient\'s e-mail; the order has none'];
+        }
+        if ($houseNumber === '' && !empty($carrier['separate_house_number'])) {
+            $faults[] = ['name' => 'houseNumber', 'message' => "the carrier needs the house number apart and \"{$street}\" has none"];
+        }
+        if (mb_strlen($street) > self::MAX_STREET) $faults[] = ['name' => 'street', 'message' => "\"{$street}\" has " . mb_strlen($street) . ' characters, at most ' . self::MAX_STREET . ' (without the house number)'];
+        if (mb_strlen($houseNumber) > self::MAX_HOUSE_NUMBER) $faults[] = ['name' => 'houseNumber', 'message' => "\"{$houseNumber}\" has more than " . self::MAX_HOUSE_NUMBER . ' characters'];
+        if (mb_strlen($city) > self::MAX_CITY) $faults[] = ['name' => 'city', 'message' => "\"{$city}\" has " . mb_strlen($city) . ' characters, at most ' . self::MAX_CITY];
+        $name = trim((string)($address['name'] ?? '')) ?: (string)($order['customer_name'] ?? '');
+        if (self::nameTooLong($name)) $faults[] = ['name' => 'name', 'message' => 'the name and the surname take at most ' . self::MAX_NAME . ' characters each'];
+        if ($faults !== []) {
+            throw new PacketaApiException('AddressInvalid', PacketaApiException::readable('AddressInvalid',
+                'Packeta home delivery cannot take the order\'s delivery address as it is (nothing was sent to Packeta); agree a shorter form with the customer and book the parcel in the Packeta client portal', $faults), $faults);
+        }
+        $note = trim((string)preg_replace('/[";]+/', ' ', $unit));
+        return $this->recipientAttributes($order, $carrierId, [
+            'note' => $note !== '' ? mb_substr($note, 0, 128) : null,
+            'street' => $street,
+            'houseNumber' => $houseNumber !== '' ? $houseNumber : null,
+            'city' => $city,
             // Digits only lose their spaces ("811 01" → "81101"); "SW1A 1AA" or "00-950" stay as written.
             'zip' => preg_match('/^[\d\s]+$/', $zip) ? (string)preg_replace('/\s+/', '', $zip) : $zip,
         ]);
@@ -144,33 +211,64 @@ class PacketaHomeShipping extends PacketaShipping
      */
     public static function splitStreet(string $street): array
     {
-        $street = trim((string)preg_replace('/\s+/u', ' ', $street));
-        if (preg_match('/^(.*\D)\s*,?\s+(\d[\p{L}\p{N}\/\-]*)$/u', $street, $m) && trim($m[1], " ,") !== '') return [trim($m[1], " ,"), $m[2]];
-        return [$street, ''];
+        [$name, $number] = self::parseStreet($street);
+        return [$name, $number];
     }
 
     /**
-     * The carrier's own label (packetCourierNumber, then packetCourierLabelPdf); Packeta's label for a carrier without
-     * API labels (apiAllowed false in the carrier list), which Packeta relabels at no charge.
+     * R68 (review round 27, medium 3): street, house number and what follows it (flat, door, floor) of one address line.
+     * The house number is the first number after the street name that ends the line or is followed by a comma, another
+     * number or a flat/floor marker (UNIT_MARKERS): "Bratislavská 1, byt 4" → ["Bratislavská", "1", "byt 4"],
+     * "Mierová 75, č.d. 12" → ["Mierová", "75", "č.d. 12"], "Dolná 5 / 7" → ["Dolná", "5/7", ""], "Ul. 17. listopadu
+     * 1234/5" → ["Ul. 17. listopadu", "1234/5", ""], "Lhota č.p. 12" → ["Lhota", "12", ""], "Fő u. 12. 3/4" →
+     * ["Fő u.", "12", "3/4"]. Was: the last number of the line ("Bratislavská 1, byt 4" → house number 4).
+     * @return array{0: string, 1: string, 2: string}
      */
-    protected function packetLabel(PacketaApi $api, string $packetId): string
+    public static function parseStreet(string $line): array
     {
-        $carrier = $this->homeCarrierList()[$this->labelCarrierId ?? ''] ?? null;
-        if ($carrier !== null && empty($carrier['carrier_label'])) return parent::packetLabel($api, $packetId);
-        return $api->packetCourierLabelPdf($packetId, $api->packetCourierNumber($packetId));
+        $line = trim((string)preg_replace('/\s+/u', ' ', $line), " ,");
+        $line = (string)preg_replace('~(\d\p{L}?)\s*/\s*(?=\d)~u', '$1/', $line);
+        // "č.p. 12", "čp. 12", "č. or. 5", "súp. č. 12", "č. 12": the word "number" before the house number.
+        $line = trim((string)preg_replace('/(?<=[\s,]|^)(?:č\.\s*p\.|čp\.|č\.\s*or\.|súp\.\s*č\.|č\.)\s*(?=\d)/iu', '', $line));
+        $pattern = '~(?<=^|[\s,])(\d+(?:\s?[A-Za-z](?![\p{L}.]))?(?:/(?:\d+\p{L}?|\p{L}(?!\p{L})))*)\.?(?=$|[\s,;()\-–])~u';
+        if (preg_match_all($pattern, $line, $matches, PREG_OFFSET_CAPTURE | PREG_SET_ORDER)) {
+            foreach ($matches as $match) {
+                $offset = (int)$match[0][1];
+                $street = trim(substr($line, 0, $offset), " ,");
+                $rest = trim(substr($line, $offset + strlen($match[0][0])));
+                if (!preg_match('/\p{L}/u', $street)) continue; // "29. augusta 5": a number of the street's name
+                if ($rest !== '' && !preg_match('/^(?:[,;(\-–]|\d|' . self::UNIT_MARKERS . '(?![\p{L}]))/iu', $rest)) continue; // "17. listopadu 1234"
+                return [$street, str_replace(' ', '', $match[1][0]), trim($rest, " ,;-–")];
+            }
+        }
+        return [$line, '', ''];
     }
 
-    /** The carrier of the packet being labelled (generateLabel()), for packetLabel(). */
-    private ?string $labelCarrierId = null;
-
-    public function generateLabel(array $order): array
+    /**
+     * The carrier's own label ("courier"), or Packeta's label ("packeta") for a carrier without API labels (apiAllowed false
+     * in the carrier list), which Packeta relabels at no charge. R68 (review round 27, low): decided from the order's
+     * destination and stored with the label, so a reprint fetches the same kind (was: a reprint always asked for the
+     * carrier's label).
+     */
+    public function labelKind(array $order): string
     {
-        $address = self::shippingAddress($order);
-        $this->labelCarrierId = PacketaSettings::homeCarrier((string)($address['country'] ?? ''));
-        try {
-            return parent::generateLabel($order);
-        } finally {
-            $this->labelCarrierId = null;
+        $carrier = $this->homeCarrierList()[PacketaSettings::homeCarrier((string)(self::shippingAddress($order)['country'] ?? ''))] ?? null;
+        return $carrier !== null && empty($carrier['carrier_label']) ? 'packeta' : 'courier';
+    }
+
+    /**
+     * The label of a home-delivery packet by its stored kind: the carrier's own (its courier number, then
+     * packetCourierLabelPdf) or Packeta's. The courier number and the carrier's tracking number fetched for it are added
+     * to $label (stored with the label, PacketaApi::courierNumber()).
+     */
+    protected function packetLabel(PacketaApi $api, string $packetId, array &$label = []): string
+    {
+        if (($label['label_kind'] ?? 'courier') === 'packeta') return parent::packetLabel($api, $packetId, $label);
+        if ((string)($label['courier_number'] ?? '') === '') {
+            $courier = $api->courierNumber($packetId);
+            $label['courier_number'] = $courier['courier_number'];
+            if ($courier['tracking_number'] !== '') $label['courier_tracking'] = $courier['tracking_number'];
         }
+        return $api->packetCourierLabelPdf($packetId, (string)$label['courier_number']);
     }
 }

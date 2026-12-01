@@ -140,10 +140,14 @@ final class PacketaSettings
      * Cash on delivery can go to this pick-up point. A Z-BOX (group "zbox" in the widget validate answer) takes it only
      * when switched on: whether a sender may send COD to a Z-BOX is a setting of the sender at Packeta, and a sender
      * without it gets "COD cannot be entered for this pick-up point due to your sender's settings" (live, 2026-11-30).
+     * R68 (review round 27, medium 4): a point whose kind the validate answer did not name ("unknown", or a group other
+     * than "zbox") takes no cash on delivery either; a point of the stored branch feed has no group and is a branch.
      */
     public static function codAllowedAt(array $point, ?array $config = null): bool
     {
-        return ($point['group'] ?? '') !== 'zbox' || !empty(self::raw($config)['cod_zbox']);
+        $group = (string)($point['group'] ?? '');
+        if ($group === 'zbox') return !empty(self::raw($config)['cod_zbox']);
+        return $group === '';
     }
 
     /**
@@ -184,6 +188,16 @@ final class PacketaSettings
         }
         return $on ? ['script' => [self::WIDGET_ORIGIN], 'frame' => [self::WIDGET_ORIGIN], 'connect' => [self::WIDGET_ORIGIN]]
             : ['script' => [], 'frame' => [], 'connect' => []];
+    }
+
+    /**
+     * R68 (review round 27, low): the Permissions-Policy geolocation allowlist (Security::headers()). While the widget is
+     * on, Packeta's frame may ask for the location ("find my location" on the map, docs: allow="geolocation"); the shop's
+     * own pages never may. Otherwise none.
+     */
+    public static function geolocationPolicy(): string
+    {
+        return self::cspSources()['frame'] === [] ? '()' : '("' . self::WIDGET_ORIGIN . '")';
     }
 
     /**

@@ -583,7 +583,10 @@ function apiPaymentMethods(): array {
     $methods = $digitalOnly && $amount === 0
         ? [freeDigitalPayment()]
         : PaymentService::availableMethods($country, $currency, $amount, $shippingMethod, $customerId > 0 ? $customerId : null);
-    if ($digitalOnly) {
+    // R68 (review round 27, low): a Z-BOX chosen in the Packeta widget (pickup_group, as the widget reported it) is offered no
+    // cash on delivery the sender cannot send there; the order checks the point itself again (ShippingService::pickupCodError()).
+    $zbox = !$digitalOnly && ($_GET['pickup_group'] ?? '') === 'zbox' && !PacketaSettings::codAllowedAt(['group' => 'zbox']);
+    if ($digitalOnly || $zbox) {
         $methods = array_values(array_filter($methods, static fn(array $method): bool => ($method['service_type'] ?? '') !== 'cod'));
     }
     $methods = CheckoutService::chargedFees($methods, $vat);
@@ -847,17 +850,16 @@ function checkoutExecute(array $input, ?array $runtimeConfig = null): array {
     if (!$digitalOnly) {
         // Point-delivery carriers: the chosen pick-up point must be on the carrier's list for this address.
         $pickupInput = $input['pickup_point'] ?? '';
-        // A point chosen in the carrier's widget (Packeta) is checked with the same weight; its label is only a fallback name.
-        $pickupLabel = $input['pickup_point_label'] ?? '';
-        $pickup = ShippingService::choosePickupPoint($selectedRate, $country, $deliveryZip, is_string($pickupInput) ? $pickupInput : '',
-            ['weight_g' => $totalWeight, 'label' => is_string($pickupLabel) ? mb_substr($pickupLabel, 0, 200) : '']);
+        // A point chosen in the carrier's widget (Packeta) is checked with the same weight. R68 (review round 27, low): the
+        // posted pickup_point_label is shopper text and never names the point.
+        $pickup = ShippingService::choosePickupPoint($selectedRate, $country, $deliveryZip, is_string($pickupInput) ? $pickupInput : '', ['weight_g' => $totalWeight]);
         if ($pickup['error'] !== null) return checkoutRefusal((string)$pickup['error']);
-        if ($pickup['point'] !== null && ($selectedRate['carrier'] ?? '') === 'packeta' && PaymentService::isCashOnDelivery($paymentMethod)
-            && !PacketaSettings::codAllowedAt($pickup['point'])) {
-            return checkoutRefusal('checkout.error.cod_zbox');
-        }
+        $codError = ShippingService::pickupCodError($selectedRate, $pickup['point'], PaymentService::isCashOnDelivery($paymentMethod));
+        if ($codError !== null) return checkoutRefusal($codError);
         if ($pickup['point'] !== null) $selectedRate['pickup_point'] = $pickup['point'];
-        $carrierError = ShippingService::checkoutError($selectedRate, $country, $phone);
+        // R68 (review round 27, medium 2): the carrier also checks the delivery address (Packeta home delivery's limits).
+        $carrierError = ShippingService::checkoutError($selectedRate, $country, $phone, ['street' => trim(Security::str($input['street'] ?? '')), 'city' => trim(Security::str($input['city'] ?? '')),
+            'name' => $name, 'email' => $email]);
         if ($carrierError !== null) return checkoutRefusal($carrierError);
     }
     // Free shipping waives the carriage, not the cash-on-delivery surcharge, which is billed as part of the COD fee.

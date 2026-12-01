@@ -246,13 +246,14 @@ class ShippingService
 
     /**
      * Why the carrier of $rate refuses this order at checkout (an i18n key), or null (optional checkoutError(): Packeta
-     * home delivery needs the recipient's phone).
+     * home delivery needs the recipient's phone). R68 (review round 27, medium 2): $address (street, city, name, email) is
+     * checked too: Packeta takes street and city of at most 32 characters.
      */
-    public static function checkoutError(array $rate, string $country, string $phone): ?string
+    public static function checkoutError(array $rate, string $country, string $phone, array $address = []): ?string
     {
         foreach (self::resolveAdapters() as $adapter) {
             if ($adapter->carrierId() !== (string)($rate['carrier'] ?? '')) continue;
-            return method_exists($adapter, 'checkoutError') ? $adapter->checkoutError(strtoupper(trim($country)), $phone) : null;
+            return method_exists($adapter, 'checkoutError') ? $adapter->checkoutError(strtoupper(trim($country)), $phone, $address) : null;
         }
         return null;
     }
@@ -481,21 +482,64 @@ class ShippingService
      */
     public static function labelDocument(int $orderId, int $labelId): ?array
     {
-        $stmt = Db::get()->prepare("SELECT id, carrier, awb, status, label_data FROM shipping_labels WHERE id = :id AND order_id = :order AND store_id = :store");
+        $kind = Db::hasColumn('shipping_labels', 'label_kind');
+        $stmt = Db::get()->prepare("SELECT id, carrier, awb, status, label_data" . ($kind ? ', label_kind, courier_number' : '') . "
+            FROM shipping_labels WHERE id = :id AND order_id = :order AND store_id = :store");
         $stmt->execute([':id' => $labelId, ':order' => $orderId, ':store' => StoreContext::current()->id()]);
         $label = $stmt->fetch(\PDO::FETCH_ASSOC);
         if (!$label || ($label['status'] ?? '') === 'cancelled') return null;
         $body = base64_decode((string)$label['label_data'], true);
         $adapter = $body === false || $body === '' ? self::findAdapter((string)$label['carrier']) : null;
         if ($adapter !== null && method_exists($adapter, 'labelPdf')) {
-            $body = (string)$adapter->labelPdf((string)$label['awb']);
-            Db::get()->prepare("UPDATE shipping_labels SET label_data = :data, updated_at = " . Db::now() . " WHERE id = :id")
-                ->execute([':data' => base64_encode($body), ':id' => $labelId]);
+            $order = Orders::byId($orderId) ?? [];
+            // R68 (review round 27, low): the label of the kind it was created as (a carrier's own or Packeta's label); a
+            // label from before the kind was stored gets the kind its destination's carrier gives now.
+            $stored = ['label_kind' => (string)($label['label_kind'] ?? '') ?: (method_exists($adapter, 'labelKind') ? (string)$adapter->labelKind($order) : ''),
+                'courier_number' => (string)($label['courier_number'] ?? '')];
+            /** @var array<string, string> $fetched the adapter adds what it fetched (courier_number, courier_tracking) */
+            $fetched = $stored;
+            $body = (string)$adapter->labelPdf((string)$label['awb'], $fetched);
+            if ($kind && ($fetched !== $stored || (string)($label['label_kind'] ?? '') === '')) {
+                Db::get()->prepare("UPDATE shipping_labels SET label_kind = :kind, courier_number = :courier, courier_tracking = COALESCE(:tracking, courier_tracking),
+                    updated_at = " . Db::now() . " WHERE id = :id")->execute([':kind' => $fetched['label_kind'] ?: null,
+                    ':courier' => ($fetched['courier_number'] ?? '') ?: null, ':tracking' => ($fetched['courier_tracking'] ?? '') ?: null, ':id' => $labelId]);
+            }
+            // R68 (review round 27, medium 1): the label of an order whose customer was erased (GdprService blanked its
+            // label_data: it repeats the name, address and phone) is printed but not stored again. Was: the next download
+            // stored Packeta's label, and with it the erased personal data, back on the order.
+            if (!self::orderErased($order)) {
+                Db::get()->prepare("UPDATE shipping_labels SET label_data = :data, updated_at = " . Db::now() . " WHERE id = :id")
+                    ->execute([':data' => base64_encode($body), ':id' => $labelId]);
+            }
         }
         if (!is_string($body) || $body === '') return null;
         $pdf = str_starts_with($body, '%PDF');
         $name = 'label-' . (preg_replace('/[^A-Za-z0-9_-]/', '', (string)$label['awb']) ?: (string)$labelId);
         return ['type' => $pdf ? 'application/pdf' : 'text/plain; charset=utf-8', 'filename' => $name . ($pdf ? '.pdf' : '.txt'), 'body' => $body];
+    }
+
+    /**
+     * R68 (review round 27, medium 1): the order's customer was erased (GdprService): the account is anonymized, or a guest
+     * erasure of the order's e-mail was recorded after the order was placed. An erasure that cannot be checked counts as
+     * one (the label is then only not stored).
+     */
+    public static function orderErased(array $order): bool
+    {
+        if ($order === []) return false;
+        try {
+            if (!empty($order['customer_id'])) {
+                $stmt = Db::get()->prepare("SELECT status FROM customers WHERE id = :id");
+                $stmt->execute([':id' => (int)$order['customer_id']]);
+                return $stmt->fetchColumn() === 'anonymized';
+            }
+            $email = trim((string)($order['customer_email'] ?? ''));
+            if ($email === '') return false;
+            $erasure = GdprService::guestErasure($email);
+            return $erasure !== null && (string)$erasure['erased_at'] >= (string)($order['created_at'] ?? '');
+        } catch (\Throwable $e) {
+            Logger::warning('shipping.erasure_check_failed', ['exception_type' => get_class($e), 'order_id' => (int)($order['id'] ?? 0)]);
+            return true;
+        }
     }
 
     /** Store the label the carrier created, and its tracking number on the order and the parcel. */
@@ -512,6 +556,14 @@ class ShippingService
             ':awb'        => $result['awb'],
             ':label_data' => $result['label_data'] ?? '',
         ] + ($perShipment ? [':shipment_id' => $shipmentId, ':cod_amount' => $order['cod_amount']] : []));
+        // R68 (review round 27, low): the kind of label (a carrier's own or Packeta's), the carrier's number and tracking
+        // number of the parcel, so a reprint fetches the same label (labelDocument()).
+        if (($result['label_kind'] ?? '') !== '' && Db::hasColumn('shipping_labels', 'label_kind')) {
+            $db->prepare("UPDATE shipping_labels SET label_kind = :kind, courier_number = :courier, courier_tracking = :tracking WHERE id = :id")->execute([
+                ':kind' => mb_substr((string)$result['label_kind'], 0, 20), ':courier' => mb_substr((string)($result['courier_number'] ?? ''), 0, 64) ?: null,
+                ':tracking' => mb_substr((string)($result['courier_tracking'] ?? ''), 0, 100) ?: null, ':id' => (int)$db->lastInsertId(),
+            ]);
+        }
 
         // Update order (and the parcel) with tracking info
         $db->prepare("
@@ -719,7 +771,12 @@ class ShippingService
     /**
      * Validate the posted pick-up point against the carrier's own list for this address. A point chosen in the carrier's
      * checkout widget that is not on the stored list is checked with the carrier (optional verifyPickupPoint(), Packeta);
-     * $context carries what that check needs (weight_g, the chosen point's label as shown).
+     * $context carries what that check needs (weight_g).
+     * R68 (review round 27, medium 5): $context['stored_point'] is the point the order already has (an admin edit of its
+     * lines, ManualOrder::editItems()): the same point is taken as it was checked when the order was placed, without
+     * asking the carrier again. That check is an HTTP call (10 s timeout) and the edit prices inside its stock transaction,
+     * holding the order and stock rows, the OSS lock and on SQLite the checkout lock: a checkout waited 4 s, on SQLite
+     * failed. As for labels (generateLabel(), T9), the carrier is never called with a transaction open.
      * @return array{point: ?array{id:string,name:string,address:string}, error: ?string} error is an i18n key
      */
     public static function choosePickupPoint(array $rate, string $country, string $postalCode, string $pointId, array $context = []): array
@@ -731,7 +788,10 @@ class ShippingService
         }
         // The list holds only the nearest points; a point the shopper found by searching is valid too.
         $found = $pointId !== '' ? self::pickupPointById($rate, $country, $pointId) : null;
+        $stored = is_array($context['stored_point'] ?? null) ? $context['stored_point'] : null;
+        if ($found === null && $pointId !== '' && $stored !== null && (string)($stored['id'] ?? '') === $pointId) $found = $stored;
         if ($found === null && $pointId !== '' && $options['widget'] && ($adapter = self::pickupAdapter($rate)) !== null && method_exists($adapter, 'verifyPickupPoint')) {
+            if (Db::get()->inTransaction()) throw new \LogicException('ShippingService::choosePickupPoint calls the carrier and must run outside a transaction');
             $verified = $adapter->verifyPickupPoint(strtoupper(trim($country)), $pointId, $context);
             $found = is_array($verified) && ($verified['id'] ?? '') === $pointId ? $verified : null;
         }
@@ -739,6 +799,17 @@ class ShippingService
         if ($pointId !== '' && ($options['points'] || $options['required'])) return ['point' => null, 'error' => 'pickup_point_invalid'];
         if ($options['required']) return ['point' => null, 'error' => $options['points'] || $options['widget'] ? 'pickup_point_required' : 'pickup_point_unavailable'];
         return ['point' => null, 'error' => null];
+    }
+
+    /**
+     * Why cash on delivery cannot go to the chosen Packeta point (an i18n key), or null: a Z-BOX takes it only when the
+     * sender may send it there (PacketaSettings::codAllowedAt()). R68 (review round 27, medium 4): a point whose kind the
+     * validate answer did not name is refused too, and manual orders are checked like checkout (was: checkout only).
+     */
+    public static function pickupCodError(array $rate, ?array $point, bool $cod): ?string
+    {
+        if (!$cod || $point === null || (string)($rate['carrier'] ?? '') !== 'packeta' || PacketaSettings::codAllowedAt($point)) return null;
+        return ($point['group'] ?? '') === 'zbox' ? 'checkout.error.cod_zbox' : 'checkout.error.cod_point_unknown';
     }
 
     /**

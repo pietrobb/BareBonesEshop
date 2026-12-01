@@ -245,15 +245,30 @@ class PacketaShipping implements ShippingLifecycleAdapter
         };
     }
 
-    /** The label PDF of a packet created earlier (the download fetches it when the first fetch failed). */
-    public function labelPdf(string $awb): string
+    /**
+     * The label PDF of a packet created earlier (the download fetches it when the first fetch failed). $label is the stored
+     * label (label_kind, courier_number; ShippingService::labelDocument()).
+     */
+    public function labelPdf(string $awb, array &$label = []): string
     {
         if (!PacketaSettings::configured()) throw new \RuntimeException('Packeta API is not connected');
-        return $this->packetLabel($this->api(), $awb);
+        return $this->packetLabel($this->api(), $awb, $label);
     }
 
-    /** The label PDF of a packet: Packeta's own label of a pick-up point packet, in the configured format. */
-    protected function packetLabel(PacketaApi $api, string $packetId): string
+    /**
+     * The kind of label a packet of $order gets: "packeta" (Packeta's own label). R68 (review round 27, low): stored with
+     * the label, so a reprint fetches the same kind (PacketaHomeShipping).
+     */
+    public function labelKind(array $order): string
+    {
+        return 'packeta';
+    }
+
+    /**
+     * The label PDF of a packet: Packeta's own label of a pick-up point packet, in the configured format. $label carries
+     * the label kind and what the carrier's label needs; what is fetched for it is added (the courier number).
+     */
+    protected function packetLabel(PacketaApi $api, string $packetId, array &$label = []): string
     {
         return $api->packetLabelPdf($packetId, PacketaSettings::labelFormat());
     }
@@ -290,8 +305,14 @@ class PacketaShipping implements ShippingLifecycleAdapter
      * A point chosen in the widget, checked on the server (the selection can be forged): a point of the stored feed is
      * looked up first (pickupPoint()); one not in it (a Z-BOX, or no feed stored) is checked with Packeta's widget validate
      * endpoint, with the options the widget used. A point Packeta reports with an error (vacation, full, closing,
-     * technical) or answers anything but valid for is refused (null). $context: weight_g, label (the chosen point's name
-     * as the browser showed it, kept only when Packeta's answer has no name).
+     * technical) or answers anything but valid for is refused (null). $context: weight_g.
+     * R68 (review round 27, medium 4): the point must be in the delivery country (the answer's country, when it names
+     * one; the widget options already limit the vendors to it), and its group is "unknown" when the answer has none
+     * (cash on delivery is then refused, PacketaSettings::codAllowedAt()); an id in the answer must be the chosen one
+     * (PacketaApi::parseWidgetValidate()). Cash on delivery is not sent with the validate request: the docs name no such
+     * option (only the NoCashOnDelivery error), so the shop keeps its own rule.
+     * R68 (review round 27, low): the name comes from Packeta's answer, or "Packeta <id>"; the label the browser posted
+     * (pickup_point_label) is shopper text and never becomes the point's name in the admin and the e-mails.
      * @return array{id: string, name: string, address: string, street: string, city: string, zip: string, country: string, group: string}|null
      */
     public function verifyPickupPoint(string $country, string $pointId, array $context = []): ?array
@@ -311,15 +332,21 @@ class PacketaShipping implements ShippingLifecycleAdapter
         // The live answer nests street, city, zip and country under point.address (checked 2026-11-30).
         $point = $answer['point'] + (is_array($answer['point']['address'] ?? null) ? $answer['point']['address'] : []);
         $field = static fn(string $key, int $max = 100): string => mb_substr(trim(is_scalar($point[$key] ?? null) ? (string)$point[$key] : ''), 0, $max);
-        $label = mb_substr(trim((string)preg_replace('/[\x00-\x1F\x7F]+/', ' ', (string)($context['label'] ?? ''))), 0, 200);
-        $name = $field('name', 200) ?: ($label !== '' ? $label : 'Packeta ' . $pointId);
+        $pointCountry = strtoupper($field('country', 2));
+        if ($pointCountry !== '' && $pointCountry !== strtoupper($country)) {
+            Logger::info('packeta.widget_point_refused', ['point' => $pointId, 'errors' => ['point:country_mismatch']]);
+            return null;
+        }
+        $name = $field('name', 200) ?: 'Packeta ' . $pointId;
         $street = $field('street');
         $city = $field('city');
         $zip = $field('zip', 20);
-        // group "zbox" marks a Z-BOX (cash on delivery there depends on the sender, PacketaSettings::codAllowedAt()).
+        // group "zbox" marks a Z-BOX, "" a pick-up point (cash on delivery there depends on the sender,
+        // PacketaSettings::codAllowedAt()); an answer without the field leaves it unknown.
+        $group = array_key_exists('group', $point) && (is_scalar($point['group']) || $point['group'] === null)
+            ? (strtolower(trim((string)$point['group'])) === 'zbox' ? 'zbox' : (trim((string)$point['group']) === '' ? '' : 'other')) : 'unknown';
         return ['id' => $pointId, 'name' => $name, 'address' => trim($street . ', ' . trim($zip . ' ' . $city), ', '),
-            'street' => $street, 'city' => $city, 'zip' => $zip, 'country' => strtoupper($field('country', 2) ?: $country),
-            'group' => $field('group', 20) === 'zbox' ? 'zbox' : ''];
+            'street' => $street, 'city' => $city, 'zip' => $zip, 'country' => strtoupper($country), 'group' => $group];
     }
 
     /**
@@ -353,6 +380,12 @@ class PacketaShipping implements ShippingLifecycleAdapter
     public function pickupPointsListed(string $country): bool
     {
         return is_file($this->pointsFile($country)) || PacketaSettings::widgetEnabled();
+    }
+
+    /** R68 (review round 27, low): the country's point feed is stored (the list a checkout without JavaScript offers). */
+    public function pickupFeedStored(string $country): bool
+    {
+        return is_file($this->pointsFile($country));
     }
 
     /** The checkout chooses points in Packeta's widget (pickupWidget()). */
@@ -463,7 +496,9 @@ class PacketaShipping implements ShippingLifecycleAdapter
             $home[$id] = ['id' => $id, 'name' => mb_substr(trim((string)($carrier['name'] ?? '')), 0, 100), 'country' => $country,
                 'max_weight_g' => (int)round((float)($carrier['maxWeight'] ?? 0) * 1000), 'cod' => !$flag($carrier['disallowsCod'] ?? false),
                 'separate_house_number' => $flag($carrier['separateHouseNumber'] ?? false), 'carrier_label' => $flag($carrier['apiAllowed'] ?? false),
-                'customs' => $flag($carrier['customsDeclarations'] ?? false), 'requires_size' => $flag($carrier['requiresSize'] ?? false)];
+                'customs' => $flag($carrier['customsDeclarations'] ?? false), 'requires_size' => $flag($carrier['requiresSize'] ?? false),
+                // R68 (review round 27, low): what the carrier needs of the recipient (checked at checkout and on the label).
+                'requires_email' => $flag($carrier['requiresEmail'] ?? false), 'requires_phone' => $flag($carrier['requiresPhone'] ?? true)];
         }
         if ($home === []) throw new \RuntimeException('Packeta carrier list has no home-delivery carrier');
         if (!is_dir($this->pointsDir) && !mkdir($this->pointsDir, 0750, true) && !is_dir($this->pointsDir)) {
@@ -478,7 +513,7 @@ class PacketaShipping implements ShippingLifecycleAdapter
 
     /**
      * The stored home-delivery carriers by id ([] before syncCarriers() ran).
-     * @return array<string, array{id: string, name: string, country: string, max_weight_g: int, cod: bool, separate_house_number: bool, carrier_label: bool, customs: bool, requires_size: bool}>
+     * @return array<string, array{id: string, name: string, country: string, max_weight_g: int, cod: bool, separate_house_number: bool, carrier_label: bool, customs: bool, requires_size: bool, requires_email?: bool, requires_phone?: bool}>
      */
     public function homeCarrierList(): array
     {
@@ -523,13 +558,14 @@ class PacketaShipping implements ShippingLifecycleAdapter
         $api = $this->api();
         $packet = $api->createPacket($this->packetAttributes($order));
         $pdf = '';
+        $label = ['label_kind' => $this->labelKind($order)];
         try {
-            $pdf = base64_encode($this->packetLabel($api, $packet['id']));
+            $pdf = base64_encode($this->packetLabel($api, $packet['id'], $label));
         } catch (\Throwable $e) {
             Logger::warning('packeta.label_pdf_failed', ['packet_id' => $packet['id'], 'fault' => $e instanceof PacketaApiException ? $e->fault : get_class($e)]);
         }
         Logger::info('packeta.packet_created', ['packet_id' => $packet['id'], 'order_id' => (int)($order['id'] ?? 0), 'carrier' => $this->carrierId()]);
-        return ['awb' => $packet['barcode'], 'label_data' => $pdf, 'carrier' => $this->carrierId(), 'packet_id' => $packet['id']];
+        return ['awb' => $packet['barcode'], 'label_data' => $pdf, 'carrier' => $this->carrierId(), 'packet_id' => $packet['id']] + $label;
     }
 
     /**
@@ -537,7 +573,7 @@ class PacketaShipping implements ShippingLifecycleAdapter
      * word is the surname; a single word is both.
      * @return array{0: string, 1: string}
      */
-    private static function recipientName(string $fullName): array
+    protected static function recipientName(string $fullName): array
     {
         $clean = self::packetText($fullName, 200);
         $words = $clean === '' ? [] : explode(' ', $clean);
@@ -548,7 +584,7 @@ class PacketaShipping implements ShippingLifecycleAdapter
     }
 
     /** Text Packeta accepts in a name field: other characters become spaces, at most $max characters. */
-    private static function packetText(string $text, int $max): string
+    protected static function packetText(string $text, int $max): string
     {
         $text = (string)preg_replace("/[^\\p{L}\\p{N} ,.'\\-&()]+/u", ' ', mb_scrub($text, 'UTF-8'));
         return mb_substr(trim((string)preg_replace('/\s+/u', ' ', $text)), 0, $max);
@@ -561,12 +597,16 @@ class PacketaShipping implements ShippingLifecycleAdapter
         return self::phone((string)(($address['phone'] ?? '') ?: ($order['customer_phone'] ?? '')));
     }
 
-    /** A phone number as digits with an optional leading "+" (without a country code Packeta assumes the destination's). */
-    private static function phone(string $phone): string
+    /**
+     * A phone number as digits with an optional leading "+" (without a country code Packeta assumes the destination's).
+     * R68 (review round 27, low): 6 to 15 digits (E.164 allows 15 with the country code); another one is no phone.
+     */
+    protected static function phone(string $phone): string
     {
-        $digits = preg_replace('/\D/', '', $phone) ?? '';
-        if (strlen($digits) < 6) return '';
-        return (str_starts_with(trim($phone), '+') ? '+' : (str_starts_with($digits, '00') ? '+' : '')) . (str_starts_with($digits, '00') ? substr($digits, 2) : $digits);
+        $written = (string)preg_replace('/\D/', '', $phone);
+        $digits = str_starts_with($written, '00') ? substr($written, 2) : $written;
+        if (strlen($digits) < 6 || strlen($digits) > 15) return '';
+        return (str_starts_with(trim($phone), '+') || $digits !== $written ? '+' : '') . $digits;
     }
 
     /** Without the API, an invented AWB looked like a real parcel. Mock data only when explicitly asked for. */

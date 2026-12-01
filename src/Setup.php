@@ -644,10 +644,16 @@ class Setup
         $countries = OperationsTasks::packetaCountries($db);
         if ($countries === []) return null;
         $packeta = Adapters::provider('shipping', 'packeta');
-        $missing = array_values(array_filter($countries, static fn($country): bool => method_exists($packeta, 'pickupPointsListed') && !$packeta->pickupPointsListed((string)$country)));
+        // R68 (review round 27, low): the stored feed itself. With the checkout widget on, a country without it is served
+        // by the map only, and a shopper without JavaScript (or when the widget cannot load) cannot choose a point; the
+        // warning stays (was: hidden by the widget, pickupPointsListed()).
+        $stored = method_exists($packeta, 'pickupFeedStored') ? [$packeta, 'pickupFeedStored'] : (method_exists($packeta, 'pickupPointsListed') ? [$packeta, 'pickupPointsListed'] : null);
+        $missing = array_values(array_filter($countries, static fn($country): bool => $stored !== null && !$stored((string)$country)));
+        $widget = method_exists($packeta, 'pickupWidgetEnabled') && $packeta->pickupWidgetEnabled() === true;
         return ['status' => $missing === [] ? 'pass' : 'warn', 'name' => 'shipping.pickup_points', 'message' => $missing === []
             ? 'Packeta has its pick-up points for ' . implode(', ', $countries) . '.'
-            : 'Packeta has no pick-up points for ' . implode(', ', $missing) . ': checkout refuses its deliveries there.',
+            : ($widget ? 'Packeta has no stored pick-up points for ' . implode(', ', $missing) . ': points there are chosen on the map widget only, a shopper without JavaScript (or when the widget cannot load) cannot order.'
+                : 'Packeta has no pick-up points for ' . implode(', ', $missing) . ': checkout refuses its deliveries there.'),
             'action' => $missing === [] ? '' : 'Save the Packeta API key in Admin → Alerts & integrations (or set SHIP_PACKETA_API_KEY): the worker then refreshes the points 4 times a day'
                 . ' (or run php cli/packeta-pickup-points.php ' . implode(' ', $missing) . ' from cron). Or switch the Packeta method off.'];
     }

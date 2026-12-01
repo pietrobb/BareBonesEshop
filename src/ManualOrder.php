@@ -84,6 +84,7 @@ final class ManualOrder {
         $locale = self::locale((string)($buyer['locale'] ?? ''));
         unset($buyer['placed_ip_country']); // an edit's evidence of the order placed (editItems()), never posted
         unset($buyer['residence_decided']); // R41: likewise
+        unset($buyer['stored_pickup_point'], $buyer['order_edit']); // R68: likewise
         // R31: billed to another address than delivered to (billing_different + billing_*); the company goes with it.
         foreach (OrderAddress::BILLING_FIELDS as $field => $max) {
             if (isset($buyer[$field]) && (!is_string($buyer[$field]) || mb_strlen(trim($buyer[$field])) > $max)) return self::refusal('admin.order.manual.invalid');
@@ -167,6 +168,10 @@ final class ManualOrder {
             'shipping_method' => (string)($order['shipping_method'] ?? ''),
             'payment_method' => (string)$order['payment_method'],
             'pickup_point' => (string)($rate['pickup_point']['id'] ?? ''),
+            // R68 (review round 27, medium 5): the point as it was checked when the order was placed. The lines are priced
+            // inside the stock transaction (Orders::replaceItems()), where the carrier must not be asked again.
+            'stored_pickup_point' => is_array($rate['pickup_point'] ?? null) ? $rate['pickup_point'] : null,
+            'order_edit' => true,
             // R39: the residence stated when the order was placed still decides where its downloads are supplied.
             'residence_country' => (string)($stored['digital_residence']['declared'] ?? ''),
             // R40 (low): so does the IP country it was placed with (the admin's request has none): an e-book-only order
@@ -394,9 +399,20 @@ final class ManualOrder {
                     (int)$metrics['volume_cm3'], ShippingService::physicalQuantity($items), $currency);
             if (!$rate) return ['error' => 'checkout.error.shipping_unavailable'];
             if (!$digitalOnly) {
-                $pickup = ShippingService::choosePickupPoint($rate, $country, trim(Security::str($buyer['zip'] ?? '')), Security::str($buyer['pickup_point'] ?? ''));
+                $pickup = ShippingService::choosePickupPoint($rate, $country, trim(Security::str($buyer['zip'] ?? '')), Security::str($buyer['pickup_point'] ?? ''),
+                    ['weight_g' => $weight, 'stored_point' => is_array($buyer['stored_pickup_point'] ?? null) ? $buyer['stored_pickup_point'] : null]);
                 if ($pickup['error'] !== null) return ['error' => (string)$pickup['error']];
+                // R68 (review round 27, medium 4): cash on delivery to a Z-BOX (or a point of unknown kind) as checkout.
+                $codError = ShippingService::pickupCodError($rate, $pickup['point'], PaymentService::isCashOnDelivery($paymentMethod));
+                if ($codError !== null) return ['error' => $codError];
                 if ($pickup['point'] !== null) $rate['pickup_point'] = $pickup['point'];
+                // R68 (review round 27, medium 2): a new order's address within the carrier's limits, as checkout (an edit
+                // keeps the order's address and phone).
+                if (empty($buyer['order_edit'])) {
+                    $carrierError = ShippingService::checkoutError($rate, $country, Security::str($buyer['phone'] ?? ''), ['street' => trim(Security::str($buyer['street'] ?? '')),
+                        'city' => trim(Security::str($buyer['city'] ?? '')), 'name' => Security::str($buyer['name'] ?? ''), 'email' => Security::str($buyer['email'] ?? '')]);
+                    if ($carrierError !== null) return ['error' => $carrierError];
+                }
             }
             // As checkout: the carrier's COD surcharge is billed as part of the COD fee, not inside the shipping price.
             $codSurcharge = CheckoutService::rateCodSurcharge($rate, PaymentService::isCashOnDelivery($paymentMethod));

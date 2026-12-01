@@ -333,17 +333,37 @@ class Fulfillment {
         return $values;
     }
 
-    /** Quantity of an order line already in non-cancelled shipments of one warehouse (optionally ignoring one idempotency key). */
+    /**
+     * Quantity of an order line already in non-cancelled shipments of one warehouse (optionally ignoring one idempotency key).
+     * R68 (review round 27, medium 6): $locking reads the rows by primary key. "… FOR UPDATE" over the shipments join
+     * locked the idx_shipment_items_order_item range up to the next order line (the supremum for the newest order), so two
+     * parcels of different orders each waited for the other's shipment_items insert and deadlocked (4 of 24 under load).
+     * Every change of an order's parcels (createShipmentWithin, shipWithin, cancel) runs under its order row lock, which
+     * the caller holds and took before its first read (adminShipmentAction()), so the ids read here are current; the
+     * rows themselves are then read by id with a locking read (the latest committed version, record locks only).
+     */
     private static function plannedQuantity(int $orderId, int $orderItemId, string $sku, ?int $warehouseId, ?string $exceptKey = null, bool $locking = false): int {
-        $stmt = Db::get()->prepare("SELECT COALESCE(SUM(si.quantity), 0)
-            FROM shipment_items si JOIN shipments s ON s.id = si.shipment_id
-            WHERE s.order_id = :order AND si.order_item_id = :item AND si.sku = :sku AND si.status <> 'cancelled'
-              AND ((s.warehouse_id = :warehouse) OR (s.warehouse_id IS NULL AND :warehouse2 IS NULL))
-              AND s.idempotency_key <> :except" . ($locking && Db::isMysql() ? ' FOR UPDATE' : ''));
-        $stmt->execute([
+        $db = Db::get();
+        $params = [
             ':order' => $orderId, ':item' => $orderItemId, ':sku' => $sku,
             ':warehouse' => $warehouseId, ':warehouse2' => $warehouseId, ':except' => $exceptKey ?? '',
-        ]);
+        ];
+        $scope = "FROM shipment_items si JOIN shipments s ON s.id = si.shipment_id
+            WHERE s.order_id = :order AND si.order_item_id = :item AND si.sku = :sku
+              AND ((s.warehouse_id = :warehouse) OR (s.warehouse_id IS NULL AND :warehouse2 IS NULL))
+              AND s.idempotency_key <> :except";
+        if (!$locking || !Db::isMysql()) {
+            $stmt = $db->prepare("SELECT COALESCE(SUM(si.quantity), 0) {$scope} AND si.status <> 'cancelled'");
+            $stmt->execute($params);
+            return (int)$stmt->fetchColumn();
+        }
+        $ids = $db->prepare("SELECT si.id {$scope}");
+        $ids->execute($params);
+        $itemIds = array_map('intval', $ids->fetchAll(PDO::FETCH_COLUMN));
+        if ($itemIds === []) return 0;
+        $stmt = $db->prepare("SELECT COALESCE(SUM(quantity), 0) FROM shipment_items WHERE id IN (" . implode(',', array_fill(0, count($itemIds), '?')) . ")
+            AND status <> 'cancelled' FOR UPDATE");
+        $stmt->execute($itemIds);
         return (int)$stmt->fetchColumn();
     }
 
