@@ -44,6 +44,8 @@ AuditRound59HreflangRegression.php
 AuditRound59LegacySpillRegression.php
 AuditRound59LowsRegression.php
 AuditRound59SellerRegression.php
+AuditRound68MoneyRegression.php        # R68: cancelled payouts keep VAT per rate and the outside money right, reversal title, Packeta COD rounding, COD fee fix
+AuditRound68WithdrawalRegression.php   # R68: delivery refunded with the last withdrawn goods, COD IBAN, IBAN link, erasure keeps an owed IBAN
 AuditRound59ShippingRegression.php
 
 # Orders, stock and invoices

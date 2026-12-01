@@ -38,7 +38,11 @@ class Withdrawal {
     public static function refusal(array $order, ?int $now = null): ?string {
         if (in_array((string)($order['status'] ?? ''), self::CLOSED_STATUSES, true)) return 'not_applicable';
         if (!self::withinPeriod($order, $now)) return 'period_over';
-        return self::openItems($order) === [] ? 'already' : null;
+        if (self::openItems($order) !== []) return null;
+        // R68 (review round 27, medium M7d): nothing left to withdraw from because the rest is digital content supplied with
+        // the consumer's consent to lose the right (art. 16(m)), not because a statement was received. Was: "we have already
+        // accepted your withdrawal" for an order nobody had withdrawn from.
+        return self::forOrder((int)$order['id']) === [] ? 'waived' : 'already';
     }
 
     /**
@@ -177,17 +181,81 @@ class Withdrawal {
     }
 
     /**
+     * R68 (review round 27, medium M7a): whether the consumer withdrew from all of the order's goods ($physical: its
+     * physical lines): a withdrawal statement of the order exists, and each of those lines is in one, or all of its units
+     * came back through returns opened within the withdrawal period (a return there is how the consumer withdraws too).
+     * A partial withdrawal is not: its delivery is not refunded (InvoiceService::withdrawnDeliveryLine()).
+     */
+    public static function withdrewAllGoods(array $order, array $physical): bool {
+        $statements = self::forOrder((int)$order['id']);
+        if ($statements === []) return false;
+        $covered = [];
+        foreach ($statements as $statement) {
+            foreach ((array)(json_decode((string)$statement['items'], true) ?: []) as $itemId => $qty) $covered[(int)$itemId] = true;
+        }
+        $timely = [];
+        foreach (Rma::forOrder((int)$order['id']) as $rma) {
+            if ((string)$rma['status'] === 'rejected') continue;
+            $opened = strtotime((string)$rma['created_at'] . ' UTC');
+            if ($opened === false || !self::withinPeriod($order, $opened)) continue;
+            foreach (Rma::items((int)$rma['id']) as $item) $timely[(int)$item['order_item_id']] = ($timely[(int)$item['order_item_id']] ?? 0) + (int)$item['quantity'];
+        }
+        foreach ($physical as $item) {
+            if (!isset($covered[(int)$item['id']]) && ($timely[(int)$item['id']] ?? 0) < (int)$item['quantity']) return false;
+        }
+        return true;
+    }
+
+    /**
+     * R68 (review round 27, medium M7a): the price of the cheapest standard delivery the shop offers now to the order's
+     * destination for its weight, without cash on delivery (minor units of the order's currency); in-store pickup is no
+     * delivery and does not count. Null when none can be priced (the refund then takes what the order paid for delivery).
+     */
+    public static function cheapestStandardDelivery(array $order): ?int {
+        $country = strtoupper((string)(OrderAddress::delivery($order)['country'] ?? ''));
+        if ($country === '') return null;
+        try {
+            $rates = ShippingService::calculateRates($country, (int)($order['shipping_weight_g'] ?? 0), (int)($order['subtotal'] ?? 0), false, 0, 0,
+                strtoupper((string)($order['currency'] ?? '')) ?: null);
+        } catch (Throwable $e) {
+            Logger::warning('withdrawal.delivery_rates_failed', ['order_id' => (int)($order['id'] ?? 0), 'exception_type' => get_class($e)]);
+            return null;
+        }
+        $cheapest = null;
+        foreach ($rates as $rate) {
+            $code = (string)($rate['method_code'] ?? $rate['key'] ?? '');
+            if (($rate['carrier'] ?? '') === 'pickup' || ($rate['service_type'] ?? '') === 'store_pickup' || ShippingService::isPickupMethod($code)) continue;
+            $price = max(0, (int)($rate['base_price'] ?? $rate['price'] ?? 0));
+            $cheapest = $cheapest === null ? $price : min($cheapest, $price);
+        }
+        return $cheapest;
+    }
+
+    /**
      * R66 (review round 26, medium 9): whether the form asks for the IBAN of the refund — an order paid back by hand
      * (bank transfer, cash on delivery: ManualRefundPayout) whose money the shop has. Was: never, so a withdrawal from
      * such an order had no way to its payout (no account to pay to, no return carrying one).
      */
     public static function asksIban(array $order): bool {
-        return ManualRefundPayout::paidBackByHand($order) && in_array((string)($order['payment_status'] ?? ''), ['paid', 'partially_refunded'], true);
+        // R68 (review round 27, medium M7b): whatever the payment's state now. Cash on delivery withdrawn from on its way is
+        // still unpaid (the carrier collects it at the door) and owed back afterwards. Was: asked only while paid, so that
+        // withdrawal gave no IBAN and its return never opened.
+        return ManualRefundPayout::paidBackByHand($order) && !in_array((string)($order['status'] ?? ''), self::CLOSED_STATUSES, true)
+            && (string)($order['payment_status'] ?? '') !== 'refunded';
     }
 
     /**
-     * The IBAN a withdrawal statement of the order gave and no return took over yet ('' when none), newest first. A
-     * return opened later for the order (the goods were still on their way) pays to it (Rma::create()).
+     * R68 (review round 27, medium M7b): the IBAN is required where the shop holds money to pay back (paid by transfer, or
+     * collected on delivery); optional where none was paid yet (a cash-on-delivery parcel on its way: a refused parcel owes
+     * nothing back). A missing one is asked for by e-mail once the return opens (openStatementReturn()).
+     */
+    public static function ibanRequired(array $order): bool {
+        return self::asksIban($order) && in_array((string)($order['payment_status'] ?? ''), ['paid', 'partially_refunded'], true);
+    }
+
+    /**
+     * The IBAN a withdrawal statement of the order gave and no return took over yet ('' when none), newest first.
+     * R68: only for the migration window (before withdrawal_requests.rma_id: awaitsReturn()); a return no longer takes it.
      */
     public static function pendingRefundIban(int $orderId): string {
         if (!Db::tableExists('withdrawal_requests') || !Db::hasColumn('withdrawal_requests', 'refund_iban')) return '';
@@ -198,47 +266,109 @@ class Withdrawal {
     }
 
     /**
+     * R68 (review round 27, M7b/L1): whether a statement of the order paid back by hand still waits for its return (the
+     * goods were on their way); before the migration of withdrawal_requests.rma_id: one with an IBAN no return took over.
+     */
+    public static function awaitsReturn(int $orderId): bool {
+        if (!Db::tableExists('withdrawal_requests')) return false;
+        if (!Db::hasColumn('withdrawal_requests', 'rma_id')) return self::pendingRefundIban($orderId) !== '';
+        $stmt = Db::get()->prepare('SELECT 1 FROM withdrawal_requests WHERE order_id = ? AND store_id = ? AND rma_id IS NULL LIMIT 1');
+        $stmt->execute([$orderId, StoreContext::current()->id()]);
+        return $stmt->fetchColumn() !== false;
+    }
+
+    /**
      * R66 (capability review of M9): the withdrawal of goods still on their way left the IBAN on the statement, and for a
      * guest (no account to open a return from) nothing ever opened the return that pays to it. The order's delivery
-     * (OrderWorkflow, job RETURN_JOB) now opens the return of the withdrawn lines carrying it. Run again it opens nothing:
-     * the return took the IBAN over. Returns the return id, 0 when none was opened.
+     * (OrderWorkflow, job RETURN_JOB) now opens the return of the withdrawn lines carrying it. Run again it opens nothing.
+     * R68 (review round 27, M7b + L1): one return per statement, of exactly its lines, with or without an IBAN (a missing
+     * one, or one typed on the public form, the customer gives or confirms through an e-mailed link). Was: only the lines of
+     * statements with an IBAN, merged; without one no return opened at all and a guest had no way to the refund.
+     * Returns the id of the last return opened, 0 when none was.
      */
     public static function openWithdrawnReturn(array $payload): int {
         $orderId = (int)($payload['order_id'] ?? 0);
         $order = $orderId > 0 ? Orders::byId($orderId) : null;
-        if (!$order || !ManualRefundPayout::paidBackByHand($order)) return 0;
-        $iban = self::pendingRefundIban($orderId);
-        if ($iban === '') return 0;
-        $stmt = Db::get()->prepare("SELECT items, reason, received_at FROM withdrawal_requests
-            WHERE order_id = ? AND store_id = ? AND refund_iban IS NOT NULL AND refund_iban <> '' ORDER BY id");
+        if (!$order || !ManualRefundPayout::paidBackByHand($order) || !Db::tableExists('withdrawal_requests')) return 0;
+        if (!Db::hasColumn('withdrawal_requests', 'rma_id')) return 0; // migration window: the job runs again after it
+        $stmt = Db::get()->prepare('SELECT * FROM withdrawal_requests WHERE order_id = ? AND store_id = ? AND rma_id IS NULL ORDER BY id');
         $stmt->execute([$orderId, StoreContext::current()->id()]);
-        $items = [];
-        $reason = '';
-        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $reason = $reason !== '' ? $reason : (trim((string)$row['reason']) !== '' ? (string)$row['reason']
-                : 'Withdrawal from the contract, ' . ShopTime::stamp((string)$row['received_at'], 'en'));
-            foreach ((array)json_decode((string)$row['items'], true) as $itemId => $qty) $items[(int)$itemId] = ($items[(int)$itemId] ?? 0) + (int)$qty;
-        }
-        if ($items === []) return 0;
-        [$created, $rmaId, $error] = Rma::create($orderId, null, $reason, $items, $iban, (int)($order['customer_id'] ?? 0) ?: null);
-        if (!$created) {
-            Logger::warning('withdrawal.return_not_opened', ['order_id' => $orderId, 'error' => $error]);
-            return 0;
-        }
-        return (int)$rmaId;
+        $opened = 0;
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $statement) $opened = self::openStatementReturn($order, $statement) ?: $opened;
+        return $opened;
     }
 
-    /** A return took the withdrawals' IBAN over: it is kept there (and erased with the return), no longer here. */
-    public static function handOverRefundIban(int $orderId): void {
-        if (!Db::tableExists('withdrawal_requests') || !Db::hasColumn('withdrawal_requests', 'refund_iban')) return;
-        Db::get()->prepare('UPDATE withdrawal_requests SET refund_iban = NULL WHERE order_id = ? AND store_id = ? AND refund_iban IS NOT NULL')
-            ->execute([$orderId, StoreContext::current()->id()]);
+    /**
+     * R68 (review round 27, M7b + L1 + L6): the return of one statement's lines (delivered or refused goods of an order paid
+     * back by hand), carrying the statement's IBAN as given on the public form, unconfirmed. The statement is claimed first
+     * (rma_id 0), so two runs open one return; its IBAN moves to the return. The customer is e-mailed the link to give or
+     * confirm the refund's IBAN (refundAccountMail()). Lines another return took already: no return, the statement is done.
+     */
+    private static function openStatementReturn(array $order, array $statement): int {
+        $db = Db::get();
+        $claim = $db->prepare('UPDATE withdrawal_requests SET rma_id = 0 WHERE id = ? AND store_id = ? AND rma_id IS NULL');
+        $claim->execute([(int)$statement['id'], StoreContext::current()->id()]);
+        if ($claim->rowCount() !== 1) return 0;
+        $items = [];
+        foreach ((array)(json_decode((string)$statement['items'], true) ?: []) as $itemId => $qty) $items[(int)$itemId] = (int)$qty;
+        $iban = (string)($statement['refund_iban'] ?? '');
+        $iban = BankTransferInstructions::validIban($iban) ? $iban : '';
+        $reason = trim((string)$statement['reason']) !== '' ? (string)$statement['reason'] : 'Withdrawal from the contract, ' . ShopTime::stamp((string)$statement['received_at'], 'en');
+        [$created, $rmaId, $error] = $items === [] ? [false, null, 'no_items']
+            : Rma::create((int)$order['id'], null, $reason, $items, $iban !== '' ? $iban : null, (int)($order['customer_id'] ?? 0) ?: null, ManualRefundPayout::SOURCE_WITHDRAWAL_FORM);
+        if (!$created) {
+            Logger::warning('withdrawal.return_not_opened', ['order_id' => (int)$order['id'], 'statement_id' => (int)$statement['id'], 'error' => $error]);
+            // Another return claimed these lines (the statement is done); else the next run tries again.
+            if ($error !== 'no_items') $db->prepare('UPDATE withdrawal_requests SET rma_id = NULL WHERE id = ? AND store_id = ?')->execute([(int)$statement['id'], StoreContext::current()->id()]);
+            return 0;
+        }
+        $rmaId = (int)$rmaId;
+        $db->prepare('UPDATE withdrawal_requests SET rma_id = ?' . (Db::hasColumn('withdrawal_requests', 'refund_iban') ? ', refund_iban = NULL' : '') . ' WHERE id = ? AND store_id = ?')
+            ->execute([$rmaId, (int)$statement['id'], StoreContext::current()->id()]);
+        if (trim((string)($statement['erased_at'] ?? '')) !== '' && Db::hasColumn('rma_requests', 'erased_at')) {
+            $db->prepare('UPDATE rma_requests SET erased_at = ? WHERE id = ? AND store_id = ?')->execute([(string)$statement['erased_at'], $rmaId, StoreContext::current()->id()]);
+        }
+        self::refundAccountMail($order, $rmaId);
+        return $rmaId;
+    }
+
+    /**
+     * R68 (review round 27, M7b + L6): e-mails the order's address the link to give the IBAN of this return's refund, or to
+     * confirm the one typed on the public withdrawal form (only then is it paid to: ManualRefundPayout::ibanUsable()).
+     * Nothing for a return whose IBAN may be paid to already.
+     */
+    public static function refundAccountMail(array $order, int $rmaId): string {
+        $rma = Rma::byId($rmaId);
+        if ($rma === null || ManualRefundPayout::ibanUsable($rma)) return 'skipped';
+        $token = ManualRefundPayout::issueIbanToken($rmaId);
+        if ($token === '') return 'skipped';
+        $seller = InvoiceService::sellerIdentity($order);
+        $iban = (string)($rma['refund_iban'] ?? '');
+        $result = MailService::send('refund_account', (string)$order['customer_email'], (string)($order['locale'] ?? ''), [
+            'customer_name' => (string)$order['customer_name'],
+            'order_number' => (string)$order['order_number'],
+            'rma_number' => (string)$rma['rma_number'],
+            'has_iban' => $iban !== '',
+            'iban_masked' => ManualRefundPayout::maskIban($iban),
+            'iban_url' => self::absoluteUrl('/?page=refund-account&t=' . rawurlencode($token)),
+            'seller_name' => (string)($seller['name'] ?? ''),
+            'seller_email' => (string)($seller['email'] ?? ''),
+        ], (int)$order['id']);
+        return MailService::shownStatus($result);
+    }
+
+    /** $path of the active store as an absolute URL (the configured app_url, else the store-relative path). */
+    private static function absoluteUrl(string $path): string {
+        $link = Template::storeUrl($path);
+        $appUrl = Security::configuredAppUrl();
+        return $appUrl === null ? $link : Security::storeAppUrl($appUrl, StoreContext::current()->config()) . Template::seoPath($link);
     }
 
     /**
      * Record the statement for the selected open lines (order_item ids) and acknowledge it. On an order paid back by
-     * hand whose money the shop has (asksIban()) the form asks for the IBAN and a mistyped one is refused (iban_invalid);
-     * it stays optional, as the withdrawal itself may not depend on more than the statement. Once the goods were delivered the statement
+     * hand (asksIban()) the form asks for the IBAN and a mistyped one is refused (iban_invalid); R68: a missing one too
+     * where the shop holds the money (iban_required, ibanRequired()), else it is asked for by e-mail when the return opens
+     * (refundAccountMail(), which also has the customer confirm one typed here). Once the goods were delivered the statement
      * opens a return of the withdrawn lines carrying it, so receiving them leads to the refund and its payout
      * (ManualRefundPayout). Goods still on their way: the IBAN waits on the statement until the order is delivered or
      * the refused parcel comes back as returned (openWithdrawnReturn()), or a return is opened before that.
@@ -251,6 +381,8 @@ class Withdrawal {
         if (self::asksIban($order)) {
             $iban = ManualRefundPayout::normalizeIban((string)$refundIban);
             if ($iban !== '' && !BankTransferInstructions::validIban($iban)) return ['ok' => false, 'error' => 'iban_invalid', 'id' => 0, 'received_at' => '', 'confirmation' => '', 'rma_id' => 0];
+            // R68 (review round 27, medium M7b): required where the shop holds the money to pay back (ibanRequired()).
+            if ($iban === '' && $refundIban !== null && self::ibanRequired($order)) return ['ok' => false, 'error' => 'iban_required', 'id' => 0, 'received_at' => '', 'confirmation' => '', 'rma_id' => 0];
         }
         $db = Db::get();
         $db->beginTransaction();
@@ -288,11 +420,13 @@ class Withdrawal {
         JobQueue::push('merchant_notify', ['order_id' => (int)$order['id'], 'event' => 'withdrawal:' . $id], 6);
         // Delivered goods come back through a return carrying the IBAN (it takes the IBAN over from the statement). The
         // merchant is told of the withdrawal already, the customer got its acknowledgement: the return sends neither.
+        // R68 (review round 27, M7b + L1): the statement's own return, also without an IBAN (asked for by e-mail).
         $rmaId = 0;
-        if ($iban !== '' && ($order['status'] ?? '') === 'delivered') {
-            [$created, $newRma] = Rma::create((int)$order['id'], null, $reason !== '' ? $reason : 'Withdrawal from the contract, ' . ShopTime::stamp($receivedAt, 'en'),
-                array_map(static fn(array $l): int => (int)$l['quantity'], $lines), $iban, (int)($order['customer_id'] ?? 0) ?: null);
-            if ($created) $rmaId = (int)$newRma;
+        if (($order['status'] ?? '') === 'delivered' && ManualRefundPayout::paidBackByHand($order)) {
+            $statement = Db::get()->prepare('SELECT * FROM withdrawal_requests WHERE id = ?');
+            $statement->execute([$id]);
+            $row = $statement->fetch(PDO::FETCH_ASSOC);
+            if ($row && Db::hasColumn('withdrawal_requests', 'rma_id')) $rmaId = self::openStatementReturn($order, $row);
         }
         return ['ok' => true, 'error' => null, 'id' => $id, 'received_at' => $receivedAt, 'confirmation' => $confirmation, 'rma_id' => $rmaId];
     }

@@ -1,0 +1,13 @@
+<section class="shop-wrap withdrawal">
+  <h1 class="h-lg">{{title}}</h1>
+  {{#if error}}<p class="form-error" role="alert">{{error}}</p>{{/if}}
+  {{#if done}}<p class="form-success" role="status">{{done}}</p>{{/if}}
+  {{#if show_form}}<p>{{intro}}</p>
+  <form method="post" class="withdrawal-form">
+    <input type="hidden" name="csrf_token" value="{{csrf_token}}"><input type="hidden" name="t" value="{{token}}">
+    <label for="ra-iban">{{iban_label}}</label>
+    <input id="ra-iban" name="refund_iban" maxlength="42" autocomplete="off" aria-describedby="ra-hint"{{#unless has_iban}} required{{/unless}}>
+    <p class="muted" id="ra-hint">{{iban_hint}}</p>
+    <button type="submit" class="btn btn--primary">{{submit_label}}</button>
+  </form>{{/if}}
+</section>

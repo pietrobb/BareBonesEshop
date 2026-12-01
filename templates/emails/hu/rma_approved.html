@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="hu"><body style="font-family:Arial,sans-serif;color:#111">
-<!-- R66 the decision on a return request. -->
+<!-- R66 the decision on a return request. R68: a refused parcel's goods are back already (goods_back). -->
 <h2>Visszaküldését jóváhagytuk</h2>
-<p>A(z) <strong>{{order_number}}</strong> rendeléshez tartozó <strong>{{rma_number}}</strong> visszaküldési kérelmét jóváhagytuk. Kérjük, küldje vissza a terméket erre a címre:</p>
-<p><strong>{{seller_name}}</strong>, {{seller_address}}</p>
+{{#if goods_back}}<p>A(z) <strong>{{order_number}}</strong> rendeléshez tartozó <strong>{{rma_number}}</strong> visszaküldési kérelmét jóváhagytuk. A termék már visszaérkezett hozzánk (a csomagot nem vette át), semmit nem kell visszaküldenie. A visszaérkezett termék árát visszatérítjük.</p>{{else}}<p>A(z) <strong>{{order_number}}</strong> rendeléshez tartozó <strong>{{rma_number}}</strong> visszaküldési kérelmét jóváhagytuk. Kérjük, küldje vissza a terméket erre a címre:</p>
+<p><strong>{{seller_name}}</strong>, {{seller_address}}</p>{{/if}}
 {{#if admin_note}}<p>Megjegyzés: {{admin_note}}</p>{{/if}}
 <p>Eladó: {{seller_name}} {{#if seller_email}}— {{seller_email}}{{/if}}</p>
 </body></html>

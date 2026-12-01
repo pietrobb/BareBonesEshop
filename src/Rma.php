@@ -52,11 +52,13 @@ class Rma {
      *               reason_required, no_items, rma_exists, iban_required, iban_invalid.
      * @param ?string  $refundIban R65 (review round 25, medium 8): the customer's IBAN for the payout of an order paid
      *               back by hand (ManualRefundPayout); null when the form did not ask for it (a shop's older theme copy).
-     *               R66: without one, the IBAN a withdrawal statement of the order gave (Withdrawal::pendingRefundIban()).
+     *               R68: no longer the IBAN of a withdrawal statement of the order (each statement opens its own return).
      * @param ?int     $ownerId    R66: the account the return opened for it belongs to (a withdrawal statement opens it): stored
      *               without the customer's checks and acknowledgement, which the statement had.
+     * @param ?string  $ibanSource R68: where the IBAN came from (ManualRefundPayout::SOURCE_*); by default the customer's
+     *               account for a customer's return, else the admin.
      */
-    public static function create(int $orderId, ?int $customerId, string $reason, array $items, ?string $refundIban = null, ?int $ownerId = null): array {
+    public static function create(int $orderId, ?int $customerId, string $reason, array $items, ?string $refundIban = null, ?int $ownerId = null, ?string $ibanSource = null): array {
         if ($orderId <= 0) {
             return [false, null, 'invalid_order'];
         }
@@ -87,8 +89,14 @@ class Rma {
         }
         $iban = ManualRefundPayout::normalizeIban((string)$refundIban);
         if ($iban !== '' && !BankTransferInstructions::validIban($iban)) return [false, null, 'iban_invalid'];
-        if ($iban === '' && ManualRefundPayout::paidBackByHand($order)) $iban = Withdrawal::pendingRefundIban($orderId);
+        // R68 (review round 27, low L1): a return no longer takes over the IBAN of the order's withdrawal statements: each
+        // statement opens the return of its own lines carrying its IBAN (Withdrawal::openWithdrawnReturn()). Was: the
+        // customer's own return opened between delivery and that job took it, and the withdrawn lines got no return.
         if ($iban === '' && $refundIban !== null && ManualRefundPayout::paidBackByHand($order)) return [false, null, 'iban_required'];
+        // R68 (review round 27, low L6): where the IBAN came from; one typed on the public withdrawal form is used for a
+        // payout only once the customer confirmed it through the e-mailed link (ManualRefundPayout::ibanUsable()).
+        $ibanSource = $iban === '' ? null : ($ibanSource ?? ($customerId !== null && $customerId > 0 ? ManualRefundPayout::SOURCE_ACCOUNT : ManualRefundPayout::SOURCE_ADMIN));
+        $sourced = Db::hasColumn('rma_requests', 'iban_source');
         // Multiple partial RMAs may be open at once. Quantity is reserved by all
         // non-rejected requests so concurrent requests cannot over-claim a line:
         // the claimed quantities are read and the new claim written in one transaction,
@@ -115,12 +123,12 @@ class Rma {
 
             $ins = $db->prepare(
                 "INSERT INTO rma_requests
-                    (store_id, rma_number, order_id, customer_id, status, reason, refund_iban)
-                 VALUES (?, ?, ?, ?, 'requested', ?, ?)"
+                    (store_id, rma_number, order_id, customer_id, status, reason, refund_iban" . ($sourced ? ', iban_source, iban_confirmed_at' : '') . ")
+                 VALUES (?, ?, ?, ?, 'requested', ?, ?" . ($sourced ? ', ?, ?' : '') . ")"
             );
-            $ins->execute([StoreContext::current()->id(), $rmaNumber, $orderId, $customerId ?: ($ownerId ?: null), $reason, $iban !== '' ? $iban : null]);
+            $ins->execute(array_merge([StoreContext::current()->id(), $rmaNumber, $orderId, $customerId ?: ($ownerId ?: null), $reason, $iban !== '' ? $iban : null],
+                $sourced ? [$ibanSource, $ibanSource !== null && $ibanSource !== ManualRefundPayout::SOURCE_WITHDRAWAL_FORM ? gmdate('Y-m-d H:i:s') : null] : []));
             $rmaId = (int)$db->lastInsertId();
-            if ($iban !== '') Withdrawal::handOverRefundIban($orderId);
 
             $itemIns = $db->prepare(
                 "INSERT INTO rma_items
@@ -229,12 +237,16 @@ class Rma {
             $sql .= ", admin_note = ?";
             $params[] = $adminNote;
         }
-        $sql .= " WHERE id = ? AND store_id = ?";
+        // R68 (review round 27, low L5): compare-and-set on the status read above. Was: approve and reject sent at once both
+        // passed the check, both wrote, and the customer got "approved" and "rejected".
+        $sql .= " WHERE id = ? AND store_id = ? AND status = ?";
         $params[] = $rmaId;
         $params[] = StoreContext::current()->id();
+        $params[] = $from;
         $stmt = Db::get()->prepare($sql);
-        if (!$stmt->execute($params)) return false;
-        if ($stmt->rowCount() > 0 && in_array($newStatus, ['approved', 'rejected'], true)) self::notifyDecision($current, $newStatus, $adminNote);
+        if (!$stmt->execute($params) || $stmt->rowCount() === 0) return false;
+        if (in_array($newStatus, ['approved', 'rejected'], true)) self::notifyDecision($current, $newStatus, $adminNote);
+        if ($newStatus === 'rejected') ManualRefundPayout::forgetErasedIban($rmaId);
         return true;
     }
 
@@ -250,6 +262,8 @@ class Rma {
         JobQueue::push('email_send', ['template' => 'rma_' . $status, 'to' => (string)$order['customer_email'], 'locale' => (string)($order['locale'] ?? ''),
             'order_id' => (int)$order['id'], 'vars' => [
                 'rma_number' => (string)$rma['rma_number'],
+                // R68 (review round 27, low L5): the goods of a refused parcel are back already: nothing to send.
+                'goods_back' => ($order['status'] ?? '') === 'returned',
                 'admin_note' => $adminNote !== '' ? $adminNote : (string)($rma['admin_note'] ?? ''),
                 'seller_name' => $seller['seller_name'], 'seller_address' => $seller['seller_address'], 'seller_email' => $seller['seller_email'],
             ]], 4);
@@ -307,6 +321,24 @@ class Rma {
             if ($item['returnable_quantity'] > 0) $result[] = $item;
         }
         return $result;
+    }
+
+    /**
+     * R68 (review round 27, M7a): per order line, the units its returns brought back and refunded (credited by a live item
+     * credit note or counted as refunded, whichever is more).
+     * @return array<int, int>
+     */
+    public static function unitsBack(int $orderId): array {
+        $stmt = Db::get()->prepare("SELECT ri.order_item_id, ri.refunded_quantity,
+                COALESCE((SELECT SUM(cni.quantity) FROM credit_note_items cni JOIN order_refunds r ON r.id = cni.refund_id
+                    WHERE cni.rma_item_id = ri.id AND " . self::LIVE_REFUND_SQL . "), 0) AS credited
+            FROM rma_items ri JOIN rma_requests q ON q.id = ri.rma_id WHERE q.order_id = :order AND q.store_id = :store");
+        $stmt->execute([':order' => $orderId, ':store' => StoreContext::current()->id()]);
+        $units = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $units[(int)$row['order_item_id']] = ($units[(int)$row['order_item_id']] ?? 0) + max((int)$row['refunded_quantity'], (int)$row['credited']);
+        }
+        return $units;
     }
 
     /** The newest open (non-terminal) RMA for an order, or null. */
@@ -566,6 +598,7 @@ class Rma {
                 $db->prepare('UPDATE rma_items SET refunded_quantity = received_quantity WHERE rma_id = ?')->execute([$rmaId]);
                 $db->prepare("UPDATE rma_requests SET status = 'refunded', updated_at = " . Db::now() . ' WHERE id = ? AND store_id = ?')->execute([$rmaId, StoreContext::current()->id()]);
                 AuditLog::log('rma_status', $rmaId, 'received', 'refunded', 'Settled by an already booked and credited full order refund');
+                ManualRefundPayout::forgetErasedIban($rmaId); // R68 (M7c): closed, nothing more to pay out
             }
             if ($own) $db->commit();
             return (bool)$covered;
@@ -710,6 +743,7 @@ class Rma {
                     ->execute([$value, json_encode($keys, JSON_THROW_ON_ERROR | JSON_FORCE_OBJECT), $rmaId, StoreContext::current()->id()]);
                 $currency = (string)(Orders::byId((int)$rma['order_id'])['currency'] ?? 'eur');
                 AuditLog::log('rma_status', $rmaId, 'received', 'refunded', 'Closed without payout: ' . I18n::price($value, $currency) . ' of ' . I18n::price($outside, $currency) . ' refunded outside the return counted');
+                ManualRefundPayout::forgetErasedIban($rmaId); // R68 (M7c): closed, nothing more to pay out
             }
             if ($own) $db->commit();
         } catch (Throwable $e) {

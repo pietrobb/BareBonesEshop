@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="de"><body style="font-family:Arial,sans-serif;color:#111">
+<!-- R68 the link to give or confirm the IBAN of a return's refund (an order paid back by hand). -->
+<h2>Konto für Ihre Erstattung</h2>
+<p>Guten Tag {{customer_name}},</p>
+<p>zur Bestellung <strong>{{order_number}}</strong> haben wir die Rücksendung <strong>{{rma_number}}</strong> eröffnet. Wir erstatten Ihnen den Betrag per Banküberweisung.</p>
+{{#if has_iban}}<p>Im Widerrufsformular haben Sie das Konto <strong>{{iban_masked}}</strong> angegeben. Zum Schutz vor Missbrauch bestätigen Sie es bitte vor der Auszahlung (oder geben Sie ein anderes an):</p>{{else}}<p>Wir kennen das Konto für Ihre Erstattung noch nicht. Bitte geben Sie es an:</p>{{/if}}
+<p><a href="{{iban_url}}">Konto angeben oder bestätigen</a></p>
+<p>Wenn Sie keine Erstattung angefordert haben, ignorieren Sie diese E-Mail und melden Sie sich bei uns.</p>
+<p>Verkäufer: {{seller_name}} {{#if seller_email}}— {{seller_email}}{{/if}}</p>
+</body></html>

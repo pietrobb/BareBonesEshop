@@ -152,6 +152,12 @@ A refund in Stripe's own state while the shop has the payment `disputed` (partia
 
 These providers take no idempotency key, so the shop never sends the same refund twice. When the answer to a refund call is lost (a timeout after the provider may have executed it), the retried job asks the provider for the payment: a payment it reports refunded in full settles a refund of the whole remaining balance. Anything else (a partial refund, Comgate, a payment still paid) ends the job with a critical `payment.refund_outcome_unknown` incident naming the order. Check the refund in the provider's portal, then on the order click **Confirm refund paid** (it was executed) or **Not paid out** (it was not: the request is released and the money can be refunded again). Setting the payment to "paid" by hand also releases a refund in flight; refunds booked before it stay booked.
 
+## Refunds paid back by hand (bank transfer, cash on delivery)
+
+A return of an order without a payment id is paid out by the merchant: "Refunded" issues the credit note and the payout waits on the order page (**Refunds awaiting payout**) until **Payout sent** (or **Don't send**, which reverses the credit note with a document titled *Credit note reversal* that moves no money). The list names where the IBAN came from. One typed on the public withdrawal form (anyone who knows the order number and e-mail can use it) is paid to only after the customer confirmed it through the link e-mailed to the order's address; until then the row says so and offers no **Payout sent**. A return opened without an IBAN (cash on delivery withdrawn from while the parcel was on its way) e-mails the same link to give it. An IBAN the customer gives by phone or letter is entered with **Set IBAN**.
+
+A withdrawal from all of the order's goods refunds the delivery with the return of the last goods (Act 102/2014 § 10, Directive 2011/83/EU art. 13): what the order paid for delivery, at most the cheapest standard delivery the shop offers to that destination at the time of the refund (in-store pickup does not count). The extra cost of a faster delivery or of cash on delivery the customer chose, and the payment fee, are not refunded (§ 10(3), art. 13(2)). A partial withdrawal refunds no delivery. Refund more by hand on the order page when your terms promise it.
+
 ## Backup and restore
 
 ### Daily backup

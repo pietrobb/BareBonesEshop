@@ -29,7 +29,7 @@ final class AuditLogLabels {
         'payment_link_sent' => 'orders.view', 'payment_webhook_ignored' => 'orders.view', 'payment_duplicate_capture' => 'orders.view',
         'payment_reference' => 'orders.view', 'shipment' => 'orders.view', 'invoice' => 'orders.view', 'invoice_cancelled' => 'orders.view',
         'credit_note' => 'orders.view', 'withdrawal' => 'orders.view', 'digital_delivery' => 'orders.view', 'orders_export' => 'orders.export',
-        'complaint' => 'rma.manage', 'rma_receipt' => 'rma.manage', 'rma_status' => 'rma.manage',
+        'complaint' => 'rma.manage', 'rma_receipt' => 'rma.manage', 'rma_status' => 'rma.manage', 'rma_refund_iban' => 'orders.view', // R68: the refund IBAN given/confirmed
         'customer' => 'customers.view', 'company' => 'customers.view', 'customer_group' => 'customers.view',
         'admin_account' => 'admins.manage',
         // R49 (low): every other entity follows its page too — the SMTP host and login of the mail settings, suppliers'
