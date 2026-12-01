@@ -26,9 +26,11 @@ try {
     ], 'R66 lows: a staging pass holds until it expires, only under the password that signed it and only unaltered');
     $r66wGuard = (string)file_get_contents($r66wRoot . '/src/StagingGuard.php');
     $r66wSecurity = (string)file_get_contents($r66wRoot . '/src/Security.php');
-    assert_true(str_contains($r66wGuard, "Security::rateLimit('staging_basic', self::ATTEMPTS, self::ATTEMPT_WINDOW)")
-        && strpos($r66wGuard, 'self::passValid(') < strpos($r66wGuard, "rateLimit('staging_basic'")
-        && strpos($r66wGuard, "rateLimit('staging_basic'") < strpos($r66wGuard, 'if (self::allows($settings, $_SERVER))')
+    // R68 (review round 27, low L2): the slot is reserved before bcrypt and given back after a right password
+    // (StagingGuard::attempt(), AuditRound68StagingRegression).
+    assert_true(str_contains($r66wGuard, "Security::rateLimitReserve('staging_basic', self::ATTEMPTS, self::ATTEMPT_WINDOW)")
+        && strpos($r66wGuard, 'self::passValid(') < strpos($r66wGuard, 'self::attempt($settings, $_SERVER)')
+        && strpos($r66wGuard, "rateLimitReserve('staging_basic'") < strpos($r66wGuard, 'if (!self::allows($settings, $server))')
         && substr_count($r66wSecurity, 'StagingGuard::ownsBasicAuth()') >= 3,
         'R66 lows: password checks on staging are limited per address before bcrypt runs, and the admin never takes the staging Basic credentials for a login');
 } catch (Throwable $e) { $r66wFail('staging Basic auth', $e); }
@@ -41,7 +43,8 @@ try {
         'dump.sql.txt', 'index.php.bak', 'credentials.json', 'src/a.php'] as $r66wFile) file_put_contents($r66wLive . '/' . $r66wFile, str_repeat('x', 1000));
     $r66wEntries = StagingClone::liveCodeEntries($r66wLive, $r66wLive . '/test');
     sort($r66wEntries);
-    assert_equals(['config.example.php', 'index.php', 'robots.txt', 'src'], $r66wEntries,
+    // R68 (review round 27, low): a root *.txt is not the shop's own (robots.txt: the copy's robots.php disallows all).
+    assert_equals(['config.example.php', 'index.php', 'src'], $r66wEntries,
         'R66 lows: the staging clone copies code, not config.local.php, config-old.php, an .env variant, a backup, dump or credentials file');
     $r66wPlan = ['root' => $r66wLive, 'target' => $r66wLive . '/test', 'private' => $r66wLive . '/staging-private', 'live_private' => $r66wLive . '/private',
         'driver' => 'mysql', 'live_uploads' => ''];

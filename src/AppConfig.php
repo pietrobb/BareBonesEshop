@@ -18,6 +18,10 @@ final class AppConfig
 
     public static function path(string $root): string
     {
+        // R68 (review round 27, medium M2): cli/staging-erasures.php --config=, started by the live shop's staging
+        // maintenance, runs live's code on a staging copy's database through the copy's config as live recorded it.
+        // Only that script defines the constant, after checking the file (command line only).
+        if (defined('BBE_STAGING_CONFIG_FILE') && in_array(PHP_SAPI, ['cli', 'phpdbg'], true)) return (string)constant('BBE_STAGING_CONFIG_FILE');
         $dir = self::suiteDataDir($root);
         if ($dir !== null && is_file($dir . '/' . self::SUITE_FILE)) return $dir . '/' . self::SUITE_FILE;
         return $root . '/config.php';

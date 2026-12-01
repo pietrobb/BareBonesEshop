@@ -1075,6 +1075,9 @@ class Setup
         $backup = is_file($backupPath) ? json_decode((string)file_get_contents($backupPath), true) : null;
         $add(is_array($backup) && !empty($backup['enabled']) ? 'pass' : 'fail', 'operations.backup', 'Backup configuration ' . (is_array($backup) && !empty($backup['enabled']) ? 'enabled' : 'missing or disabled'), 'Enable config/backup.json and run a restore probe.');
         $add(is_file($root . '/health.php') ? 'pass' : 'fail', 'operations.health', 'Health/readiness endpoint ' . (is_file($root . '/health.php') ? 'present' : 'missing'), 'Restore health.php.');
+        // R68 (review round 27, low): a staging copy whose code is served (the nginx include is added by hand), or whose
+        // daily maintenance failed. The command line does not know the web server: not yet known to be refused warns too.
+        foreach (StagingClone::warnings($config, true) as $warning) $add($warning['status'], 'operations.' . $warning['name'], $warning['message'], $warning['action']);
     }
 
     private static function runtimePaths(array $config): array

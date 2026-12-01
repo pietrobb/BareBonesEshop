@@ -289,5 +289,7 @@ if ((Security::config()['db_driver'] ?? '') !== 'sqlite' || PHP_OS_FAMILY === 'W
         proc_terminate($r66gServer);
         proc_close($r66gServer);
         if ($r66gEvents !== []) $r66gDb->exec('DELETE FROM gdpr_events WHERE id IN (' . implode(',', $r66gEvents) . ')');
+        // R68: the suite's own record of this copy goes too (later worker runs would maintain it).
+        if (class_exists('StagingRegistry')) foreach (glob(StagingRegistry::dir((string)Security::config()['private_runtime_dir']) . '/' . StagingRegistry::id((string)realpath($r66gAppTarget)) . '.*') ?: [] as $r66gFile) @unlink($r66gFile);
     }
 }

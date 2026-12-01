@@ -940,7 +940,8 @@ class ShippingService
         ?int $now = null
     ): array {
         StoreContext::current()->assertPermission('shipping');
-        $envSecret = getenv(self::webhookSecretEnvName($carrierId));
+        // R68 (review round 27, low): through Env, like every carrier credential (a staging copy reads live's as unset).
+        $envSecret = Env::get(self::webhookSecretEnvName($carrierId));
         $secret = is_string($envSecret) ? $envSecret : '';
         $cfg = require AppConfig::path(dirname(__DIR__));
         if ($secret === '') {

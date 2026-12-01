@@ -9,7 +9,8 @@ declare(strict_types=1);
  * Stored in operations.json in the private data directory (mode 0600), like mail.json. The Telegram bot token and the
  * Packeta API key are encrypted there with a key derived from admin_identity_key and never shown again. What config.php
  * or the environment sets still counts where nothing is saved here: SHIP_PACKETA_API_KEY always wins; a store's own
- * incident_alerts in stores.json win over the saved Telegram chat. A staging copy starts with an empty file.
+ * incident_alerts in stores.json win over the saved Telegram chat. A staging copy starts with an empty file (R68,
+ * review round 27, high H1: StagingClone did copy live's, and the copy alerted live's Telegram chat with live's token).
  */
 final class OperationsSettings
 {
@@ -107,6 +108,24 @@ final class OperationsSettings
     {
         $path = self::path($config);
         if ($path === null) return 'no_data_dir';
+        // R68 (review round 27, low L3): one read-modify-write at a time (the worker's staging outcome and an admin's save
+        // each wrote back the file as they had read it, and one undid the other).
+        $dir = dirname($path);
+        if (!is_dir($dir) && !@mkdir($dir, 0750, true)) return 'no_data_dir';
+        $lockFile = $path . '.lock';
+        $lock = is_link($lockFile) ? false : @fopen($lockFile, 'c');
+        if ($lock === false) return 'write';
+        try {
+            if (!flock($lock, LOCK_EX)) return 'write';
+            return self::saveLocked($path, $values, $config, $actor);
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    private static function saveLocked(string $path, array $values, ?array $config, string $actor): ?string
+    {
         $old = self::raw($config);
         $data = $old;
         foreach ($values as $field => $value) {

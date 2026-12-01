@@ -69,6 +69,7 @@ AuditCrFollowupSecurityRegression.php
 AuditEmailVerificationRegression.php
 AuditApiPatchRegression.php
 AuditApiDomainsRegression.php
+AuditRound68StagingRegression.php   # staging copy: no live secrets, live deletes and runs nothing the copy can change, re-auth
 
 # Storefront and the test runner itself
 AuditStorefrontCoreRegression.php

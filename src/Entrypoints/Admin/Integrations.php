@@ -5,16 +5,45 @@
  * of its pick-up points) and the staging copy. Stored by OperationsSettings; run by OperationsTasks and the worker.
  */
 
+/**
+ * R68 (review round 27, low L5): the page holds settings of the whole installation (alert addresses, Telegram, the
+ * Packeta key, a copy of every store's customers): mail.manage in every store, not only in the store being viewed.
+ */
+function integrationsEveryStore(): bool {
+    return AdminStoreScope::canEveryStore('mail.manage', Bootstrap::stores(), $_SESSION);
+}
+
+/** R68 (review round 27, low L5): a secret or a staging copy changes only with the admin's current password (throttled). */
+function integrationsReauthenticated(): bool {
+    if (empty($_SESSION['admin_identity_id'])) return true; // the config admin of a legacy install has no account password
+    $result = AdminIdentity::reauthenticate((int)$_SESSION['admin_identity_id'], (string)($_POST['current_password'] ?? ''), (string)($_SESSION['admin_session_id'] ?? ''));
+    if ($result !== 'ok') setFlash('err', I18n::t($result === 'locked' ? 'admin.users.reauth_locked' : 'admin.users.current_password_invalid'));
+    return $result === 'ok';
+}
+
+function integrationsPasswordField(): string {
+    if (empty($_SESSION['admin_identity_id'])) return '';
+    return '<div class="form-row"><label>' . esc(I18n::t('admin.users.current_password')) . ' <input type="password" name="current_password" required autocomplete="current-password"></label></div>';
+}
+
 function pageIntegrations(): void {
+    if (!integrationsEveryStore()) {
+        echo '<h1>' . esc(I18n::t('admin.title.integrations')) . '</h1><p class="flash flash-err" role="alert" data-integrations-every-store>' . esc(I18n::t('admin.integrations.every_store')) . '</p>';
+        return;
+    }
     $config = Security::config();
     $saved = OperationsSettings::raw();
     $recipients = MerchantNotifier::recipients($config);
-    $staging = (array)($saved['staging'] ?? []);
+    $staging = OperationsTasks::stagingState();
     $packetaEnv = (string)Env::get('SHIP_PACKETA_API_KEY') !== '';
     $csrf = '<input type="hidden" name="csrf_token" value="' . Security::csrfToken() . '">';
     $t = static fn(string $key): string => esc(I18n::t('admin.integrations.' . $key));
     ?>
     <h1><?= esc(I18n::t('admin.title.integrations')) ?></h1>
+    <?php // R68 (review round 27, low): a copy under a URL path is open on nginx until its include is added by hand.
+    foreach (StagingClone::warnings($config, stripos((string)($_SERVER['SERVER_SOFTWARE'] ?? ''), 'nginx') !== false) as $warning): ?>
+    <div class="flash flash-err" role="alert" data-integrations-staging-warning="<?= esc($warning['name']) ?>"><?= esc(I18n::format('admin.integrations.' . $warning['name'], $warning['vars'])) ?></div>
+    <?php endforeach; ?>
     <p class="muted"><?= $t('intro') ?></p>
     <div class="card" data-integrations="notifications">
         <h3><?= $t('notifications') ?></h3>
@@ -40,6 +69,7 @@ function pageIntegrations(): void {
             <p class="muted" data-integrations-secret="telegram"><?= $t('secret_saved') ?></p>
             <label><input type="checkbox" name="clear_telegram_bot_token" value="1"> <?= $t('secret_clear') ?></label>
             <?php endif; ?>
+            <?= integrationsPasswordField() ?>
             <p><button class="btn btn-primary" type="submit"><?= esc(I18n::t('admin.btn.save')) ?></button></p>
         </form>
     </div>
@@ -56,6 +86,7 @@ function pageIntegrations(): void {
             <p class="muted" data-integrations-secret="packeta"><?= $t('secret_saved') ?></p>
             <label><input type="checkbox" name="clear_packeta_api_key" value="1"> <?= $t('secret_clear') ?></label>
             <?php endif; ?>
+            <?= integrationsPasswordField() ?>
             <p><button class="btn btn-primary" type="submit"><?= esc(I18n::t('admin.btn.save')) ?></button></p>
         </form>
         <?php endif; ?>
@@ -73,11 +104,19 @@ function pageIntegrations(): void {
         <?php if (isset($config['staging'])): ?><p class="muted"><?= $t('staging_is_copy') ?></p><?php else: ?>
         <?php if (isset($staging['status'])): ?>
         <p data-integrations-staging-state><?= esc(I18n::format('admin.integrations.staging_status', ['status' => I18n::t('admin.integrations.staging_status.' . $staging['status']),
-            'url' => (string)($staging['url'] ?? ''), 'time' => (string)($staging['finished_at'] ?? $staging['queued_at'] ?? '')])) ?></p>
+            'url' => (string)($staging['url'] ?? ''), 'time' => (string)($staging['finished_at'] ?? $staging['started_at'] ?? $staging['queued_at'] ?? '')])) ?></p>
         <?php if ((string)($staging['error'] ?? '') !== ''): ?><div class="flash flash-err" role="alert"><?= esc((string)$staging['error']) ?></div><?php endif; ?>
         <?php if ((string)($staging['maintenance_error'] ?? '') !== ''): ?><div class="flash flash-err" role="alert"><?= esc((string)$staging['maintenance_error']) ?></div><?php endif; ?>
         <?php foreach ((array)($staging['warnings'] ?? []) as $warning): ?><p class="muted"><?= esc((string)$warning) ?></p><?php endforeach; ?>
         <?php if ((array)($staging['log'] ?? []) !== []): ?><pre class="muted"><?= esc(implode("\n", (array)$staging['log'])) ?></pre><?php endif; ?>
+        <?php endif; ?>
+        <?php // R68 (review round 27, medium M3): every copy the live shop maintains, not only the last request's.
+        $copies = array_filter(StagingRegistry::all((string)($config['private_runtime_dir'] ?? '')), static fn(array $c): bool => ($c['purged_at'] ?? '') === '');
+        if ($copies !== []): ?>
+        <ul data-integrations-staging-copies><?php foreach ($copies as $copy): ?>
+            <li><?= esc(I18n::format('admin.integrations.staging_copy', ['url' => (string)$copy['url'], 'target' => (string)$copy['target'], 'expires' => (string)($copy['expires_at'] ?? ''),
+                'maintained' => (string)($copy['maintained_at'] ?? '—')])) ?></li>
+        <?php endforeach; ?></ul>
         <?php endif; ?>
         <form method="post" action="admin.php?p=integrations&amp;action=staging" autocomplete="off"><?= $csrf ?>
             <div class="form-row"><label for="int-st-target"><?= $t('staging_target') ?></label>
@@ -93,7 +132,8 @@ function pageIntegrations(): void {
             <div class="form-row"><label for="int-st-pw"><?= $t('staging_password') ?></label>
                 <input id="int-st-pw" name="staging_password" type="password" minlength="12" maxlength="200" autocomplete="new-password">
                 <p class="muted"><?= $t('staging_password_hint') ?></p></div>
-            <button class="btn btn-primary" type="submit"<?= ($staging['status'] ?? '') === 'queued' ? ' disabled' : '' ?>><?= $t('staging_run') ?></button>
+            <?= integrationsPasswordField() ?>
+            <button class="btn btn-primary" type="submit"<?= in_array($staging['status'] ?? '', ['queued', 'running'], true) ? ' disabled' : '' ?>><?= $t('staging_run') ?></button>
         </form>
         <?php endif; ?>
     </div>
@@ -102,7 +142,13 @@ function pageIntegrations(): void {
 
 function handleIntegrationsSave(): void {
     $section = is_string($_POST['section'] ?? null) ? $_POST['section'] : '';
+    if (!integrationsEveryStore()) integrationsRefused();
     [$values, $errors] = OperationsSettings::validate($section, $_POST);
+    // R68 (review round 27, low L5): the Telegram bot token and chat and the Packeta key only with the current password.
+    if ($errors === [] && in_array($section, ['telegram', 'packeta'], true) && !integrationsReauthenticated()) {
+        header('Location: admin.php?p=integrations');
+        exit;
+    }
     if ($errors === []) {
         $error = OperationsSettings::save($values, null, 'admin:' . Security::adminUser());
         if ($error === null) {
@@ -116,7 +162,14 @@ function handleIntegrationsSave(): void {
     exit;
 }
 
+function integrationsRefused(): never {
+    setFlash('err', I18n::t('admin.integrations.every_store'));
+    header('Location: admin.php?p=integrations');
+    exit;
+}
+
 function handleIntegrationsPacketaRefresh(): void {
+    if (!integrationsEveryStore()) integrationsRefused();
     if (!Security::rateLimit('admin_packeta_refresh', 6, 3600)) {
         setFlash('err', I18n::t('admin.integrations.packeta_limited'));
     } else {
@@ -135,6 +188,12 @@ function handleIntegrationsPacketaRefresh(): void {
 }
 
 function handleIntegrationsStaging(): void {
+    // R68 (review round 27, low L5): a copy of every store's customers, only with the current password.
+    if (!integrationsEveryStore()) integrationsRefused();
+    if (!integrationsReauthenticated()) {
+        header('Location: admin.php?p=integrations');
+        exit;
+    }
     $refusal = OperationsTasks::queueStaging($_POST);
     if ($refusal === null) {
         AuditLog::log('operations_settings', 0, null, ['staging' => 'queued'], 'Staging copy requested');

@@ -239,8 +239,10 @@ try {
     $r66uJob = array_column(JobQueue::fileJobs(static fn(array $job): bool => ($job['type'] ?? '') === OperationsTasks::STAGING_JOB
         && ($job['payload']['target'] ?? '') === $r66uRoot . '/test'), 'job')[0] ?? [];
     $r66uPayload = (array)($r66uJob['payload'] ?? []);
+    // R68 (review round 27, low L6): the hash waits in live's private staging-copies/, not in the job.
     assert_true(count(array_filter($r66uRefusals, 'is_string')) === 3 && $r66uQueued === null && $r66uPayload !== []
-        && password_verify('r66u-staging-pass', (string)($r66uPayload['password_hash'] ?? '')) && !str_contains((string)json_encode($r66uJob), 'r66u-staging-pass')
+        && password_verify('r66u-staging-pass', StagingRegistry::stashedPasswordHash($r66uLivePrivate, (string)($r66uPayload['target'] ?? '')))
+        && !str_contains((string)json_encode($r66uJob), 'r66u-staging-pass') && !isset($r66uPayload['password_hash'])
         && (OperationsSettings::raw()['staging']['status'] ?? '') === 'queued',
         'R66 staging: the admin request is checked like the command line (short password, target inside the code, a staging copy itself refused) and queued with the password hash only ('
         . json_encode([$r66uRefusals, $r66uQueued]) . ')');
