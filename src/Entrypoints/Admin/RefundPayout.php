@@ -22,7 +22,7 @@ function renderOrderRefundPayouts(array $order): void {
                 <td>
                     <?php if ($canRefund): ?>
                     <?php if ($payout['iban'] === '' || $payout['iban_usable']): // R68 (L6): not to an IBAN the customer has not confirmed ?>
-                    <form method="post" action="admin.php?p=order&id=<?= $id ?>&action=refund_payout" style="display:inline">
+                    <form method="post" action="admin.php?p=order&id=<?= $id ?>&action=refund_payout" style="display:inline" data-refund-payout-sent>
                         <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
                         <input type="hidden" name="refund_id" value="<?= (int)$payout['refund_id'] ?>">
                         <input name="note" aria-label="<?= esc(I18n::t('admin.order.manual_refund_note')) ?>" placeholder="<?= esc(I18n::t('admin.order.payout_note')) ?>" required>
