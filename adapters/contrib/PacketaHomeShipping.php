@@ -71,7 +71,7 @@ class PacketaHomeShipping extends PacketaShipping
      * "m. 4", "lok. 2", "3. em. 4", "Top 5", "vchod B", "3. poschodie", "apt 2").
      */
     private const UNIT_MARKERS = '(?:byt|č\.\s*b\.|čb\.|č\.\s*d(?:v)?\.|č\.\s*dverí|dvere|vchod|poschodie|posch\.|podlažie|podlaží|patro|apt\.?|apartment|flat|unit|suite'
-        . '|m\.|lok\.|lokal|mieszkanie|em\.|emelet|ajtó|fsz\.?|top|stiege|stg\.|tür|whg\.?|wohnung)';
+        . '|m\.|lok\.?|lokal|mieszkanie|em\.|emelet|ajtó|fsz\.?|top|stiege|stg\.|tür|whg\.?|wohnung)';
 
     /**
      * Checkout refusal (i18n key) for this delivery: the recipient's phone where the carrier requires it (every
@@ -103,7 +103,9 @@ class PacketaHomeShipping extends PacketaShipping
     {
         if (!isset($address['street']) && !isset($address['city']) && !isset($address['name'])) return null;
         [$street, $houseNumber] = self::splitStreet((string)($address['street'] ?? ''));
-        if ($street !== '' && $houseNumber === '' && !empty($carrier['separate_house_number'])) return 'checkout.error.house_number_home';
+        // R69 (review round 28, medium): the courier finds no door without a number, whatever the carrier. Was: asked only
+        // by a carrier needing the house number apart (separateHouseNumber).
+        if (trim((string)($address['street'] ?? '')) !== '' && $houseNumber === '') return 'checkout.error.house_number_home';
         if (mb_strlen($street) > self::MAX_STREET || mb_strlen($houseNumber) > self::MAX_HOUSE_NUMBER) return 'checkout.error.street_too_long_home';
         if (mb_strlen(trim((string)($address['city'] ?? ''))) > self::MAX_CITY) return 'checkout.error.city_too_long_home';
         $name = trim((string)($address['name'] ?? ''));
@@ -173,6 +175,7 @@ class PacketaHomeShipping extends PacketaShipping
         [$street, $houseNumber, $unit] = self::parseStreet(trim((string)($address['street'] ?? '')));
         $city = trim((string)($address['city'] ?? ''));
         $zip = trim((string)($address['zip'] ?? ''));
+        if ($street === '' && $houseNumber !== '') $street = $city; // R69: a village without streets ("Č.p. 45")
         if ($street === '' || $city === '' || $zip === '') throw new \RuntimeException('Packeta home delivery needs the street, city and postal code of the delivery address');
         $faults = [];
         if (self::recipientPhone($order) === '' && ($carrier['requires_phone'] ?? true) !== false) {
@@ -181,8 +184,8 @@ class PacketaHomeShipping extends PacketaShipping
         if (!empty($carrier['requires_email']) && !filter_var(trim((string)($order['customer_email'] ?? '')), FILTER_VALIDATE_EMAIL)) {
             $faults[] = ['name' => 'email', 'message' => 'the carrier requires the recipient\'s e-mail; the order has none'];
         }
-        if ($houseNumber === '' && !empty($carrier['separate_house_number'])) {
-            $faults[] = ['name' => 'houseNumber', 'message' => "the carrier needs the house number apart and \"{$street}\" has none"];
+        if ($houseNumber === '') { // R69: as the checkout (addressError()), whatever the carrier
+            $faults[] = ['name' => 'houseNumber', 'message' => "the courier needs the house number and \"{$street}\" has none"];
         }
         if (mb_strlen($street) > self::MAX_STREET) $faults[] = ['name' => 'street', 'message' => "\"{$street}\" has " . mb_strlen($street) . ' characters, at most ' . self::MAX_STREET . ' (without the house number)'];
         if (mb_strlen($houseNumber) > self::MAX_HOUSE_NUMBER) $faults[] = ['name' => 'houseNumber', 'message' => "\"{$houseNumber}\" has more than " . self::MAX_HOUSE_NUMBER . ' characters'];
@@ -230,17 +233,22 @@ class PacketaHomeShipping extends PacketaShipping
         $line = (string)preg_replace('~(\d\p{L}?)\s*/\s*(?=\d)~u', '$1/', $line);
         // "č.p. 12", "čp. 12", "č. or. 5", "súp. č. 12", "č. 12": the word "number" before the house number.
         $line = trim((string)preg_replace('/(?<=[\s,]|^)(?:č\.\s*p\.|čp\.|č\.\s*or\.|súp\.\s*č\.|č\.)\s*(?=\d)/iu', '', $line));
-        $pattern = '~(?<=^|[\s,])(\d+(?:\s?[A-Za-z](?![\p{L}.]))?(?:/(?:\d+\p{L}?|\p{L}(?!\p{L})))*)\.?(?=$|[\s,;()\-–])~u';
+        // R69 (review round 28, medium): a range or a lettered number joined by a hyphen ("12-14", "12-A") is one house number.
+        $pattern = '~(?<=^|[\s,])(\d+(?:\s?[A-Za-z](?![\p{L}.]))?(?:-(?:\d+\p{L}?|\p{L})(?![\p{L}\d]))?(?:/(?:\d+\p{L}?|\p{L}(?!\p{L})))*)\.?(?=$|[\s,;()\-–])~u';
         if (preg_match_all($pattern, $line, $matches, PREG_OFFSET_CAPTURE | PREG_SET_ORDER)) {
             foreach ($matches as $match) {
                 $offset = (int)$match[0][1];
                 $street = trim(substr($line, 0, $offset), " ,");
                 $rest = trim(substr($line, $offset + strlen($match[0][0])));
                 if (!preg_match('/\p{L}/u', $street)) continue; // "29. augusta 5": a number of the street's name
-                if ($rest !== '' && !preg_match('/^(?:[,;(\-–]|\d|' . self::UNIT_MARKERS . '(?![\p{L}]))/iu', $rest)) continue; // "17. listopadu 1234"
+                // R69: a Hungarian floor in Roman numerals ("12. II. 4.") follows the house number too.
+                if ($rest !== '' && !preg_match('/^(?:[,;(\-–]|\d|(?-i:[IVX]+\.)|' . self::UNIT_MARKERS . '(?![\p{L}]))/iu', $rest)) continue; // "17. listopadu 1234"
                 return [$street, str_replace(' ', '', $match[1][0]), trim($rest, " ,;-–")];
             }
         }
+        // R69 (review round 28, medium): a village without streets, its number first ("Č.p. 45 Dolná Lehota", or only
+        // "Č.p. 45" with the village as the town). Not "29. augusta": a number with a full stop is part of a name.
+        if (preg_match('~^(\d+(?:/\d+)?\p{L}?)(?:[\s,]+(\p{L}.*))?$~u', $line, $m)) return [trim($m[2] ?? ''), $m[1], ''];
         return [$line, '', ''];
     }
 
