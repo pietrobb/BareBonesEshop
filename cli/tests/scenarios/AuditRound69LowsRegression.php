@@ -107,3 +107,72 @@ try {
     if (ob_get_level() > 0 && !isset($r69lHtml)) @ob_end_clean();
     $r69lFail('returned parcel', $e);
 }
+
+// The order confirmation of a cash-on-delivery order does not promise the refund "by the same means of payment": it
+// goes by bank transfer, as the withdrawal acknowledgement says (ConsumerNotice::mailVars() cash_on_delivery).
+try {
+    $r69lCod = ['sk' => 'bankovým prevodom na účet, ktorý nám uvediete', 'cs' => 'bankovním převodem na účet, který nám sdělíte',
+        'en' => 'by bank transfer to the account you give us', 'de' => 'per Überweisung auf das Konto, das Sie uns angeben',
+        'pl' => 'przelewem na wskazany nam rachunek bankowy', 'hu' => 'banki átutalással az Ön által megadott számlára',
+        'es' => 'mediante transferencia bancaria a la cuenta que nos indique'];
+    $r69lSame = ['sk' => 'rovnakým spôsobom, akým ste platili', 'cs' => 'stejným způsobem, jakým jste platili', 'en' => 'using the same means of payment',
+        'de' => 'über dasselbe Zahlungsmittel', 'pl' => 'tą samą metodą płatności', 'hu' => 'ugyanazzal a fizetési móddal', 'es' => 'por el mismo medio de pago'];
+    $r69lConfirm = [];
+    foreach ($r69lCod as $r69lLang => $r69lText) {
+        $r69lC = MailService::render('order_confirmation', $r69lLang, ['cash_on_delivery' => '1'])['html'];
+        $r69lP = MailService::render('order_confirmation', $r69lLang, ['cash_on_delivery' => ''])['html'];
+        $r69lConfirm[$r69lLang] = [str_contains($r69lC, $r69lText), str_contains($r69lC, $r69lSame[$r69lLang]), str_contains($r69lP, $r69lText), str_contains($r69lP, $r69lSame[$r69lLang])];
+    }
+    assert_equals(array_fill_keys(array_keys($r69lCod), [true, false, false, true]), $r69lConfirm,
+        'R69 low: the confirmation of a cash-on-delivery order says the refund goes by bank transfer (was: "by the same means of payment")');
+    $r69lVars = static fn(string $method): string => (string)(ConsumerNotice::mailVars(['id' => 0, 'order_number' => 'R69L-COD', 'payment_method' => $method, 'store_id' => 'default'])['cash_on_delivery'] ?? 'missing');
+    assert_equals(['1', ''], [$r69lVars('cod'), $r69lVars('bank_transfer')], 'R69 low: the confirmation knows a cash-on-delivery order');
+} catch (Throwable $e) {
+    $r69lFail('confirmation cash on delivery', $e);
+}
+
+// Every doctor check with a fixed name has its title in the admin's language (was: shipping.pickup_points,
+// invoices.refund_credit_notes and database.oss_threshold_cache shown in English only).
+$r69lChecks = [];
+foreach (glob(dirname(TEST_CLI_DIR) . '/src/*.php') as $r69lFile) {
+    preg_match_all("~'name' => '([a-z_]+\.[a-z_.]+)'(?! \.)~", (string)file_get_contents($r69lFile), $r69lM);
+    $r69lChecks = array_merge($r69lChecks, $r69lM[1]);
+}
+$r69lUntitled = [];
+foreach (['sk', 'cs', 'en', 'de', 'pl', 'hu', 'es'] as $r69lLang) {
+    $r69lT = require dirname(TEST_CLI_DIR) . "/lang/{$r69lLang}.php";
+    foreach (array_unique($r69lChecks) as $r69lCheck) {
+        if (!isset($r69lT['admin.doctor.' . str_replace('.', '_', $r69lCheck)])) $r69lUntitled[] = "{$r69lLang}:{$r69lCheck}";
+    }
+}
+assert_equals([true, []], [in_array('shipping.pickup_points', $r69lChecks, true), $r69lUntitled],
+    'R69 low: every doctor check with a fixed name has its title in each language (was: three in English only)');
+
+// The payment-methods API asked without a currency quotes in the cart's currency, else the store's (was: EUR, so a CZK
+// store lost every method with a fee or limit and quoted the rest in EUR).
+$r69lStores = Bootstrap::stores();
+$r69lGet = $_GET;
+$r69lCartSaved = $_SESSION['cart'] ?? null;
+try {
+    if (!function_exists('apiPaymentMethods')) require_once dirname(TEST_CLI_DIR) . '/src/Http/ApiHandlers.php';
+    $r69lCzk = $r69lStores;
+    $r69lCzk['stores']['default']['currency'] = 'czk';
+    (new ReflectionProperty(Bootstrap::class, 'stores'))->setValue(null, $r69lCzk);
+    Bootstrap::initStoreContext('/', '', 'default');
+    $_SESSION['cart'] = [];
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_GET = ['country' => 'SK', 'amount' => '2000'];
+    $r69lMethods = apiPaymentMethods()['methods'] ?? [];
+    $_GET = ['country' => 'SK', 'amount' => '2000', 'currency' => 'czk'];
+    $r69lAsked = apiPaymentMethods()['methods'] ?? [];
+    assert_equals([true, ['czk'], array_column($r69lAsked, 'code')],
+        [$r69lAsked !== [], array_values(array_unique(array_map(static fn(array $m): string => strtolower((string)($m['currency'] ?? '')), $r69lMethods))), array_column($r69lMethods, 'code')],
+        'R69 low: payment methods asked without a currency are those of the store\'s currency, quoted in it (was: EUR)');
+} catch (Throwable $e) {
+    $r69lFail('payment methods currency', $e);
+} finally {
+    (new ReflectionProperty(Bootstrap::class, 'stores'))->setValue(null, $r69lStores);
+    Bootstrap::initStoreContext('/', '', 'default');
+    $_GET = $r69lGet;
+    $_SESSION['cart'] = $r69lCartSaved;
+}

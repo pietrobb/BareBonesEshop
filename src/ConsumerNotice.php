@@ -137,6 +137,8 @@ final class ConsumerNotice {
             // R50 (review round 20, medium): the confirmation names the chosen payment and delivery method and, for
             // digital content, repeats the consent to lose the right of withdrawal as given (art. 8(7)(b)).
             'payment_method' => PaymentService::orderLabel($order),
+            // R69 (review round 28, low): a cash-on-delivery refund goes by bank transfer, not "by the same means".
+            'cash_on_delivery' => OrderWorkflow::isCashOnDelivery($order) ? '1' : '',
             'shipping_method' => self::shippingMethod($order),
             'digital_consent' => self::digitalConsent((int)($order['id'] ?? 0)),
         ];

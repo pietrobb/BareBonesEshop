@@ -218,7 +218,9 @@ try {
         assert_true($a136Cod > 0 && str_contains($html, (string)($r['new_orders'][0]['order_number'] ?? '-')) && $a136Block($html) === '',
             "{$l}: a cash-on-delivery order gets no bank transfer instructions");
         [$l, , $html] = $a136Do('mail', ['order_id' => $a136Cod]);
-        assert_true(!str_contains($html, 'bankovým prevodom') && !str_contains($html, 'SK31'), "{$l}: nor does its confirmation e-mail");
+        // R69: its withdrawal notice says a refund goes by bank transfer; the transfer instructions stay out.
+        assert_true(!str_contains($html, 'Platba bankovým prevodom') && !str_contains($html, 'SK31') && str_contains($html, 'bankovým prevodom na účet, ktorý nám uvediete'),
+            "{$l}: nor does its confirmation e-mail");
 
         [$l, $r] = $a136Do('member_place', $a136Shipping + ['payment' => 'bank_transfer']);
         $a136Member = (int)($r['new_orders'][0]['id'] ?? 0);

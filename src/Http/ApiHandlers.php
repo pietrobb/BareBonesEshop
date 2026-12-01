@@ -563,16 +563,17 @@ function apiPaymentMethods(): array {
     if (!preg_match('/^[A-Z]{2}$/', $country)) {
         return ['error' => 'Invalid country'];
     }
-    $currency = strtolower(trim(Security::str($_GET['currency'] ?? 'eur')));
-    if (!preg_match('/^[a-z]{3}$/', $currency)) {
-        return ['error' => 'Invalid currency'];
-    }
     $amount = Security::int($_GET['amount'] ?? 0);
     $shippingMethod = Security::code($_GET['shipping_method'] ?? '');
     // Fees as the order charges them in its VAT scenario (country + optional buyer VAT ID).
     $vat = CheckoutService::previewVatContext($country, apiPreviewVatId(), $shippingMethod, apiPreviewBillingCountry(), apiPreviewCompany(), apiPreviewResidence());
     $cart = Cart::enriched($vat['context']);
     $cart['items'] = CheckoutService::availableItems($cart['items'] ?? []);
+    // R69 (review round 28, low): without one, the cart's currency (the charged one), else the store's (was: EUR).
+    $currency = strtolower(trim(Security::str($_GET['currency'] ?? ($cart['items'][0]['currency'] ?? StoreContext::current()->currency()))));
+    if (!preg_match('/^[a-z]{3}$/', $currency)) {
+        return ['error' => 'Invalid currency'];
+    }
     $digitalOnly = cartIsDigitalOnly($cart['items']);
     if ($digitalOnly) {
         $shippingMethod = 'digital';
