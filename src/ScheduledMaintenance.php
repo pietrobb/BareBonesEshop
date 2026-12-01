@@ -251,7 +251,8 @@ final class ScheduledMaintenance
         if ($db === null) return null;
         try {
             $first = $db->query('SELECT MIN(applied_at) FROM schema_migrations')->fetchColumn();
-        } catch (Throwable) {
+        } catch (Throwable $e) {
+            Logger::exception('doctor.installed_at_unknown', $e);
             return null;
         }
         $time = is_string($first) && $first !== '' ? strtotime($first . ' UTC') : false;
