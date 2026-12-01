@@ -102,7 +102,7 @@ class PacketaHomeShipping extends PacketaShipping
     private static function addressError(?array $carrier, array $address): ?string
     {
         if (!isset($address['street']) && !isset($address['city']) && !isset($address['name'])) return null;
-        [$street, $houseNumber] = self::parseStreet((string)($address['street'] ?? ''));
+        [$street, $houseNumber] = self::splitStreet((string)($address['street'] ?? ''));
         if ($street !== '' && $houseNumber === '' && !empty($carrier['separate_house_number'])) return 'checkout.error.house_number_home';
         if (mb_strlen($street) > self::MAX_STREET || mb_strlen($houseNumber) > self::MAX_HOUSE_NUMBER) return 'checkout.error.street_too_long_home';
         if (mb_strlen(trim((string)($address['city'] ?? ''))) > self::MAX_CITY) return 'checkout.error.city_too_long_home';

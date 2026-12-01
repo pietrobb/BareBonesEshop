@@ -276,7 +276,8 @@
         pointInput.value = String(point.id);
         labelInput.value = label;
         show(label, false);
-        // A Z-BOX may refuse cash on delivery: the payment methods follow the chosen point (checked again on submit).
+        // R68 (review round 27, low): a Z-BOX may refuse cash on delivery, so the payment methods follow the chosen point
+        // (the order checks the point again).
         packetaGroup = point.group === 'zbox' ? 'zbox' : '';
         refreshCheckoutPayments();
       }, options);
