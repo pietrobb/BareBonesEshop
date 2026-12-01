@@ -12,6 +12,6 @@
 {{#if reason}}<p>Grund: {{reason}}</p>{{/if}}
 <p>{{customer_name}}, {{received_at}}</p>
 </blockquote>
-<p>Wir erstatten alle Zahlungen einschließlich der Kosten der ursprünglichen Lieferung spätestens binnen 14 Tagen ab Eingang des Widerrufs über dasselbe Zahlungsmittel, das Sie verwendet haben. Wir können die Rückzahlung verweigern, bis wir die Ware zurückerhalten haben oder Sie den Nachweis erbracht haben, dass Sie sie zurückgesandt haben. Bitte senden Sie die Ware binnen 14 Tagen zurück.</p>
+<p>Wir erstatten alle Zahlungen einschließlich der Lieferkosten (mit Ausnahme der zusätzlichen Kosten einer anderen Art der Lieferung als der von uns angebotenen günstigsten Standardlieferung) spätestens binnen 14 Tagen ab Eingang des Widerrufs {{#if cash_on_delivery}}per Überweisung auf das Konto, das Sie uns angeben{{else}}über dasselbe Zahlungsmittel, das Sie verwendet haben{{/if}}. Wir können die Rückzahlung verweigern, bis wir die Ware zurückerhalten haben oder Sie den Nachweis erbracht haben, dass Sie sie zurückgesandt haben. Bitte senden Sie die Ware binnen 14 Tagen zurück.</p>
 <p>Verkäufer: {{seller_name}} {{#if seller_email}}— {{seller_email}}{{/if}}</p>
 </body></html>

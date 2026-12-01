@@ -168,7 +168,7 @@ foreach ($entrypointBudgets as $relative => $budget) {
 
 $architectureBudgets = [
     // Loads Shared/Request/StoreScope always and only the route's page modules (Admin/Modules.php).
-    /* -3 lines R58 (review round 23, medium S3): the admin languages are the shipped ones (I18n::shippedLocales()) */ 'src/Entrypoints/Admin.php' => ['lines' => 284, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 5],
+    /* -3 lines R58 (review round 23, medium S3): the admin languages are the shipped ones (I18n::shippedLocales()); +2 R69: Backups page */ 'src/Entrypoints/Admin.php' => ['lines' => 286, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 5],
     // +2 functions, +10 lines R10: own or owner password/TOTP changes and creating an owner need the actor's current password; the legacy session that creates the first DB account is handed off and ended.
     'src/Entrypoints/Admin/AdminUsers.php' => ['lines' => 300, 'functions' => 15, 'max_function_lines' => 90, 'coupling' => 6],
     // R14 UX4: every signed-in admin account changes its own password and TOTP (current password, per-session throttle).
@@ -206,12 +206,14 @@ $architectureBudgets = [
     // +59 lines, +4 functions, +19 max function lines, +4 coupling R68 (review round 27, low L5 and medium M3): mail.manage in every store, the
     // current password for a staging copy and the Telegram/Packeta secrets, every recorded staging copy and its nginx warning.
     // +19 lines, +1 function, +3 function lines, +1 coupling R68 (review round 27, low L5): "Send test alert" (IncidentMonitor::sendTest()).
+    // R69 (review round 28, low): Admin → Backups, make and download a backup without a command line (BackupAdmin).
+    'src/Entrypoints/Admin/Backups.php' => ['lines' => 87, 'functions' => 5, 'max_function_lines' => 34, 'coupling' => 5],
     'src/Entrypoints/Admin/Integrations.php' => ['lines' => 226, 'functions' => 9, 'max_function_lines' => 116, 'coupling' => 14],
     'src/Entrypoints/Admin/MailDelivery.php' => ['lines' => 138, 'functions' => 3, 'max_function_lines' => 69, 'coupling' => 6],
     // Data files: route => page modules, side menu and page permissions.
     'src/Entrypoints/Admin/Modules.php' => ['lines' => 65, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 0],
     'src/Entrypoints/Admin/Navigation.php' => ['lines' => 45, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 0],
-    'src/Entrypoints/Admin/Permissions.php' => ['lines' => 50, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 0],
+    /* +1 line R69: Backups page */ 'src/Entrypoints/Admin/Permissions.php' => ['lines' => 51, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 0],
     // +lines: warehouse, feed and shipping/payment changes are audited; feeds are refused across stores (admin catalog audit).
     // +1 coupling R10 UX6: statuses in the admin's language (OrderStatusLabels).
     // +1 coupling R14 UX5: the payments page warns that bank transfer is hidden at checkout without a store IBAN (BankTransferInstructions).
@@ -230,7 +232,7 @@ $architectureBudgets = [
     // +3 lines, +2 coupling R65: Standard/Express prices apply in every store — saved only with shipping.manage in all of them.
     'src/Entrypoints/Admin/ShippingFile.php' => ['lines' => 143, 'functions' => 4, 'max_function_lines' => 50, 'coupling' => 9],
     // Admin UI refresh: the dashboard moved out of Operations.php (tiles, 14-day revenue, health, checklist, incidents, monitoring).
-    'src/Entrypoints/Admin/Dashboard.php' => ['lines' => 240, 'functions' => 11, 'max_function_lines' => 50, 'coupling' => 14],
+    /* +1 coupling R69 (review round 28, low): an incident shows what to do (IncidentMonitor::hint()) */ 'src/Entrypoints/Admin/Dashboard.php' => ['lines' => 240, 'functions' => 11, 'max_function_lines' => 50, 'coupling' => 15],
     // +1 coupling: BankTransferInstructions owns the variable symbol a bank transfer is matched by (A13.6).
     // +1 coupling: SalesReport gives the sales overview shop-local day boundaries (A15.1).
     // +1 coupling: OrderExport owns the order list filters shared by the sales overview and the CSV export (A15.2).
@@ -264,7 +266,7 @@ $architectureBudgets = [
     /* +7 lines, coupling +1 R66: the orders export needs orders.export and is audited (OrderExport::filters, AuditLog) */ 'src/Entrypoints/Admin/OrderOperations.php' => ['lines' => 98, 'functions' => 5, 'max_function_lines' => 32, 'coupling' => 12],
     // R65: the order's downloads card and "Deliver e-book" by hand (moved out of Orders.php, which is at its budget).
     'src/Entrypoints/Admin/OrderDigital.php' => ['lines' => 52, 'functions' => 2, 'max_function_lines' => 34, 'coupling' => 4],
-    /* R66: cancelling a payout still owed; R68 (L6): the IBAN's source and confirmation, the admin enters one (+39, +2 functions) */ 'src/Entrypoints/Admin/RefundPayout.php' => ['lines' => 126, 'functions' => 6, 'max_function_lines' => 42, 'coupling' => 5],
+    /* R66: cancelling a payout still owed; R68 (L6): the IBAN's source and confirmation, the admin enters one (+39, +2 functions); R69: the admin e-mails a new link (+21, +1 function) */ 'src/Entrypoints/Admin/RefundPayout.php' => ['lines' => 147, 'functions' => 7, 'max_function_lines' => 42, 'coupling' => 5],
     // R65: a warehouse's stock rows and moving free units to another warehouse (review round 25, medium 9).
     /* +6 lines R66: a stock transfer carries a one-time key (resubmitting moves nothing again) */ 'src/Entrypoints/Admin/WarehouseStock.php' => ['lines' => 87, 'functions' => 2, 'max_function_lines' => 50, 'coupling' => 5],
     // +1 coupling R50: Promotions lists the pricing.json cart rules that apply in checkout (Pricing::activeCartRules).
@@ -277,7 +279,7 @@ $architectureBudgets = [
     'src/Entrypoints/Admin/Complaints.php' => ['lines' => 70, 'functions' => 2, 'max_function_lines' => 55, 'coupling' => 4],
     // +1 line R58: shipping:file_method_save.
     // +1 line R65: warehouse:stock_transfer.
-    /* +2 lines R66: integrations actions */ 'src/Entrypoints/Admin/Request.php' => ['lines' => 94, 'functions' => 1, 'max_function_lines' => 9, 'coupling' => 2],
+    /* +2 lines R66: integrations actions; +1 R69: backups actions */ 'src/Entrypoints/Admin/Request.php' => ['lines' => 95, 'functions' => 1, 'max_function_lines' => 9, 'coupling' => 2],
     // +1 function, +1 coupling: adminCodeLabel shows stored codes (product/page status, attribute type) in the admin language (A15.5).
     // +lines: windowed pagination (first, last and a window around the current page) instead of one link per page.
     // +5 lines R21: a flash message lists its details (the rows an import or feed sync refused, and why).
@@ -313,7 +315,8 @@ $architectureBudgets = [
     // "Validate with Packeta" next to the label form and Packeta's refusal reasons shown to the admin.
     // +9 lines, +1 function R68 (review round 27, low): the labels of a shipped parcel are listed with "Download label" too
     // (renderShipmentLabelLinks), with the carrier's own tracking number; max_function_lines ratcheted to the current 22.
-    'src/Entrypoints/Admin/ShipmentLabels.php' => ['lines' => 130, 'functions' => 8, 'max_function_lines' => 22, 'coupling' => 6],
+    // +1 line R69 (review round 28, low): a label shows a parcel gone wrong (ShippingService::labelCarrierState()).
+    'src/Entrypoints/Admin/ShipmentLabels.php' => ['lines' => 131, 'functions' => 8, 'max_function_lines' => 22, 'coupling' => 6],
     // Packeta settings card (Admin → Shipping, PacketaSettings) and "Validate with Packeta" (packetAttributesValid dry run).
     // +47 lines, +1 function, +2 max_function_lines, +3 coupling: home delivery (packeta_home) — the carrier per destination
     // country, chosen from the synced Packeta carrier list (renderPacketaHomeCarriers), and validation of home-delivery parcels.
@@ -367,7 +370,7 @@ $architectureBudgets = [
     'src/Entrypoints/Storefront/ProductStatusPages.php' => ['lines' => 20, 'functions' => 1, 'max_function_lines' => 18, 'coupling' => 3],
     // R8 withdrawal function: identify → review → confirm; the rules live in Withdrawal.
     /* R66: the refund IBAN of an offline-paid order; R68 (M7b): a missing required IBAN, the hint (+3) */ 'src/Entrypoints/Storefront/WithdrawalPages.php' => ['lines' => 74, 'functions' => 1, 'max_function_lines' => 72, 'coupling' => 5],
-    /* R68 (M7b + L6): the e-mailed link to give or confirm the refund's IBAN */ 'src/Entrypoints/Storefront/RefundAccountPages.php' => ['lines' => 45, 'functions' => 1, 'max_function_lines' => 39, 'coupling' => 4],
+    /* R68 (M7b + L6): the e-mailed link to give or confirm the refund's IBAN; R69: the IBAN on file retyped in full (+1) */ 'src/Entrypoints/Storefront/RefundAccountPages.php' => ['lines' => 46, 'functions' => 1, 'max_function_lines' => 39, 'coupling' => 4],
     // R8 complaint form: identify → line, defect, remedy; the rules live in Complaints (order lookup shared with Withdrawal).
     'src/Entrypoints/Storefront/ComplaintPages.php' => ['lines' => 66, 'functions' => 1, 'max_function_lines' => 64, 'coupling' => 8],
 ];

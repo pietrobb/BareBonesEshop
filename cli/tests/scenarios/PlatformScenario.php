@@ -453,14 +453,20 @@ assert_true(str_contains($jsonLdSourceG6, 'JSON_HEX_TAG'), 'G6 JSON embed: share
 
 [$g6EraseRegistered, $g6EraseCustomerId] = Customers::register('g6-erase@example.com', 'StrongPass!123', 'G6 Erase');
 assert_true($g6EraseRegistered, 'G6 GDPR: audit-failure fixture customer is created');
-$g6EraseResult = with_expected_error_log(
-    'GDPR erase audit failed',
-    static fn() => GdprService::anonymizeCustomer((int)$g6EraseCustomerId, 'g6-test')
-);
-assert_equals('anonymized', (string)($g6EraseResult['status'] ?? ''), 'G6 GDPR: post-commit audit failure does not report erasure as failed');
-assert_equals('anonymized', (string)(Customers::byId((int)$g6EraseCustomerId)['status'] ?? ''), 'G6 GDPR: customer remains anonymized after audit logging failure');
+// R69 (review round 28, capability review): the 'erase' row is part of the erasure (a guest order's label is known erased
+// by it), so an erasure whose audit row cannot be written is rolled back and reported. Was: committed, audit best-effort.
+$g6EraseError = with_expected_error_log('GDPR erase audit failed', static function () use ($g6EraseCustomerId): ?string {
+    try {
+        GdprService::anonymizeCustomer((int)$g6EraseCustomerId, 'g6-test');
+        return null;
+    } catch (\Throwable $e) {
+        return get_class($e);
+    }
+});
+assert_true($g6EraseError !== null, 'G6 GDPR: an erasure whose audit row cannot be written is reported as failed');
+assert_true((string)(Customers::byId((int)$g6EraseCustomerId)['status'] ?? '') !== 'anonymized', 'G6 GDPR: the unrecorded erasure is rolled back whole');
 $gdprSourceG6 = file_get_contents(TEST_CLI_DIR . '/../src/GdprService.php') ?: '';
-assert_true(str_contains($gdprSourceG6, 'GDPR erase audit failed [{$errorId}]'), 'G6 GDPR: post-commit audit failure is logged with a correlation ID');
+assert_true(str_contains($gdprSourceG6, 'GDPR erase audit failed [{$errorId}]'), 'G6 GDPR: audit failure is logged with a correlation ID');
 
 // ============================================================
 // TEST 61: G3 stable multi-provider registry and frozen dispatch

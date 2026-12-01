@@ -46,5 +46,6 @@ return [
     'email_templates' => 'emails.manage',
     'mail'       => 'mail.manage', // SMTP login of the whole installation: owner only
     'integrations' => 'mail.manage', // R66: alert addresses, Telegram, Packeta key, staging copy of the whole installation: owner only
+    'backups' => 'mail.manage', // R69: a backup is a copy of every store's customers, as the staging copy
     'stores'     => 'stores.manage',
 ];

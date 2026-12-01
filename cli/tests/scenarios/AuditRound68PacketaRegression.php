@@ -365,12 +365,14 @@ try {
     $r68Answers['packetStatus'] = new RuntimeException('connection timed out');
     $r68Calls = [];
     $r68Broken = PacketaTracking::pollStore($r68Pk);
+    $r68BrokenCalls = count($r68Calls);
     $r68Run = ['deadline' => microtime(true) - 1, 'failures' => 0, 'stopped' => false];
     $r68Calls = [];
     $r68Late = PacketaTracking::pollStore($r68Pk, 100, $r68Run);
     $r68LateCalls = count($r68Calls);
-    // Counted per parcel asked about: an earlier scenario's label with a non-Packeta AWB fails before the transport.
-    assert_equals([5, true, 0, true], [$r68Broken['polled'] ?? null, $r68Broken['stopped'] ?? null, $r68LateCalls, $r68Run['stopped']],
+    // Counted as calls to Packeta: an earlier scenario's label with a non-Packeta AWB fails before the transport, and
+    // since R69 (review round 28, low) such a fault of one parcel does not count towards the 5 (it was polled, so not 'polled').
+    assert_equals([5, true, 0, true], [$r68BrokenCalls, $r68Broken['stopped'] ?? null, $r68LateCalls, $r68Run['stopped']],
         'R68 low: the tracking run stops after 5 consecutive failed calls (was: every parcel waited its timeout) and once its time budget is spent');
 
     $r68Codes = ['4300000001' => 9];

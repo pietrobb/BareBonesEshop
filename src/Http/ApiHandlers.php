@@ -563,16 +563,17 @@ function apiPaymentMethods(): array {
     if (!preg_match('/^[A-Z]{2}$/', $country)) {
         return ['error' => 'Invalid country'];
     }
-    $currency = strtolower(trim(Security::str($_GET['currency'] ?? 'eur')));
-    if (!preg_match('/^[a-z]{3}$/', $currency)) {
-        return ['error' => 'Invalid currency'];
-    }
     $amount = Security::int($_GET['amount'] ?? 0);
     $shippingMethod = Security::code($_GET['shipping_method'] ?? '');
     // Fees as the order charges them in its VAT scenario (country + optional buyer VAT ID).
     $vat = CheckoutService::previewVatContext($country, apiPreviewVatId(), $shippingMethod, apiPreviewBillingCountry(), apiPreviewCompany(), apiPreviewResidence());
     $cart = Cart::enriched($vat['context']);
     $cart['items'] = CheckoutService::availableItems($cart['items'] ?? []);
+    // R69 (review round 28, low): without one, the cart's currency (the charged one), else the store's (was: EUR).
+    $currency = strtolower(trim(Security::str($_GET['currency'] ?? ($cart['items'][0]['currency'] ?? StoreContext::current()->currency()))));
+    if (!preg_match('/^[a-z]{3}$/', $currency)) {
+        return ['error' => 'Invalid currency'];
+    }
     $digitalOnly = cartIsDigitalOnly($cart['items']);
     if ($digitalOnly) {
         $shippingMethod = 'digital';
@@ -868,6 +869,13 @@ function checkoutExecute(array $input, ?array $runtimeConfig = null): array {
     // Shipping rates include domestic VAT like catalog prices; zero-rated sales are charged them net.
     $shippingCost = CheckoutService::chargedShipping($shippingCost, $vat, $cartCurrency);
     $codSurcharge = CheckoutService::chargedShipping($codSurcharge, $vat, $cartCurrency);
+    if (!$digitalOnly) {
+        // R69 (review round 28, medium 3/4): the cheapest standard delivery offered with this order, as charged — what a
+        // withdrawal refunds of the delivery at most (Withdrawal::cheapestStandardDelivery()), at this order's prices.
+        $standard = ShippingService::cheapestStandardPrice(ShippingService::calculateRates($country, $totalWeight, $cart['subtotal'] - $totalDiscount, false,
+            $totalVolume, ShippingService::physicalQuantity($cart['items']), $cartCurrency));
+        if ($standard !== null) $selectedRate['standard_delivery'] = CheckoutService::chargedShipping($standard, $vat, $cartCurrency);
+    }
 
     $currency = $cart['items'][0]['currency'] ?? 'eur';
     $paymentBaseAmount = max(0, $cart['subtotal'] - $totalDiscount) + $shippingCost + $codSurcharge;

@@ -254,7 +254,7 @@ assert_true(!isset(json_decode((string)file_get_contents(TEST_CLI_DIR . '/../pri
 $r9lKept = [
     // test seams
     'setConfig', 'setDir', 'useBackend', 'resetBackend', 'setFixtureTransport', 'setDefaultWait', 'setRules', 'setBlocksDir', 'setThemesDir',
-    'useMysqlDumper', 'useMysqlDatabase', 'lastCaptured', 'clearCaptured',
+    'useMysqlDumper', 'useMysqlDatabase', 'useBackups', 'lastCaptured', 'clearCaptured',
     // adapter contracts an external implementation fulfils
     'reindexAll', 'pushCustomer', 'pushProduct',
     // read by cli/tests/ThemeContractProbe.php, which theme-check and the theme update gate run in production

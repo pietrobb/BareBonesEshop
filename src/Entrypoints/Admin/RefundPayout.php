@@ -61,7 +61,28 @@ function renderPayoutIbanCell(array $payout, int $orderId, bool $canRefund): voi
         <input name="refund_iban" maxlength="42" autocomplete="off" spellcheck="false" aria-label="<?= esc(I18n::t('admin.order.payout_set_iban')) ?>" placeholder="IBAN" required>
         <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.order.payout_set_iban')) ?></button>
     </form>
+    <?php /* R69 (review round 28, low): the customer's link expired or got lost — a new one (the old one stops working). */ ?>
+    <form method="post" action="admin.php?p=order&id=<?= $orderId ?>&action=refund_payout_link" data-refund-payout-link>
+        <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
+        <input type="hidden" name="rma_id" value="<?= (int)$payout['rma_id'] ?>">
+        <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.order.payout_resend_link')) ?></button>
+    </form>
     <?php endif;
+}
+
+/** POST ?p=order&id=N&action=refund_payout_link — R69: e-mails the customer a new IBAN link (ManualRefundPayout::resendIbanLink()). */
+function handleOrderRefundPayoutLink(): void {
+    Security::adminRequire('orders.refund');
+    $orderId = Security::int($_GET['id'] ?? 0);
+    try {
+        $sent = ManualRefundPayout::resendIbanLink($orderId, Security::int($_POST['rma_id'] ?? 0));
+        setFlash($sent ? 'ok' : 'err', I18n::t($sent ? 'admin.order.msg.payout_link_sent' : 'admin.order.msg.payout_link_refused'));
+    } catch (\Throwable $e) {
+        Logger::phpLog("Refund payout IBAN link error [{$orderId}]: " . $e->getMessage());
+        setFlash('err', I18n::t('admin.order.msg.refund_error'));
+    }
+    header("Location: admin.php?p=order&id={$orderId}");
+    exit;
 }
 
 /** The return list's note on a return whose refund awaits its payout (its "Refunded" is done, the payout is on the order page). */

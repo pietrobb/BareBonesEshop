@@ -59,5 +59,6 @@ return [
     'email_templates' => ['EmailTemplates'],
     'mail'       => ['MailDelivery'],
     'integrations' => ['Integrations'],
+    'backups'    => ['Integrations', 'Backups'],
     'stores'     => ['StoreSettings', 'StoreManagement'],
 ];

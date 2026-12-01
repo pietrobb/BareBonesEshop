@@ -619,14 +619,12 @@ class GdprService {
             self::assertRegistryCovered('erase', array_keys($rows));
             self::recordErasure($db, $customerId, $customerId, $ownership);
             $retained = count(self::customerOrderIds($db, $ownership));
+            self::logErasure($customerId, $origEmail, $actor, $rows);
             $db->commit();
         } catch (\Throwable $e) {
             $db->rollBack();
             throw $e;
         }
-
-        // 6) Audit event is best-effort after commit; it must not turn completed erasure into a reported failure.
-        self::logErasure($customerId, $origEmail, $actor, $rows);
 
         return [
             'status' => 'anonymized',
@@ -656,12 +654,12 @@ class GdprService {
             self::assertRegistryCovered('erase', array_keys($rows));
             self::recordErasure($db, null, 'guest', $ownership);
             $retained = count(self::customerOrderIds($db, $ownership));
+            self::logErasure(null, $email, $actor, $rows);
             $db->commit();
         } catch (\Throwable $e) {
             if ($db->inTransaction()) $db->rollBack();
             throw $e;
         }
-        self::logErasure(null, $email, $actor, $rows);
         return ['status' => 'anonymized', 'customer_id' => null, 'rows' => $rows, 'retained_orders' => $retained, 'retained_refund_ibans' => self::$keptRefundIbans];
     }
 
@@ -680,6 +678,12 @@ class GdprService {
         ]);
     }
 
+    /**
+     * R69 (review round 28, capability review): the 'erase' row is written in the erasing transaction. It is what tells a
+     * guest order erased (ShippingService::orderErased(), addressErasedSince()) and what staging copies take erasures
+     * from; an erasure that cannot be recorded is rolled back and reported. Was: best-effort after the commit, so a failed
+     * write left the order's label blanked but the order not known as erased, and its next download stored the label again.
+     */
     private static function logErasure(?int $customerId, string $email, string $actor, array $rows): void {
         try {
             self::logEvent([
@@ -691,7 +695,8 @@ class GdprService {
             ]);
         } catch (\Throwable $e) {
             $errorId = bin2hex(random_bytes(6));
-            Logger::phpLog("GDPR erase audit failed [{$errorId}] for " . ($customerId !== null ? "customer #{$customerId}" : 'a guest') . ': ' . $e->getMessage());
+            Logger::phpLog("GDPR erase audit failed [{$errorId}] for " . ($customerId !== null ? "customer #{$customerId}" : 'a guest') . ', the erasure is rolled back: ' . $e->getMessage());
+            throw $e;
         }
     }
 
@@ -750,6 +755,21 @@ class GdprService {
         $stmt = self::prepare($db, "SELECT COUNT(*) FROM orders WHERE store_id = ? AND customer_id IS NULL AND LOWER(customer_email) = LOWER(?) AND created_at > ?");
         $stmt->execute([$store, $email, (string)$erasedAt]);
         return ['erased_at' => (string)$erasedAt, 'new_data' => (int)$stmt->fetchColumn() + self::guestCartsAndRequests($db, $email)];
+    }
+
+    /**
+     * R69 (review round 28, medium): whether an erasure of the address in the current store — a guest's, or an account's,
+     * which takes the guest orders of its address too — was recorded at or after $since (an order's created_at). Null
+     * when it cannot be checked (a restore holds the salt aside).
+     */
+    public static function addressErasedSince(string $email, string $since): ?bool {
+        $email = Str::normalizeEmail($email);
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) return false;
+        $hash = self::hashPiiOrNull(strtolower($email));
+        if ($hash === null) return null;
+        $stmt = self::prepare(Db::get(), "SELECT 1 FROM gdpr_events WHERE store_id = ? AND action = 'erase' AND email_hash = ? AND created_at >= ? LIMIT 1");
+        $stmt->execute([StoreContext::current()->id(), $hash, $since]);
+        return $stmt->fetchColumn() !== false;
     }
 
     /** Erasure shared by accounts and guests: mail log, audit trail, coupon uses and eraseCustomerContent(). */

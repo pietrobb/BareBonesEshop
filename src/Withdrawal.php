@@ -185,10 +185,11 @@ class Withdrawal {
      * physical lines): a withdrawal statement of the order exists, and each of those lines is in one, or all of its units
      * came back through returns opened within the withdrawal period (a return there is how the consumer withdraws too).
      * A partial withdrawal is not: its delivery is not refunded (InvoiceService::withdrawnDeliveryLine()).
+     * R69 (review round 28, low): returns opened within the period alone count too — the consumer who sent all goods back
+     * through the account withdrew without a separate statement (was: no statement, no delivery refund).
      */
     public static function withdrewAllGoods(array $order, array $physical): bool {
         $statements = self::forOrder((int)$order['id']);
-        if ($statements === []) return false;
         $covered = [];
         foreach ($statements as $statement) {
             foreach ((array)(json_decode((string)$statement['items'], true) ?: []) as $itemId => $qty) $covered[(int)$itemId] = true;
@@ -207,28 +208,41 @@ class Withdrawal {
     }
 
     /**
-     * R68 (review round 27, medium M7a): the price of the cheapest standard delivery the shop offers now to the order's
-     * destination for its weight, without cash on delivery (minor units of the order's currency); in-store pickup is no
-     * delivery and does not count. Null when none can be priced (the refund then takes what the order paid for delivery).
+     * R68 (review round 27, medium M7a): the price of the cheapest standard delivery to the order's destination for its
+     * weight, without cash on delivery (minor units of the order's currency); in-store pickup is no delivery and does not
+     * count. Null when none can be priced (the refund then takes what the order paid for delivery).
+     * R69 (review round 28, medium 3/4): as offered with the order — checkout records it in the shipping snapshot
+     * (standard_delivery), so a later price change or free-shipping promotion does not lower the refund. An order placed
+     * before carries none: today's offer then, with the free-shipping threshold met by what the buyer paid for the goods
+     * after discounts (was: the subtotal before them, so a coupon that took the order under the threshold refunded nothing).
      */
     public static function cheapestStandardDelivery(array $order): ?int {
+        $snapshot = json_decode((string)($order['shipping_rate_snapshot'] ?? ''), true);
+        if (is_array($snapshot) && is_int($snapshot['standard_delivery'] ?? null)) return max(0, $snapshot['standard_delivery']);
         $country = strtoupper((string)(OrderAddress::delivery($order)['country'] ?? ''));
         if ($country === '') return null;
+        $paidForGoods = max(0, (int)($order['subtotal'] ?? 0) - abs((int)($order['discount_amount'] ?? 0)));
         try {
-            $rates = ShippingService::calculateRates($country, (int)($order['shipping_weight_g'] ?? 0), (int)($order['subtotal'] ?? 0), false, 0, 0,
+            $rates = ShippingService::calculateRates($country, (int)($order['shipping_weight_g'] ?? 0), $paidForGoods, false, 0, 0,
                 strtoupper((string)($order['currency'] ?? '')) ?: null);
         } catch (Throwable $e) {
             Logger::warning('withdrawal.delivery_rates_failed', ['order_id' => (int)($order['id'] ?? 0), 'exception_type' => get_class($e)]);
             return null;
         }
-        $cheapest = null;
-        foreach ($rates as $rate) {
-            $code = (string)($rate['method_code'] ?? $rate['key'] ?? '');
-            if (($rate['carrier'] ?? '') === 'pickup' || ($rate['service_type'] ?? '') === 'store_pickup' || ShippingService::isPickupMethod($code)) continue;
-            $price = max(0, (int)($rate['base_price'] ?? $rate['price'] ?? 0));
-            $cheapest = $cheapest === null ? $price : min($cheapest, $price);
+        return ShippingService::cheapestStandardPrice($rates);
+    }
+
+    /**
+     * R69 (review round 28, low): a purchase for a business (a company, company or VAT ID in the billing details) — the
+     * consumer's right of withdrawal and its delivery refund (InvoiceService::withdrawnDeliveryLine()) do not apply to it.
+     * A company name in the delivery address alone (goods sent to a workplace) does not make the buyer a business.
+     */
+    public static function businessPurchase(array $order): bool {
+        $billing = OrderAddress::billing($order);
+        foreach (OrderAddress::COMPANY_KEYS as $key) {
+            if (trim((string)($billing[$key] ?? '')) !== '') return true;
         }
-        return $cheapest;
+        return false;
     }
 
     /**
@@ -245,11 +259,13 @@ class Withdrawal {
     }
 
     /**
-     * R68 (review round 27, medium M7b): the IBAN is required where the shop holds money to pay back (paid by transfer, or
-     * collected on delivery); optional where none was paid yet (a cash-on-delivery parcel on its way: a refused parcel owes
-     * nothing back). A missing one is asked for by e-mail once the return opens (openStatementReturn()).
+     * R68 (review round 27, medium M7b): whether the shop holds money of the order to pay back (paid by transfer, or
+     * collected on delivery); none where nothing was paid yet (a cash-on-delivery parcel on its way: a refused parcel owes
+     * nothing back). R69 (review round 28, medium 5): the form's hint only — the IBAN is never required (art. 11a of
+     * Directive 2023/2673 lets the form ask for the name, the contract and the e-mail); a missing one is asked for by e-mail
+     * once the return opens (openStatementReturn()).
      */
-    public static function ibanRequired(array $order): bool {
+    public static function holdsPayment(array $order): bool {
         return self::asksIban($order) && in_array((string)($order['payment_status'] ?? ''), ['paid', 'partially_refunded'], true);
     }
 
@@ -374,9 +390,8 @@ class Withdrawal {
 
     /**
      * Record the statement for the selected open lines (order_item ids) and acknowledge it. On an order paid back by
-     * hand (asksIban()) the form asks for the IBAN and a mistyped one is refused (iban_invalid); R68: a missing one too
-     * where the shop holds the money (iban_required, ibanRequired()), else it is asked for by e-mail when the return opens
-     * (refundAccountMail(), which also has the customer confirm one typed here). Once the goods were delivered the statement
+     * hand (asksIban()) the form asks for the IBAN and a mistyped one is refused (iban_invalid); R69: a missing one is
+     * asked for by e-mail when the return opens (refundAccountMail(), which also has the customer confirm one typed here). Once the goods were delivered the statement
      * opens a return of the withdrawn lines carrying it, so receiving them leads to the refund and its payout
      * (ManualRefundPayout). Goods still on their way: the IBAN waits on the statement until the order is delivered or
      * the refused parcel comes back as returned (openWithdrawnReturn()), or a return is opened before that.
@@ -387,10 +402,9 @@ class Withdrawal {
         $reason = mb_substr(trim($reason), 0, 2000);
         $iban = '';
         if (self::asksIban($order)) {
-            $iban = ManualRefundPayout::normalizeIban((string)$refundIban);
+            // R69 (review round 28, low): a Czech or Slovak account in its domestic form too (ManualRefundPayout::ibanFromInput()).
+            $iban = ManualRefundPayout::ibanFromInput((string)$refundIban, ManualRefundPayout::orderCountry($order));
             if ($iban !== '' && !BankTransferInstructions::validIban($iban)) return ['ok' => false, 'error' => 'iban_invalid', 'id' => 0, 'received_at' => '', 'confirmation' => '', 'rma_id' => 0];
-            // R68 (review round 27, medium M7b): required where the shop holds the money to pay back (ibanRequired()).
-            if ($iban === '' && $refundIban !== null && self::ibanRequired($order)) return ['ok' => false, 'error' => 'iban_required', 'id' => 0, 'received_at' => '', 'confirmation' => '', 'rma_id' => 0];
         }
         $db = Db::get();
         $db->beginTransaction();
@@ -448,6 +462,8 @@ class Withdrawal {
             'received_at' => ShopTime::stamp($receivedAt, (string)($order['locale'] ?? ''), (string)($order['store_id'] ?? '') ?: null),
             'items' => array_map(static fn(array $l): array => ['name' => (string)$l['name'], 'sku' => (string)$l['sku'], 'quantity' => (int)$l['quantity']], array_values($lines)),
             'reason' => $reason,
+            // R69 (review round 28, low): cash on delivery is refunded by bank transfer, not "the same way you paid".
+            'cash_on_delivery' => OrderWorkflow::isCashOnDelivery($order),
             'seller_name' => (string)($seller['name'] ?? ''),
             'seller_email' => (string)($seller['email'] ?? ''),
         ], (int)$order['id']);

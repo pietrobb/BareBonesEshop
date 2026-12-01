@@ -51,6 +51,11 @@ class OrderWorkflow {
     /** An order paid by cash on delivery whose money the carrier has not collected yet. */
     public static function isUnpaidCashOnDelivery(array $order): bool {
         if (!in_array((string)($order['payment_status'] ?? 'pending'), ['pending', ''], true)) return false;
+        return self::isCashOnDelivery($order);
+    }
+
+    /** An order paid by cash on delivery, by the payment method frozen on it (paid or not). */
+    public static function isCashOnDelivery(array $order): bool {
         $type = self::paymentServiceType($order);
         return $type !== '' ? $type === 'cod' : PaymentService::isCashOnDelivery((string)($order['payment_method'] ?? ''));
     }

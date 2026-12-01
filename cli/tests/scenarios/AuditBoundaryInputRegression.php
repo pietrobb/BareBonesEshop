@@ -136,6 +136,12 @@ try {
     Customers::register($a102Email, 'A102-strong-pass!', 'Array Tester');
     $r7rEmail = 'r7r-erase-' . bin2hex(random_bytes(3)) . '@example.com';
     Customers::register($r7rEmail, 'R7r-strong-pass!', 'Erase Tester');
+    // R69: an erasure writes its gdpr_events row in its transaction (a shop has the table from add_gdpr_tables); in the
+    // full suite the table is created later (AuditBoundaryOutputRegression), so it is created here as there.
+    if (!Db::tableExists('gdpr_events', Db::get())) {
+        try { (require dirname(TEST_CLI_DIR) . '/migrations/20260425033813_add_gdpr_tables.php')->up(Db::get(), true); } catch (PDOException $e) {}
+        (require dirname(TEST_CLI_DIR) . '/migrations/20261012180000_gdpr_events_store.php')->up(Db::get(), true);
+    }
     // R18: the sign-in form admits confirmed addresses only.
     Db::get()->prepare('UPDATE customers SET email_verified_at = ' . Db::now() . ' WHERE email IN (?, ?)')->execute([$a102Email, $r7rEmail]);
     $a102Customer = $a102Session();

@@ -5,8 +5,8 @@
  * Responsibilities:
  *   1. Pick the configured MailAdapter (LogMail / SmtpMail / SesMail).
  *   2. Load a template for the requested locale (with fallback order).
- *   3. Render placeholders (reusing worker.php template syntax:
- *      {{var}}, {{#if var}}...{{/if}}, {{#each items}}...{{/each}}).
+ *   3. Render placeholders: {{var}}, {{#if var}}...{{else}}...{{/if}} (nestable),
+ *      {{#each items}}...{{/each}}.
  *   4. Build a final message (From, subject, html + text parts).
  *   5. Write an email_log row BEFORE sending, then update status.
  *   6. Return a structured result for worker / admin callers.
@@ -229,7 +229,7 @@ class MailService {
         $subject = $source['subject'] ?? $template;
         $text    = $source['text'] ?? '';
 
-        // Render in template-engine order used by worker.php: each → if → vars
+        // Render order: each → if/else → vars
         $html    = self::renderString($html, $vars);
         // Subject and plain-text body are not HTML: values go in verbatim (no &amp; in links).
         $subject = trim(str_replace(["\r", "\n"], ' ', self::renderString($subject, $vars, false)));
@@ -258,7 +258,7 @@ class MailService {
     }
 
     /**
-     * Expand {{#each}} / {{#if}} / {{var}} — matches worker.php renderTemplate. Every placeholder
+     * Expand {{#each}} / {{#if}}…{{else}}…{{/if}} (nestable) / {{var}}. Every placeholder
      * is replaced in one pass over the template, so a value that itself contains "{{other}}"
      * (a customer name, an item name) is output literally, never expanded.
      */
@@ -282,10 +282,17 @@ class MailService {
             return $out;
         }, $tpl);
 
-        // {{#if key}}...{{/if}}
-        $tpl = (string)preg_replace_callback('/\{\{#if\s+(\w+)\}\}(.*?)\{\{\/if\}\}/s', function ($m) use ($vars) {
-            return !empty($vars[$m[1]]) ? $m[2] : '';
-        }, $tpl);
+        // {{#if key}}...{{else}}...{{/if}}, innermost block first so a nested block pairs with its own {{/if}} (R69: the
+        // R68 templates use {{else}}, the order confirmation nests {{#if bank_account}} in {{#if bank_transfer}}).
+        $innermost = '/\{\{#if\s+(\w+)\}\}((?:(?!\{\{#if\s|\{\{\/if\}\}).)*+)\{\{\/if\}\}/s';
+        do {
+            $expanded = preg_replace_callback($innermost, static function (array $m) use ($vars): string {
+                $branches = explode('{{else}}', $m[2], 2);
+                return !empty($vars[$m[1]]) ? $branches[0] : ($branches[1] ?? '');
+            }, $tpl, -1, $count);
+            if ($expanded === null) break;
+            $tpl = $expanded;
+        } while ($count > 0);
 
         // {{var}} — one pass over the template: values are never rescanned, unknown or non-scalar
         // placeholders become empty. Row values from {{#each}} were sealed above and are unsealed last.

@@ -137,6 +137,10 @@ final class PacketaTracking
                 $run['failures'] = 0;
             } catch (Throwable $e) {
                 Logger::warning('packeta.tracking_failed', ['label_id' => (int)$label['id'], 'fault' => $e instanceof PacketaApiException ? $e->fault : get_class($e)]);
+                // R69 (review round 28, low): a fault of this one parcel (an AWB that is no packet id, a packet Packeta
+                // does not know) says nothing of Packeta: it neither counts towards the limit nor resets it. Was: five
+                // such parcels in a row ended the run with a false "Packeta unavailable" incident.
+                if (self::parcelFault($e)) continue;
                 if (++$run['failures'] >= self::FAILURE_LIMIT) {
                     IncidentMonitor::report('shipping.packeta_tracking_unavailable', 'shipping', 'warning', ['count' => $run['failures']]);
                     $run['stopped'] = true;
@@ -164,8 +168,15 @@ final class PacketaTracking
             }
             // Without the stored code (before migration 20261202090000) a flagged status is reported when the label changes.
             if (!$codes && !$handled) continue;
-            $flag = self::FLAGGED[$code] ?? ($returning ? 'returning' : null);
-            if ($flag === null || $code === $previousCode || ($flag === 'returning' && $wasReturning)) continue;
+            // R69 (review round 28, low): a parcel turning back (isReturning) is reported when it starts to, whether or not
+            // its code changed with it. Was: only together with a new code. A flagged code is reported when it is new.
+            $flag = null;
+            if (isset(self::FLAGGED[$code])) {
+                if ($code !== $previousCode) $flag = self::FLAGGED[$code];
+            } elseif ($returning && !$wasReturning) {
+                $flag = 'returning';
+            }
+            if ($flag === null || ($flag === 'returning' && $wasReturning)) continue;
             $counts['flagged']++;
             IncidentMonitor::report('shipping.packeta_parcel_' . $flag, 'shipping', 'warning', [
                 'order_id' => (int)$label['order_id'], 'awb' => (string)$label['awb'], 'status_code' => $code,
@@ -174,5 +185,11 @@ final class PacketaTracking
         }
         $counts['stopped'] = $run['stopped'];
         return $counts;
+    }
+
+    /** R69: the failure concerns the asked parcel only (its AWB is no packet id, or Packeta knows no such packet). */
+    private static function parcelFault(Throwable $e): bool
+    {
+        return $e instanceof InvalidArgumentException || ($e instanceof PacketaApiException && $e->fault === 'PacketIdFault');
     }
 }

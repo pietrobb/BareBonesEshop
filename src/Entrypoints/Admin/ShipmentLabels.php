@@ -64,7 +64,8 @@ function renderShipmentLabelLinks(array $order, array $labels): void {
         <?= (int)($label['cod_amount'] ?? 0) > 0
             ? esc(I18n::format('admin.shipment.label_cod', ['amount' => I18n::price((int)$label['cod_amount'], (string)$order['currency'])]))
             : esc(I18n::t('admin.shipment.label_prepaid')) ?>
-        <?php if (!empty($label['id']) && Security::adminCan('orders.print')): ?> · <a href="admin.php?p=shipping_label&amp;id=<?= (int)$order['id'] ?>&amp;label=<?= (int)$label['id'] ?>" target="_blank" rel="noopener" data-label-download><?= esc(I18n::t('admin.shipment.label_download')) ?></a><?php endif; ?></p>
+        <?php if (!empty($label['id']) && Security::adminCan('orders.print')): ?> · <a href="admin.php?p=shipping_label&amp;id=<?= (int)$order['id'] ?>&amp;label=<?= (int)$label['id'] ?>" target="_blank" rel="noopener" data-label-download><?= esc(I18n::t('admin.shipment.label_download')) ?></a><?php endif; ?>
+        <?php if (($state = ShippingService::labelCarrierState($label)) !== null): ?><br><strong class="form-error" data-label-state="<?= esc($state) ?>"><?= esc(I18n::t('admin.shipment.label_state.' . $state)) ?></strong><?php endif; ?></p>
     <?php endforeach;
 }
 

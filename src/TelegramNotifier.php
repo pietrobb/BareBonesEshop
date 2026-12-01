@@ -51,6 +51,7 @@ final class TelegramNotifier
             'Since: ' . $incident['occurred_at'],
             'Correlation: ' . $incident['correlation_id'],
         ];
+        if ((string)($incident['hint'] ?? '') !== '') $lines[] = 'What to do: ' . $incident['hint'];
         return implode("\n", $lines);
     }
 }

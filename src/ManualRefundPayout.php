@@ -25,9 +25,42 @@ final class ManualRefundPayout {
         return trim((string)($order['payment_id'] ?? '')) === '';
     }
 
+    /** R69 (review round 28, low): days an e-mailed IBAN link stays valid; the admin may send a new one (resendIbanLink()). */
+    public const IBAN_LINK_DAYS = 30;
+
     /** An IBAN as typed (spaces, hyphens, dots, lower case) in its compact upper-case form. */
     public static function normalizeIban(string $iban): string {
         return strtoupper((string)preg_replace('/[\s.\-]+/u', '', $iban));
+    }
+
+    /**
+     * R69 (review round 28, low): the IBAN of an account typed by a customer of $country — an IBAN as normalizeIban(), or
+     * a Czech or Slovak account in its domestic form "[prefix-]number/bank code" ("19-2000145399/0800") turned into its
+     * IBAN when the prefix and number pass the national weighted check (mod 11). Anything else is returned normalized (an
+     * invalid IBAN the caller refuses).
+     */
+    public static function ibanFromInput(string $typed, string $country): string {
+        $compact = (string)preg_replace('/\s+/u', '', $typed);
+        $country = strtoupper(trim($country));
+        if (!in_array($country, ['CZ', 'SK'], true) || !preg_match('~^(?:(\d{1,6})-)?(\d{2,10})/(\d{4})$~', $compact, $m)) return self::normalizeIban($typed);
+        $prefix = str_pad($m[1], 6, '0', STR_PAD_LEFT);
+        $number = str_pad($m[2], 10, '0', STR_PAD_LEFT);
+        $weighted = static function (string $digits, array $weights): bool {
+            $sum = 0;
+            foreach (str_split($digits) as $i => $digit) $sum += (int)$digit * $weights[$i];
+            return $sum % 11 === 0;
+        };
+        if (!$weighted($prefix, [10, 5, 8, 4, 2, 1]) || !$weighted($number, [6, 3, 7, 9, 10, 5, 8, 4, 2, 1]) || (int)$number === 0) return self::normalizeIban($typed);
+        $bban = $m[3] . $prefix . $number;
+        $remainder = 0;
+        foreach (str_split($bban . (ord($country[0]) - 55) . (ord($country[1]) - 55) . '00') as $digit) $remainder = ($remainder * 10 + (int)$digit) % 97;
+        return $country . str_pad((string)(98 - $remainder), 2, '0', STR_PAD_LEFT) . $bban;
+    }
+
+    /** R69: the country an order's refund account is read for (ibanFromInput()): billing, else delivery, else the store's. */
+    public static function orderCountry(array $order): string {
+        $country = (string)(OrderAddress::billing($order)['country'] ?? '') ?: (string)(OrderAddress::delivery($order)['country'] ?? '');
+        return strtoupper($country !== '' ? $country : (string)(StoreContext::current()->config()['country'] ?? ''));
     }
 
     /** Country, check digits and the last four characters only ("SK31 **** 1234"), for lists and the customer's account. */
@@ -92,42 +125,63 @@ final class ManualRefundPayout {
      * return's refund (its hash stored on the return, the token itself only e-mailed: Withdrawal::refundAccountMail()). '' without the
      * columns (migration window).
      */
-    public static function issueIbanToken(int $rmaId): string {
+    public static function issueIbanToken(int $rmaId, ?int $now = null): string {
         if ($rmaId <= 0 || !Db::hasColumn('rma_requests', 'iban_token')) return '';
-        $token = bin2hex(random_bytes(24));
+        // R69 (review round 28, low): the issue time rides in the token (its hash covers it, so it cannot be changed):
+        // returnByIbanToken() refuses it after IBAN_LINK_DAYS. Was: valid until used.
+        $token = bin2hex(random_bytes(24)) . sprintf('%08x', $now ?? time());
         Db::get()->prepare('UPDATE rma_requests SET iban_token = ? WHERE id = ? AND store_id = ?')
             ->execute([hash('sha256', $token), $rmaId, StoreContext::current()->id()]);
         return $token;
     }
 
-    /** The open return a link token belongs to (null: unknown, used or its return closed). */
-    public static function returnByIbanToken(string $token): ?array {
-        if (!preg_match('/^[a-f0-9]{48}$/', $token) || !Db::hasColumn('rma_requests', 'iban_token')) return null;
+    /**
+     * The open return a link token belongs to (null: unknown, used, expired or its return closed). R69: a token is valid
+     * IBAN_LINK_DAYS from its issue (one from before R69, without the time, from its return's opening).
+     */
+    public static function returnByIbanToken(string $token, ?int $now = null): ?array {
+        if (!preg_match('/^[a-f0-9]{48}([a-f0-9]{8})?$/', $token, $m) || !Db::hasColumn('rma_requests', 'iban_token')) return null;
         $stmt = Db::get()->prepare("SELECT * FROM rma_requests WHERE iban_token = ? AND store_id = ? AND status IN ('requested', 'approved', 'received') LIMIT 1");
         $stmt->execute([hash('sha256', $token), StoreContext::current()->id()]);
         $rma = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
-        return $rma !== null && hash_equals((string)$rma['iban_token'], hash('sha256', $token)) ? $rma : null;
+        if ($rma === null || !hash_equals((string)$rma['iban_token'], hash('sha256', $token))) return null;
+        $issued = isset($m[1]) ? (int)hexdec($m[1]) : (int)strtotime((string)$rma['created_at'] . ' UTC');
+        return ($now ?? time()) - $issued <= self::IBAN_LINK_DAYS * 86400 ? $rma : null;
     }
 
     /**
-     * R68 (review round 27, M7b + L6): the customer gave ($iban) or confirmed (empty $iban: the one on file) the account of
-     * the return's refund through the e-mailed link. The token is used up. Errors: invalid_link, iban_invalid, iban_required.
+     * R69 (review round 28, low): the admin e-mails the customer a new link to give or confirm the IBAN of this order's
+     * return (the old link stops working). False when the return is not this order's, or its IBAN may be paid to already.
+     */
+    public static function resendIbanLink(int $orderId, int $rmaId): bool {
+        $order = Orders::byId($orderId);
+        $rma = Rma::byId($rmaId);
+        if (!$order || !self::paidBackByHand($order) || !$rma || (int)$rma['order_id'] !== $orderId || self::ibanUsable($rma)) return false;
+        return in_array(Withdrawal::refundAccountMail($order, $rmaId), ['sent', 'logged', 'queued'], true);
+    }
+
+    /**
+     * R68 (review round 27, M7b + L6): the customer gave ($iban) or confirmed (R69: $iban the same as the one on file) the
+     * account of the return's refund through the e-mailed link. The token is used up. Errors: invalid_link, iban_invalid, iban_required.
      * @return array{ok: bool, error: ?string, rma_id: int}
      */
     public static function confirmIbanByToken(string $token, string $iban): array {
         $rma = self::returnByIbanToken($token);
         if ($rma === null) return ['ok' => false, 'error' => 'invalid_link', 'rma_id' => 0];
-        $iban = self::normalizeIban($iban);
+        $order = Orders::byId((int)$rma['order_id']) ?? [];
+        $iban = self::ibanFromInput($iban, self::orderCountry($order));
         if ($iban !== '' && !BankTransferInstructions::validIban($iban)) return ['ok' => false, 'error' => 'iban_invalid', 'rma_id' => (int)$rma['id']];
         $kept = self::normalizeIban((string)($rma['refund_iban'] ?? ''));
-        if ($iban === '' && ($kept === '' || !BankTransferInstructions::validIban($kept))) return ['ok' => false, 'error' => 'iban_required', 'rma_id' => (int)$rma['id']];
-        $source = $iban === '' || $iban === $kept ? (string)($rma['iban_source'] ?? '') : self::SOURCE_LINK;
+        // R69 (review round 28, low): the IBAN on file is confirmed by typing it again in full — whoever only knows the
+        // order number and e-mail typed it, and one click on its masked form confirmed it. Was: an empty field confirmed it.
+        if ($iban === '') return ['ok' => false, 'error' => 'iban_required', 'rma_id' => (int)$rma['id']];
+        $source = $iban === $kept ? (string)($rma['iban_source'] ?? '') : self::SOURCE_LINK;
         $stmt = Db::get()->prepare('UPDATE rma_requests SET refund_iban = ?, iban_source = ?, iban_confirmed_at = ?, iban_token = NULL, updated_at = ' . Db::now() . '
             WHERE id = ? AND store_id = ? AND iban_token = ?');
-        $stmt->execute([$iban !== '' ? $iban : $kept, $source !== '' ? $source : self::SOURCE_LINK, gmdate('Y-m-d H:i:s'), (int)$rma['id'], StoreContext::current()->id(), hash('sha256', $token)]);
+        $stmt->execute([$iban, $source !== '' ? $source : self::SOURCE_LINK, gmdate('Y-m-d H:i:s'), (int)$rma['id'], StoreContext::current()->id(), hash('sha256', $token)]);
         if ($stmt->rowCount() !== 1) return ['ok' => false, 'error' => 'invalid_link', 'rma_id' => (int)$rma['id']];
-        AuditLog::log('rma_refund_iban', (int)$rma['id'], null, null, 'Refund IBAN ' . ($iban !== '' && $iban !== $kept ? 'given' : 'confirmed')
-            . ' by the customer through the e-mailed link: ' . self::maskIban($iban !== '' ? $iban : $kept));
+        AuditLog::log('rma_refund_iban', (int)$rma['id'], null, null, 'Refund IBAN ' . ($iban !== $kept ? 'given' : 'confirmed')
+            . ' by the customer through the e-mailed link: ' . self::maskIban($iban));
         return ['ok' => true, 'error' => null, 'rma_id' => (int)$rma['id']];
     }
 
@@ -136,8 +190,8 @@ final class ManualRefundPayout {
      * it by phone or letter); it may be paid to at once. False when the IBAN is invalid or the return is not this order's.
      */
     public static function setIbanByAdmin(int $orderId, int $rmaId, string $iban, string $actor): bool {
-        $iban = self::normalizeIban($iban);
         $order = Orders::byId($orderId);
+        $iban = self::ibanFromInput($iban, $order ? self::orderCountry($order) : '');
         $rma = Rma::byId($rmaId);
         if ($iban === '' || !BankTransferInstructions::validIban($iban) || !$order || !self::paidBackByHand($order) || !$rma || (int)$rma['order_id'] !== $orderId) return false;
         $sourced = Db::hasColumn('rma_requests', 'iban_source');

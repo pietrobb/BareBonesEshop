@@ -419,6 +419,12 @@ final class ManualOrder {
             $shippingCost = $freeShipping ? 0 : (int)$rate['price'] - $codSurcharge;
             $shippingCost = CheckoutService::chargedShipping($shippingCost, $vat, $currency);
             $codSurcharge = CheckoutService::chargedShipping($codSurcharge, $vat, $currency);
+            if (!$digitalOnly) {
+                // R69: as checkout, the cheapest standard delivery at this order's prices (Withdrawal::cheapestStandardDelivery()).
+                $standard = ShippingService::cheapestStandardPrice(ShippingService::calculateRates($country, $weight, $subtotal - $discount, false,
+                    (int)$metrics['volume_cm3'], ShippingService::physicalQuantity($items), $currency));
+                if ($standard !== null) $rate['standard_delivery'] = CheckoutService::chargedShipping($standard, $vat, $currency);
+            }
             $paymentBase = max(0, $subtotal - $discount) + $shippingCost + $codSurcharge;
             if ($digitalOnly && $paymentBase === 0) {
                 $paymentMethod = 'free';

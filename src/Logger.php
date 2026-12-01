@@ -57,10 +57,9 @@ class Logger
         $append = static function () use ($path, $line, $cfg): bool {
             $dir = dirname($path);
             if (!is_dir($dir) && !@mkdir($dir, 0750, true) && !is_dir($dir)) return false;
+            if (is_link($dir)) return false;
             self::rotate($path, (int)($cfg['structured_log_max_bytes'] ?? 10485760), (int)($cfg['structured_log_max_files'] ?? 5));
-            // R29: without file locks (NFS without lockd, CIFS nobrl) LOCK_EX refuses every write; append the line without it.
-            return @file_put_contents($path, $line, FILE_APPEND | LOCK_EX) === strlen($line)
-                || @file_put_contents($path, $line, FILE_APPEND) === strlen($line);
+            return self::appendNoFollow($path, $line);
         };
         if (!(class_exists('PrivateOwner', false) ? PrivateOwner::run($append) : $append())) {
             error_log(rtrim($line));
@@ -80,11 +79,44 @@ class Logger
         }
     }
 
+    /**
+     * R69 (review round 28, medium 2): appends $line to the regular file at exactly $path, never through a link — live's
+     * staging maintenance logs into a copy's private directory, which the staging account owns and could plant a symlink
+     * in. A new file is created with 'x' (O_EXCL never follows a link), the file is opened without O_CREAT ('r+': a
+     * dangling link creates nothing) and written only when the open file is the one $path names and has no other name.
+     */
+    private static function appendNoFollow(string $path, string $line): bool
+    {
+        clearstatcache(true, $path);
+        if (@lstat($path) === false && ($new = @fopen($path, 'x')) !== false) fclose($new);
+        clearstatcache(true, $path);
+        if (is_link($path) || !is_file($path)) return false;
+        $handle = @fopen($path, 'r+');
+        if ($handle === false) return false;
+        try {
+            $opened = fstat($handle);
+            clearstatcache(true, $path);
+            $named = @lstat($path);
+            if (!is_array($opened) || !is_array($named) || ($named['mode'] & 0170000) !== 0100000 || $opened['ino'] !== $named['ino']
+                || $opened['dev'] !== $named['dev'] || $opened['nlink'] > 1) return false;
+            // R29: without file locks (NFS without lockd, CIFS nobrl) LOCK_EX fails; the line is appended without it.
+            $locked = @flock($handle, LOCK_EX);
+            try {
+                return fseek($handle, 0, SEEK_END) === 0 && fwrite($handle, $line) === strlen($line) && fflush($handle);
+            } finally {
+                if ($locked) flock($handle, LOCK_UN);
+            }
+        } finally {
+            fclose($handle);
+        }
+    }
+
     /** Size-based rotation (file → file.1 → … → file.N); a lock file keeps concurrent writers from rotating twice. */
     private static function rotate(string $path, int $maxBytes, int $maxFiles): void
     {
         clearstatcache(true, $path);
         if ($maxBytes <= 0 || !is_file($path) || (int)filesize($path) < $maxBytes) return;
+        if (is_link($path . '.lock')) return; // R69: a planted link would create its target
         $lock = @fopen($path . '.lock', 'c');
         if ($lock === false) return;
         try {

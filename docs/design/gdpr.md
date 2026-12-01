@@ -161,6 +161,10 @@ CLI: `cli/gdpr-gc.php` — daily cron. Without arguments (or with `--dry-run`, w
 
 Append-only by application convention (no UPDATE/DELETE in service layer; trigger blocks UPDATE).
 
+The `erase` row is written in the erasing transaction (R69): it is what tells a guest order erased (a shipping label is
+then not stored again) and what staging copies take erasures from, so an erasure whose row cannot be written is rolled
+back and reported (logged as `GDPR erase audit failed [<id>]`). Before R69 it was best-effort after the commit.
+
 ```sql
 CREATE TABLE gdpr_events (
   id INTEGER PRIMARY KEY,

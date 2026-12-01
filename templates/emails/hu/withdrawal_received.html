@@ -12,6 +12,6 @@
 {{#if reason}}<p>Indoklás: {{reason}}</p>{{/if}}
 <p>{{customer_name}}, {{received_at}}</p>
 </blockquote>
-<p>Az Ön által teljesített összes kifizetést, beleértve az eredeti kiszállítás költségét is, legkésőbb az elállás beérkezésétől számított 14 napon belül visszatérítjük, az Ön által használt fizetési móddal. A visszatérítést visszatarthatjuk, amíg az árut vissza nem kapjuk, vagy Ön nem igazolja, hogy visszaküldte. Kérjük, az árut 14 napon belül küldje vissza.</p>
+<p>Az Ön által teljesített összes kifizetést, beleértve a kiszállítás költségét is (kivéve az általunk kínált legolcsóbb szokásos fuvarozási módtól eltérő fuvarozási mód választásából eredő többletköltségeket), legkésőbb az elállás beérkezésétől számított 14 napon belül visszatérítjük, {{#if cash_on_delivery}}banki átutalással az Ön által megadott számlára{{else}}az Ön által használt fizetési móddal{{/if}}. A visszatérítést visszatarthatjuk, amíg az árut vissza nem kapjuk, vagy Ön nem igazolja, hogy visszaküldte. Kérjük, az árut 14 napon belül küldje vissza.</p>
 <p>Eladó: {{seller_name}} {{#if seller_email}}— {{seller_email}}{{/if}}</p>
 </body></html>

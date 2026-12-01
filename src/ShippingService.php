@@ -313,6 +313,22 @@ class ShippingService
         return $rates;
     }
 
+    /**
+     * R69 (review round 28, medium 3/4): the price of the cheapest standard delivery among $rates (calculated without cash
+     * on delivery): a carrier's delivery or pick-up point, not collection in the store. Null when there is none.
+     */
+    public static function cheapestStandardPrice(array $rates): ?int
+    {
+        $cheapest = null;
+        foreach ($rates as $rate) {
+            $code = (string)($rate['method_code'] ?? $rate['key'] ?? '');
+            if (($rate['carrier'] ?? '') === 'pickup' || ($rate['service_type'] ?? '') === 'store_pickup' || self::isPickupMethod($code)) continue;
+            $price = max(0, (int)($rate['base_price'] ?? $rate['price'] ?? 0));
+            $cheapest = $cheapest === null ? $price : min($cheapest, $price);
+        }
+        return $cheapest;
+    }
+
     public static function selectRate(
         string $methodCode,
         string $country,
@@ -520,8 +536,8 @@ class ShippingService
 
     /**
      * R68 (review round 27, medium 1): the order's customer was erased (GdprService): the account is anonymized, or a guest
-     * erasure of the order's e-mail was recorded after the order was placed. An erasure that cannot be checked counts as
-     * one (the label is then only not stored).
+     * order's e-mail was erased (as a guest, or with the verified account of that address: R69) after the order was
+     * placed. An erasure that cannot be checked counts as one (the label is then only not stored).
      */
     public static function orderErased(array $order): bool
     {
@@ -534,8 +550,9 @@ class ShippingService
             }
             $email = trim((string)($order['customer_email'] ?? ''));
             if ($email === '') return false;
-            $erasure = GdprService::guestErasure($email);
-            return $erasure !== null && (string)$erasure['erased_at'] >= (string)($order['created_at'] ?? '');
+            // R69 (review round 28, medium): the erasure of a verified account erases the guest orders of its address too.
+            // Was: only a guest erasure counted, and such a guest order's label was stored again.
+            return GdprService::addressErasedSince($email, (string)($order['created_at'] ?? '')) ?? true;
         } catch (\Throwable $e) {
             Logger::warning('shipping.erasure_check_failed', ['exception_type' => get_class($e), 'order_id' => (int)($order['id'] ?? 0)]);
             return true;
@@ -689,6 +706,19 @@ class ShippingService
         $stmt = Db::get()->prepare("SELECT * FROM shipping_labels WHERE order_id = :order AND store_id = :store ORDER BY id DESC");
         $stmt->execute([':order' => $orderId, ':store' => StoreContext::current()->id()]);
         return $stmt->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    /**
+     * R69 (review round 28, low): what the carrier reported of a parcel gone wrong (PacketaTracking: turning back, returned,
+     * cancelled, refused, not collected) for its order page, or null. Was: told only on the dashboard, the order showed
+     * the parcel "shipped".
+     */
+    public static function labelCarrierState(array $label): ?string
+    {
+        $code = isset($label['carrier_status_code']) ? (int)$label['carrier_status_code'] : null;
+        if ($code !== null && isset(PacketaTracking::FLAGGED[$code])) return PacketaTracking::FLAGGED[$code];
+        if ((int)($label['carrier_returning'] ?? 0) === 1) return 'returning';
+        return ($label['status'] ?? '') === 'failed' ? 'failed' : null;
     }
 
     /** Retrieve carrier pickup points through the optional full lifecycle contract. */
