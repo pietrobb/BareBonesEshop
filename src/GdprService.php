@@ -752,6 +752,21 @@ class GdprService {
         return ['erased_at' => (string)$erasedAt, 'new_data' => (int)$stmt->fetchColumn() + self::guestCartsAndRequests($db, $email)];
     }
 
+    /**
+     * R69 (review round 28, medium): whether an erasure of the address in the current store — a guest's, or an account's,
+     * which takes the guest orders of its address too — was recorded at or after $since (an order's created_at). Null
+     * when it cannot be checked (a restore holds the salt aside).
+     */
+    public static function addressErasedSince(string $email, string $since): ?bool {
+        $email = Str::normalizeEmail($email);
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) return false;
+        $hash = self::hashPiiOrNull(strtolower($email));
+        if ($hash === null) return null;
+        $stmt = self::prepare(Db::get(), "SELECT 1 FROM gdpr_events WHERE store_id = ? AND action = 'erase' AND email_hash = ? AND created_at >= ? LIMIT 1");
+        $stmt->execute([StoreContext::current()->id(), $hash, $since]);
+        return $stmt->fetchColumn() !== false;
+    }
+
     /** Erasure shared by accounts and guests: mail log, audit trail, coupon uses and eraseCustomerContent(). */
     private static function eraseSubject(PDO $db, int $customerId, string $origEmail, array $ownership, string $placeholder, string $erasureMarker): array {
         // 3) email_log → scrub PII fields, keep template+adapter+status for stats

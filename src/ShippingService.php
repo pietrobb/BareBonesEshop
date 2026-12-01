@@ -536,8 +536,8 @@ class ShippingService
 
     /**
      * R68 (review round 27, medium 1): the order's customer was erased (GdprService): the account is anonymized, or a guest
-     * erasure of the order's e-mail was recorded after the order was placed. An erasure that cannot be checked counts as
-     * one (the label is then only not stored).
+     * order's e-mail was erased (as a guest, or with the verified account of that address: R69) after the order was
+     * placed. An erasure that cannot be checked counts as one (the label is then only not stored).
      */
     public static function orderErased(array $order): bool
     {
@@ -550,8 +550,9 @@ class ShippingService
             }
             $email = trim((string)($order['customer_email'] ?? ''));
             if ($email === '') return false;
-            $erasure = GdprService::guestErasure($email);
-            return $erasure !== null && (string)$erasure['erased_at'] >= (string)($order['created_at'] ?? '');
+            // R69 (review round 28, medium): the erasure of a verified account erases the guest orders of its address too.
+            // Was: only a guest erasure counted, and such a guest order's label was stored again.
+            return GdprService::addressErasedSince($email, (string)($order['created_at'] ?? '')) ?? true;
         } catch (\Throwable $e) {
             Logger::warning('shipping.erasure_check_failed', ['exception_type' => get_class($e), 'order_id' => (int)($order['id'] ?? 0)]);
             return true;
