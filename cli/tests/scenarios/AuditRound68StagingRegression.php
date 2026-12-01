@@ -307,7 +307,7 @@ try {
     $r68sJobs = array_values(array_diff(JobQueue::pendingFileNames() ?? [], $r68sPendingBefore));
     $r68sPayloads = array_column(array_column(JobQueue::fileJobs(static fn(array $job): bool => ($job['type'] ?? '') === OperationsTasks::STAGING_JOB
         && str_ends_with((string)($job['payload']['target'] ?? ''), '/test3')), 'job'), 'payload');
-    assert_true($r68sFirst === null && is_string($r68sAgain) && str_contains($r68sAgain, 'already') && count($r68sPayloads) === 1
+    assert_true($r68sFirst === null && is_string($r68sAgain) && str_starts_with($r68sAgain, strtok(I18n::t('admin.staging.msg.busy_queued'), '{')) && count($r68sPayloads) === 1
         && !str_contains((string)json_encode($r68sPayloads), '$2y$') && !isset($r68sPayloads[0]['password_hash']),
         "R68 L3/L6: a second staging request while one is queued is refused, and the queued job holds no password hash " . json_encode([$r68sFirst, $r68sAgain, $r68sPayloads]));
     assert_true(file_exists($r68sData . '/' . OperationsSettings::FILE . '.lock'), 'R68 L3: operations.json is read and written back under a lock');

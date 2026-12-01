@@ -26,21 +26,22 @@ final class OperationsTasks
     {
         $root = $root !== '' ? $root : dirname(__DIR__);
         $live ??= Security::config();
-        if (isset($live['staging'])) return 'This shop is itself a staging copy: create the copy in the live shop';
+        // R69 (review round 28, low): the refusals in the admin's language (StagingClone::localized()). Was: English.
+        if (isset($live['staging'])) return I18n::t('admin.staging.msg.is_staging');
         $state = self::stagingState();
         if (in_array($state['status'] ?? '', ['queued', 'running'], true)) {
-            return 'A staging copy is being made already (' . ($state['status'] === 'running' ? 'running since ' . ($state['started_at'] ?? '?') : 'queued ' . ($state['queued_at'] ?? '?'))
-                . '): wait until it has finished';
+            return $state['status'] === 'running' ? I18n::format('admin.staging.msg.busy_running', ['since' => (string)($state['started_at'] ?? '?')])
+                : I18n::format('admin.staging.msg.busy_queued', ['since' => (string)($state['queued_at'] ?? '?')]);
         }
         $text = static fn(string $key): string => trim((string)(is_scalar($input[$key] ?? null) ? $input[$key] : ''));
         $password = (string)(is_string($input['staging_password'] ?? null) ? $input['staging_password'] : '');
-        if ($password !== '' && strlen($password) < 12) return 'The staging password must have at least 12 characters';
+        if ($password !== '' && strlen($password) < 12) return I18n::t('admin.staging.msg.password_short');
         $opts = ['target' => $text('staging_target'), 'url' => $text('staging_url'), 'mysql_database' => $text('staging_mysql_database'),
             'retention_days' => (int)($text('staging_retention_days') ?: StagingClone::RETENTION_DAYS)];
         $hash = $password !== '' ? password_hash($password, PASSWORD_DEFAULT) : '';
         try {
-            $plan = StagingClone::plan($root, $live, (array)(require $root . '/config.example.php'),
-                $opts + ['refresh' => $opts['target'] !== '' && StagingClone::marker($opts['target']) !== null] + ($hash !== '' ? ['password_hash' => $hash] : []));
+            $plan = StagingClone::localized(static fn(): array => StagingClone::plan($root, $live, (array)(require $root . '/config.example.php'),
+                $opts + ['refresh' => $opts['target'] !== '' && StagingClone::marker($opts['target']) !== null] + ($hash !== '' ? ['password_hash' => $hash] : [])));
         } catch (InvalidArgumentException $e) {
             return $e->getMessage();
         }
@@ -48,13 +49,13 @@ final class OperationsTasks
         try {
             if ($hash !== '') StagingRegistry::stashPasswordHash($plan['live_private'], $plan['target'], $hash);
         } catch (RuntimeException $e) {
-            return 'The staging password could not be stored (' . $e->getMessage() . ')';
+            return I18n::format('admin.staging.msg.password_store_failed', ['error' => $e->getMessage()]);
         }
         JobQueue::push(self::STAGING_JOB, $opts, 3);
         $error = OperationsSettings::save(['staging' => ['target' => $plan['target'], 'url' => $plan['url'], 'mysql_database' => $opts['mysql_database'],
             'retention_days' => $opts['retention_days'], 'status' => 'queued', 'queued_at' => gmdate('c'), 'store_id' => StoreContext::current()->id(),
             'warnings' => $plan['warnings'], 'log' => []]]);
-        return $error === null ? null : 'The staging state could not be saved (' . $error . ')';
+        return $error === null ? null : I18n::format('admin.staging.msg.state_failed', ['error' => $error]);
     }
 
     /** A queued or running clone whose job is gone for longer than this reads as failed (a backend that cannot list jobs). */
@@ -73,7 +74,7 @@ final class OperationsTasks
         $since = strtotime((string)($state['started_at'] ?? $state['queued_at'] ?? '')) ?: 0;
         if ($open !== null ? $open !== [] : $since > time() - self::STAGING_STALE_SECONDS) return $state;
         $state = array_replace($state, ['status' => 'failed', 'finished_at' => gmdate('c'),
-            'error' => 'The staging job stopped before it finished (the worker\'s time limit, or it was discarded): request it again, or make a large copy on the command line (cli/staging-clone.php)']);
+            'error' => I18n::t('admin.staging.msg.job_stale')]);
         OperationsSettings::save(['staging' => $state]);
         return $state;
     }
@@ -94,11 +95,13 @@ final class OperationsTasks
             $stashed = $livePrivate !== '' && $target !== '' ? StagingRegistry::stashedPasswordHash($livePrivate, $target) : '';
             if ($stashed !== '') $payload['password_hash'] = $stashed;
             $payload['refresh'] = StagingClone::marker($target) !== null;
-            $plan = StagingClone::plan($root, (array)$live, (array)(require $root . '/config.example.php'), $payload);
+            $plan = StagingClone::localized(static fn(): array => StagingClone::plan($root, (array)$live, (array)(require $root . '/config.example.php'), $payload));
             JobQueue::heartbeat(true);
-            StagingClone::run($plan, static function (string $line) use (&$lines): void {
-                $lines[] = $line;
-                JobQueue::heartbeat();
+            StagingClone::localized(static function () use ($plan, &$lines): void {
+                StagingClone::run($plan, static function (string $line) use (&$lines): void {
+                    $lines[] = $line;
+                    JobQueue::heartbeat();
+                });
             });
             $state = array_replace($state, ['status' => 'done', 'finished_at' => gmdate('c'), 'error' => '', 'warnings' => $plan['warnings'],
                 'expires_at' => (string)$plan['config']['staging']['expires_at']]);
@@ -135,7 +138,8 @@ final class OperationsTasks
         $lines = [];
         $errors = [];
         try {
-            $results = StagingClone::maintainAll($root, $live, $db ?? Db::get(), $adopt, $probe ?? static fn(string $url): int => StagingClone::httpStatus($url));
+            $results = StagingClone::localized(static fn(): array => StagingClone::maintainAll($root, $live, $db ?? Db::get(), $adopt,
+                $probe ?? static fn(string $url): int => StagingClone::httpStatus($url)));
             foreach ($results as $target => $result) {
                 foreach ($result['lines'] as $line) $lines[] = "{$target}: {$line}";
                 if ($result['error'] !== '') $errors[] = "{$target}: {$result['error']}";

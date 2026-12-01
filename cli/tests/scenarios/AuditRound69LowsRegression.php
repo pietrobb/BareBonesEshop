@@ -176,3 +176,39 @@ try {
     $_GET = $r69lGet;
     $_SESSION['cart'] = $r69lCartSaved;
 }
+
+// Translations: the staging copy's refusals, warnings and lines in the admin's language (StagingClone::localized() from
+// OperationsTasks); the command line keeps English, which names its options. Was: English in the admin.
+$r69lLocale = I18n::locale();
+$r69lDir = sys_get_temp_dir() . '/r69-staging-' . getmypid();
+try {
+    if (!method_exists(StagingClone::class, 'localized')) throw new RuntimeException('no StagingClone::localized()');
+    I18n::setLocale('sk');
+    foreach (['/live', '/lp'] as $r69lSub) @mkdir($r69lDir . $r69lSub, 0700, true);
+    $r69lPlan = static function () use ($r69lDir): string {
+        try {
+            StagingClone::plan($r69lDir . '/live', ['private_runtime_dir' => $r69lDir . '/private'], [], ['target' => $r69lDir . '/test', 'url' => 'not-a-url']);
+            return 'planned';
+        } catch (InvalidArgumentException $e) {
+            return $e->getMessage();
+        }
+    };
+    $r69lSpacePlan = ['root' => $r69lDir . '/live', 'target' => $r69lDir . '/test', 'private' => $r69lDir . '/p', 'live_private' => $r69lDir . '/lp', 'driver' => 'mysql'];
+    $r69lNoSpace = static fn(string $dir): float => 0.0;
+    assert_equals([I18n::t('admin.staging.msg.url_invalid'), '--url must be the absolute staging URL (https://shop.example/test)'],
+        [StagingClone::localized($r69lPlan), $r69lPlan()],
+        'R69 low: a staging refusal is in the admin\'s language in the admin, in English (naming the option) on the command line');
+    $r69lSpace = StagingClone::localized(static fn(): ?string => StagingClone::spaceRefusal($r69lSpacePlan, $r69lNoSpace));
+    assert_true(str_starts_with((string)$r69lSpace, strtok(I18n::t('admin.staging.msg.space'), '{')) && !str_starts_with((string)$r69lSpace, 'Not enough') && str_starts_with((string)StagingClone::spaceRefusal($r69lSpacePlan, $r69lNoSpace), 'Not enough free disk space'),
+        'R69 low: so is the disk space refusal: ' . $r69lSpace);
+    assert_equals(I18n::t('admin.staging.msg.is_staging'), OperationsTasks::queueStaging([], ['staging' => ['enabled' => true]], $r69lDir),
+        'R69 low: Admin -> Alerts & integrations refuses a copy of a copy in the admin\'s language');
+    $r69lOps = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/OperationsTasks.php');
+    assert_true(substr_count($r69lOps, 'StagingClone::localized(') >= 4 && !preg_match("/return '[A-Z][a-z]+ /", $r69lOps),
+        'R69 low: the admin\'s request, the worker\'s clone and the daily maintenance run localized and OperationsTasks returns no English text');
+} catch (Throwable $e) {
+    $r69lFail('staging translations', $e);
+} finally {
+    I18n::setLocale($r69lLocale);
+    foreach (['/live', '/lp', ''] as $r69lSub) @rmdir($r69lDir . $r69lSub);
+}
