@@ -307,7 +307,7 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   `Mgr. art.` whole. A Stripe `charge.refunded` whose refunds cannot be listed is explained by an admin refund only once
   its job has reached Stripe; one still queued no longer hides a dashboard refund of the same money.
 - **Admin layout and audit (review round 37):** desktop pages shrink around their scrollable tables instead of widening the window. Checkout radio controls keep their own width. Item-refund audit states describe refunds, not incoming payments, and the checkout-session event has a translated label.
-- **Theme assets:** the default theme is version 2.3.21 (bookshop 1.0.2), so browsers fetch the changed `storefront.css` and
+- **Theme assets:** the default theme is version 2.3.22 (bookshop 1.0.2), so browsers fetch the changed `storefront.css` and
   `storefront.js` (served with a year of cache under `?v=<theme version>`). A theme copied from the default one that
   takes over these changes bumps its own `version`.
 - **Customer sign-in needs a confirmed e-mail address.** A customer who never confirmed the address is sent the
@@ -650,8 +650,131 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   pick-up point method gets the method `packeta_home` **inactive**, its rates copied from Packeta's (the EUR list also
   AT, HU, PL and DE) and cash on delivery linked as for Packeta. Checkout is unchanged until you review its prices and
   turn it on in Admin → Shipping; a price list that already has the method or its rates is left alone.
+- **Migrations** `20261202090000_packeta_label_kind` and `20261202090100_packeta_home_near_eu_currency` (Packeta,
+  review round 27). The first adds five nullable columns to `shipping_labels` (`label_kind`, `courier_number`,
+  `courier_tracking`, `carrier_status_code`, `carrier_returning`); existing labels keep NULL/0 and a reprint works out
+  their kind from the destination's carrier. The second removes the AT/HU/PL/DE home-delivery rates that
+  `20261201090000_packeta_home_delivery` seeded in EUR cents into the `default` price list when the default store sells
+  in another currency (7,99 Kč for 7,99 €): only rows still exactly as seeded, and only while `packeta_home` is still
+  inactive. Price those countries in your currency in Admin → Shipping before turning home delivery on.
+- **Packeta home delivery checks the address at checkout (review round 27).** A street longer than 32 characters
+  (without the house number), a town longer than 32, a first name or surname longer than 32 or a phone of more than 15
+  digits is refused with a message asking for a shorter form; a carrier that needs the house number apart refuses a
+  street without one. An order placed earlier whose address is too long is refused on "Create label" with what to
+  correct (nothing is cut or sent): book that parcel in the Packeta client portal.
+- **Refunds paid back by hand and withdrawals (review round 27).** Migration `20261202090000_refund_iban_confirmation`
+  adds `rma_requests.iban_source`, `iban_confirmed_at`, `iban_token`, `erased_at` and `withdrawal_requests.rma_id`,
+  `erased_at` (returns an earlier erasure ran over are flagged from their reason). **An IBAN typed on the public
+  withdrawal form is paid to only after the customer confirmed it through the link e-mailed to the order's address**
+  (new template `refund_account`, page `?page=refund-account`): until then Refunds awaiting payout says so and offers no
+  "Payout sent"; an IBAN the customer gives by phone is entered there with "Set IBAN". Payouts awaiting before the
+  upgrade keep their IBAN usable. A theme with its own `blocks/storefront/` copies gets the new block
+  `refund-account.html` from the default theme. A withdrawal of an order paid back by hand now asks for the IBAN also
+  while the parcel is on its way (cash on delivery) and requires it where the shop holds the money; each withdrawal
+  statement opens its own return at delivery, also without an IBAN.
+- **Migration** `20261202090100_cod_fee_own_carrier_fix` (review round 27): where `20261130110000_cod_fee_own_carrier`
+  set the seeded COD fee back only because of an inactive carrier or rate, a carrier that takes no cash on delivery or
+  in-store pickup, the fee is 0 again (still the seeded value, never saved in Admin → Payments, and no active carrier
+  taking cash on delivery without a COD surcharge is linked). A fee you saved is left alone.
+- **The worker now makes a daily backup and applies the GDPR retention (review round 27, high).** If you already run
+  `cli/backup.php` and `cli/gdpr-gc.php --apply` from cron, nothing runs twice. To keep doing it only yourself, set
+  `operations.scheduled_backup` and/or `operations.scheduled_gdpr_retention` to false. On MySQL without the dump client
+  (common on shared hosting), set `operations.scheduled_backup` to false and back up with the hosting panel daily, then
+  set `operations.gdpr_retention_external_backup` to true so the retention still runs. `php cli/setup.php doctor` may
+  now fail `operations.backup` (no backup for 72 h, or no MySQL dump client) or `operations.gdpr_retention_gc` (never
+  applied) on shops where it passed before: let the worker run once, or run `php cli/backup.php` and
+  `php cli/gdpr-gc.php --apply`.
+- **CSV exports use a decimal comma (review round 27).** Spreadsheets or scripts that read the exported CSV must accept
+  a decimal comma in amounts and a leading apostrophe on ZIPs, phones and leading-zero SKUs. The VAT breakdown cell now
+  reads "net 8,13 / VAT 1,87".
+- **Staging copies made before this release (review round 27).** A copy in the default private directory
+  (`<private_runtime_dir>-staging`, always the case for copies made in the admin) is recorded at its first daily
+  maintenance. A copy made with `--private-dir` is not maintained until it is refreshed once
+  (`php cli/staging-clone.php --refresh --target=… --private-dir=… --url=…`); its maintenance reports this. Refresh every
+  copy to drop live's `operations.json` from it. Delete any local secret files (`auth.json`, `api_keys.php`, …) an
+  earlier clone copied into the copy's root by hand. A cron line `--maintain --target=…` keeps working, but the worker's
+  cleanup job now does it anyway.
 
 ### Changes
+
+- **A staging copy no longer gets live's alerts, Packeta key or Packeta directory (review round 27, high).** Live's
+  Alerts & integrations settings (`operations.json`: Telegram chat and bot token, alert and notification addresses,
+  Packeta key) were copied, so the copy alerted live's Telegram chat and mailed live's recipients. They are no longer
+  copied, and a refresh deletes them from an older copy. `SHIP_PACKETA_POINTS_DIR` reads as unset on a copy, which keeps
+  its pick-up points in its own private cache. Of the shop root's scripts and data only the shop's own are copied: a
+  local `auth.json`, `api_keys.php`, `keys.php`, `local-config.php`, `settings.local.php`, `oauth-token.json`,
+  `adminer.php` or `robots.txt` stays behind.
+- **The live shop maintains its staging copies by its own record (review round 27, mediums).** Every copy is recorded in
+  `<private_runtime_dir>/staging-copies/` when it is made. Live applies its GDPR erasures and deletes an expired copy
+  only at the recorded paths, and never where a path is live's root, private directory, database, backups or another
+  path in its config (a staging site that edited its `.bbe-staging.json` and `config.php` had live's daily cleanup
+  delete live's database and backups). Live no longer runs the copy's `config.php` or `cli/staging-erasures.php` with its
+  own rights and environment: its own script works on the copy's database, with the copy's recorded config and an empty
+  environment. Every recorded copy is maintained daily, whatever happened to the last request in the admin; a request
+  whose job is gone is shown as failed. `php cli/staging-clone.php --maintain` without `--target` maintains every
+  recorded copy.
+- **Staging: one clone at a time, fewer lockouts, re-authentication (review round 27, lows).** One clone or maintenance
+  runs at a time and a second request while one is queued is refused. Right staging passwords no longer count against
+  the Basic-auth limit. Alerts & integrations needs the e-mail settings permission in every store; creating a staging
+  copy and changing the Telegram or Packeta secrets also need the admin's current password. The new password's hash is
+  no longer kept in the job. The worker checks daily that `<url>/vendor/…` of a copy under a path is refused; until then
+  the admin (on nginx) and `php cli/setup.php doctor` warn that `nginx-staging.conf` must be included. The disk check
+  counts a MySQL shop's dump. The carrier webhook secret is read through `Env` like the other carrier credentials.
+- **Daily backup and GDPR retention without a command line (review round 27, high).** The job worker makes one backup a
+  day (config/backup.json) and then applies the GDPR retention (config/data-retention.json), whether it runs from cron
+  or from page requests (`operations.web_worker`), so a shop on hosting without a shell is no longer left without
+  backups or with personal data kept past its retention period. The retention deletes data only after a backup from
+  the last 26 hours (or with `operations.gdpr_retention_external_backup`). A backup the web server's time limit stops
+  is reported as the incident `backup.scheduled_time_limit` instead of being retried into the same limit. The doctor's
+  `operations.backup` fails when no backup exists or the newest is older than 72 hours (warns after 26 hours; it used
+  to pass on "configuration enabled" alone) and on MySQL when the dump client is missing; `operations.gdpr_retention_gc`
+  fails when the retention never ran or did not run for 8 days. A shop installed less than a day ago gets a warning
+  until the worker's first run. With the web worker neither the doctor nor the dashboard asks for a cron line.
+- **Cancelled payouts keep the money and VAT right (review round 27, mediums).** A cancelled "Refunded in full" no
+  longer leaves the goodwill's spill counted: the next "Refunded" less the money refunded outside the return pays what
+  it pays at once (40.11 € in the reported case, was 30.21 €). The reversal of a cancelled payout credits a rate the
+  credit note gave back only as far as that rate has room left; the rest stays at the returned goods' rate (was: 23 %
+  over-credited by 2.50 € after a 5 % book's payout was cancelled). The reversal is printed as "Credit note reversal
+  No." / "Storno dobropisu č." without a refund method.
+- **A full withdrawal refunds the delivery (review round 27, medium).** The return that brings back the last goods of an
+  order the consumer withdrew from credits the delivery too, at the shipping line's VAT rate: what the order paid, at
+  most the cheapest standard delivery the shop offers to that destination now (in-store pickup does not count). The
+  extra cost of a faster or cash-on-delivery option and the payment fee are not refunded (Act 102/2014 § 10(3),
+  Directive 2011/83/EU art. 13(2); docs/OPERATIONS_RUNBOOK.md). A partial withdrawal refunds no delivery; a delivery
+  already credited is not credited again.
+- **Withdrawal IBAN, erasure and the withdrawal form (review round 27, mediums and lows).** A cash-on-delivery
+  withdrawal sent while the parcel is on its way asks for the IBAN; when none was given the delivery opens the return
+  anyway and e-mails the customer the link to give it (was: no IBAN, no return, a guest had no way to the refund). One
+  return per withdrawal statement, exactly its lines; a customer's own return no longer takes a statement's IBAN. A GDPR
+  erasure keeps the IBAN of a return that can still lead to a payout and drops it when the return is refunded or
+  rejected, by the erasure's own flag. An order whose only line left is an e-book delivered with the waiver says there
+  is nothing left to withdraw from. The approval e-mail of a refused parcel's return no longer asks to send the goods
+  back, and approve/reject at once sends one decision. Packeta cash on delivery in HUF/CZK of an order in several
+  parcels adds up to the order's amount.
+- **Packeta fixes (review round 27).** A label downloaded after the customer's GDPR erasure is printed but its name,
+  address and phone are not stored on the order again. Home delivery takes the house number right after the street name
+  ("Bratislavská 1, byt 4" → 1, the flat goes to the packet note; "Lhota č.p. 12", "Dolná 5 / 7", "Fő u. 12. 3/4"),
+  honours the carrier's separateHouseNumber, requiresPhone and requiresEmail, and checks Packeta's 32-character limits
+  instead of cutting at 64. Cash on delivery is refused to a widget point whose kind Packeta's answer does not name and,
+  in manual orders too, to a Z-BOX (unless allowed); a point in another country than the delivery address is refused;
+  choosing a Z-BOX on the map refreshes the payment methods; the point's name is always Packeta's, never the text the
+  browser posted. Editing an order's lines no longer asks Packeta inside the stock transaction. "Download label" stays
+  for shipped parcels, and a reprint fetches the label kind it was created as; the home-delivery carrier number comes
+  from `packetCourierNumberV2` (falling back to `packetCourierNumber`) with the carrier's tracking number shown.
+  Tracking stops a run after 5 consecutive failures or 2 minutes and keeps its job lease; a parcel posted back (9) is
+  followed until it is returned (10). The map's "find my location" works (geolocation allowed for widget.packeta.com
+  only while the widget is on); with the widget on and no stored point list the doctor warns and a checkout without
+  JavaScript says it needs it. Default theme 2.3.22.
+- **Parcels of different orders no longer deadlock** when planned at the same time on MySQL/MariaDB (a parcel's planned
+  quantity is read by primary key, not by an index range up to the next order) (review round 27).
+- **Smaller fixes (review round 27).** Admin → Alerts & integrations can send a test alert to each address and the
+  Telegram chat and says which delivered it. The checkout explains a foreign VAT ID that VIES calls invalid (VAT is
+  charged; the VAT ID stays on the order and invoice marked "not verified in VIES"). The Czech checkout labels the tax
+  fields "DIČ (daňové identifikační číslo)" and "DIČ pro DPH (EU, VIES)". The products and orders CSV exports write
+  amounts with a decimal comma and mark ZIPs, "+" phones and leading-zero SKUs as text (the shop's import reads both);
+  a variant-only import refreshes the public feeds; variant-row import errors are translated. On SQLite a large feed
+  pauses between batches only when another write is waiting (30 000 items: 32 s instead of 41 s). The Packeta
+  home-delivery hint names the menu "Alerts & integrations".
 
 - **Packeta labels, tracking, map widget and home delivery (checked against production, the widget in a browser).** Admin → Shipping → Packeta
   takes the API key, API password (stored encrypted, never shown), sender indication, label format and default weight;
