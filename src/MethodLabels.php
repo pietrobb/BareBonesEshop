@@ -11,6 +11,8 @@ final class MethodLabels {
         'shipping' => [
             'pickup' => ['Osobný odber', null],
             'packeta' => ['Packeta / Zásielkovňa', null],
+            // Migration 20261201090000 seeds it, inactive, into every price list with Packeta.
+            'packeta_home' => ['Packeta — doručenie domov', null],
             'gls' => ['GLS kuriér', null],
         ],
         'payment' => [
@@ -23,7 +25,7 @@ final class MethodLabels {
     ];
 
     /** Codes of the built-in shipping adapters (Adapters::shipping) that are stored as a shipment's carrier. */
-    private const CARRIERS = ['pickup', 'packeta', 'gls'];
+    private const CARRIERS = ['pickup', 'packeta', 'packeta_home', 'gls'];
 
     /** $locale null = the current locale; a document (invoice, e-mail) passes its own language. */
     public static function name(string $kind, string $code, string $name, ?string $locale = null): string {

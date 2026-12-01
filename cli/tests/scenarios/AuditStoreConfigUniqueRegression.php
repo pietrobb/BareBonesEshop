@@ -162,7 +162,9 @@ try {
         [$a055Exit, $a055Out, $a055Stderr] = $a055Run([$a055Driver, 'setup', 'default', 'none', dirname(TEST_CLI_DIR), $a055Target]);
         assert_equals([0, ''], [$a055Exit, $a055Stderr], "A05.5 {$a055Driver}: previous schema seeded and upgraded");
         $a055Setup = json_decode($a055Out, true, 512, JSON_THROW_ON_ERROR);
-        $a055Default = static fn(array $rows): array => array_map(static fn(array $table): array => array_values(array_filter($table, static fn(array $row): bool => $row['store_id'] === 'default')), $rows);
+        // The home-delivery migration adds its own inactive packeta_home rows next to the existing ones.
+        $a055Default = static fn(array $rows): array => array_map(static fn(array $table): array => array_values(array_filter($table, static fn(array $row): bool => $row['store_id'] === 'default'
+            && !in_array('packeta_home', [$row['code'] ?? null, $row['method_code'] ?? null, $row['shipping_method_code'] ?? null], true))), $rows);
         assert_equals($a055Setup['before'], $a055Default($a055Setup['after']), "A05.5 {$a055Driver}: upgrade preserves every existing configuration row and id");
         $a055Seeded = array_values(array_unique(array_merge(...array_map(static fn(array $table): array => array_column(array_filter($table, static fn(array $row): bool => $row['store_id'] !== 'default'), 'store_id'), array_values($a055Setup['after'])))));
         sort($a055Seeded);

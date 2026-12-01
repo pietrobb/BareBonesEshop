@@ -764,25 +764,36 @@ class CheckoutService {
     /**
      * Pick-up point part of the checkout form for the selected rate, keeping the posted choice.
      * The refresh button re-renders the list without JS after the shopper switches carrier or zip.
+     * A carrier with a checkout widget (Packeta, when switched on) also gets its map button; storefront.js shows it for the
+     * methods it serves and hides the list then. $weightG and the posted label (the point as the widget showed it) feed it.
      */
-    public static function pickupView(array $rates, ?array $selected, string $country, string $zip, string $postedPoint, string $search = ''): array {
+    public static function pickupView(array $rates, ?array $selected, string $country, string $zip, string $postedPoint, string $search = '', int $weightG = 0, string $postedLabel = ''): array {
         $capable = static fn(array $rate): bool => ShippingService::pickupAdapter($rate) !== null;
         // A search (town, street, point name or another postal code) replaces the address zip as the list's anchor.
-        $options = $selected ? ShippingService::pickupOptions($selected, $country, $search !== '' ? $search : $zip) : ['points' => [], 'required' => false];
+        $options = $selected ? ShippingService::pickupOptions($selected, $country, $search !== '' ? $search : $zip) : ['points' => [], 'required' => false, 'widget' => false];
         if ($selected && $postedPoint !== '' && !in_array($postedPoint, array_column($options['points'], 'id'), true)) {
             $chosen = ShippingService::pickupPointById($selected, $country, $postedPoint);
             if ($chosen !== null) array_unshift($options['points'], $chosen);
         }
         $offerRefresh = !($selected && $capable($selected)) && array_filter($rates, $capable) !== [];
+        $widget = ShippingService::pickupWidget($rates, $country, I18n::locale(), $weightG);
+        $postedLabel = mb_substr(trim((string)preg_replace('/[\x00-\x1F\x7F]+/', ' ', $postedLabel)), 0, 200);
         return [
-            'pickup_show' => $options['points'] || $options['required'] || $offerRefresh,
+            'pickup_widget' => $widget === null ? null : [
+                'api_key' => $widget['api_key'], 'options_json' => (string)json_encode($widget['options'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                'methods' => implode(' ', $widget['methods']), 'library' => $widget['library'],
+                'button_label' => I18n::t('pickup_point_widget'), 'failed_label' => I18n::t('pickup_point_widget_failed'),
+                'refused_label' => I18n::t('pickup_point_widget_refused'),
+                'point' => preg_match('/^\d{1,12}$/', $postedPoint) ? $postedPoint : '', 'chosen' => preg_match('/^\d{1,12}$/', $postedPoint) ? $postedLabel : '',
+            ],
+            'pickup_show' => $options['points'] || $options['required'] || $offerRefresh || $widget !== null,
             'pickup_points' => array_map(static fn(array $p): array => [
                 'id' => $p['id'], 'label' => $p['name'] . ($p['address'] !== '' ? ' — ' . $p['address'] : ''), 'selected' => $p['id'] === $postedPoint,
             ], $options['points']),
             'pickup_point_label' => I18n::t('pickup_point'), 'pickup_refresh_label' => I18n::t('pickup_point_refresh'),
             'pickup_search_capable' => $selected !== null && $capable($selected), 'pickup_search' => $search, 'pickup_search_label' => I18n::t('pickup_point_search'),
             'pickup_point_none' => I18n::t($options['required'] ? 'pickup_point_choose' : 'pickup_point_address'),
-            'pickup_unavailable' => $options['required'] && !$options['points'] ? I18n::t('pickup_point_unavailable') : '',
+            'pickup_unavailable' => $options['required'] && !$options['points'] && !$options['widget'] ? I18n::t('pickup_point_unavailable') : '',
         ];
     }
 

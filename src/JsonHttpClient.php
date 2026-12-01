@@ -20,7 +20,8 @@ class JsonHttpClient
         ?array $payload = null,
         array $headers = [],
         int $timeout = 15,
-        array $resolve = []
+        array $resolve = [],
+        int $maxBytes = 1048576
     ): array {
         $baseUrl = rtrim(trim($baseUrl), '/');
         self::assertBaseUrl($baseUrl);
@@ -41,6 +42,7 @@ class JsonHttpClient
 
         if (self::$fixtureTransport !== null) {
             $result = (self::$fixtureTransport)($method, $url, $body, $requestHeaders);
+            if (is_string($result['body'] ?? null) && strlen($result['body']) > $maxBytes) throw self::tooLarge($maxBytes);
             return self::decodeResult($result);
         }
         if (!function_exists('curl_init')) {
@@ -65,8 +67,8 @@ class JsonHttpClient
             CURLOPT_NOPROXY => '*',
             // R57: host:port:address pins a checked address (no second DNS answer between the check and the request).
             CURLOPT_RESOLVE => $resolve,
-            CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$responseBody, &$tooLarge): int {
-                if (strlen($responseBody) + strlen($chunk) > 1048576) {
+            CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$responseBody, &$tooLarge, $maxBytes): int {
+                if (strlen($responseBody) + strlen($chunk) > $maxBytes) {
                     $tooLarge = true;
                     return 0;
                 }
@@ -77,9 +79,14 @@ class JsonHttpClient
         $ok = curl_exec($ch);
         $error = $ok === false ? curl_error($ch) : '';
         $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-        if ($tooLarge) throw new RuntimeException('Integration response exceeds 1 MiB');
+        if ($tooLarge) throw self::tooLarge($maxBytes);
         if ($ok === false) throw new RuntimeException('Integration request failed: ' . ($error !== '' ? $error : 'transport error'));
         return self::decodeResult(['status' => $status, 'body' => $responseBody]);
+    }
+
+    private static function tooLarge(int $maxBytes): RuntimeException
+    {
+        return new RuntimeException('Integration response exceeds ' . round($maxBytes / 1048576, 1) . ' MiB');
     }
 
     private static function assertBaseUrl(string $url): void

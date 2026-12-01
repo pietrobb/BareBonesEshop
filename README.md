@@ -231,11 +231,16 @@ lifecycle (`ShippingLifecycleAdapter::pickupPoints`) and whose shipping method h
 `supports_pickup` (a point is optional) or service type `pickup` (a point is
 required). The chosen point is validated against the carrier's list, kept in the
 order's shipping snapshot and passed to the label as `pickup_point_id`. Packeta
-delivers only to its points, so every Packeta rate requires one. It reads them from
-the official v5 branch feed stored locally; refresh it 1–4× a day with
-`SHIP_PACKETA_API_KEY` set, e.g.
-`23 7,11,15,19 * * * php cli/packeta-pickup-points.php SK CZ`. Without a synced
-feed Packeta orders are refused ("no pick-up points") and `php cli/setup.php doctor` warns.
+delivers only to its points (pick-up points and Z-BOX), so every Packeta rate requires one. It reads them from
+the official v5 branch feed stored locally; refresh it 1–4× a day with the API key set, e.g.
+`23 7,11,15,19 * * * php cli/packeta-pickup-points.php SK CZ`, or let the customer pick a point on Packeta's map
+(checkout widget, checked on the server at order time). Without a synced feed or the widget Packeta orders are
+refused ("no pick-up points") and `php cli/setup.php doctor` warns. With the API key and API password in Admin →
+Shipping → Packeta (or `SHIP_PACKETA_API_KEY`, `SHIP_PACKETA_API_PASSWORD`, `SHIP_PACKETA_SENDER`), "Create label"
+creates the packet through the Packeta Packet API and stores its PDF label, cancelling a parcel cancels the packet,
+"Validate with Packeta" checks an order's packet data without creating it, and optional tracking polls the status of
+shipped parcels. Packeta has no sandbox: see [docs/PACKETA.md](docs/PACKETA.md) for what was checked against the live
+API and the first test with real credentials.
 
 A label for an unpaid cash-on-delivery order passes `cod_amount` (the order total)
 to the carrier adapter; the HTTP carrier sends it as `order.cod`

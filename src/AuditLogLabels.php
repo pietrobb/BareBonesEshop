@@ -39,6 +39,7 @@ final class AuditLogLabels {
         'promotion' => 'pricing.manage', 'price_list' => 'pricing.manage', 'review' => 'products.edit', 'digital_asset' => 'products.edit',
         'shipping_methods' => 'shipping.manage', 'shipping_zones' => 'shipping.manage', 'shipping_zone_countries' => 'shipping.manage', 'shipping_rates' => 'shipping.manage',
         'shipping_file_method' => 'shipping.manage', // R58: Standard/Express settings of Admin → Shipping
+        'packeta_settings' => 'shipping.manage', 'shipping_label' => 'orders.view', // Packeta settings, polled label statuses
         'payment_methods' => 'payments.manage', 'payment_method_countries' => 'payments.manage', 'payment_method_shipping' => 'payments.manage',
     ];
     /** R49: catalog entries anyone who sees the log may read (what the storefront shows anyway). */
@@ -221,6 +222,7 @@ final class AuditLogLabels {
         // R29: notes the R23 list missed (pages, warehouses, feeds, store config, credit notes, mail settings, admin accounts).
         'Content updated' => 'saved', 'Content created' => 'created', 'Cancellation credit issued' => 'cancellation_credit',
         'Refund credit issued' => 'refund_credit', 'E-mail delivery settings changed' => 'mail_settings',
+        'Packeta settings changed' => 'packeta_settings', 'Packeta tracking' => 'packeta_tracking',
         'Alerts and integrations changed' => 'operations_settings', 'Staging copy requested' => 'staging_requested', 'Admin stock transfer' => 'stock_transfer', 'Admin orders export' => 'orders_export', // R66
         'Admin account created' => 'created', 'Admin lifecycle changed' => 'status', 'Admin login succeeded' => 'login',
         'Admin password rotated and sessions revoked' => 'password_rotated', 'Admin device revoked' => 'device_revoked',

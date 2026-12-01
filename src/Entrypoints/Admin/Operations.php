@@ -476,7 +476,7 @@ function pageShipping(): void {
     $shippingName = static fn(array $m): string => MethodLabels::name('shipping', (string)$m['code'], trim((string)($m['name'] ?? '')) ?: (string)$m['code']);
     ?>
     <h1><?= esc(I18n::t('admin.title.shipping')) ?></h1><p class="muted"><?= esc(I18n::format('admin.shipping.help_rates', ['currency' => strtoupper(StoreContext::current()->providerCurrency())])) ?></p><p class="muted"><?= esc(I18n::t('admin.shipping.help_legacy')) ?></p><?php if (!AdminStoreScope::canEveryProviderStore('shipping.manage', StoreContext::current()->providerId(), Bootstrap::stores(), $_SESSION)): ?><p class="muted" data-provider-every-store><?= esc(I18n::t('admin.common.provider_every_store')) ?></p><?php endif; ?>
-    <?php shippingFileMethods(); ?>
+    <?php shippingFileMethods(); if (function_exists('renderPacketaSettings')) renderPacketaSettings(); ?>
     <div class="card">
         <h3><?= esc(I18n::t('admin.shipping.methods')) ?></h3>
         <div class="table-scroll"><table>

@@ -117,11 +117,13 @@ final class OperationsTasks
     public static function refreshPickupPoints(bool $force = false, ?int $now = null, ?PDO $db = null): ?array
     {
         $now ??= time();
-        if ((string)(Env::get('SHIP_PACKETA_API_KEY') ?: OperationsSettings::packetaApiKey()) === '') return null;
+        if (PacketaSettings::apiKey() === '') return null;
         $raw = OperationsSettings::raw();
         if (!$force && (int)($raw['packeta_synced_at'] ?? 0) > $now - self::PACKETA_INTERVAL) return null;
-        $countries = self::packetaCountries($db ?? Db::get());
-        if ($countries === []) return null;
+        $db ??= Db::get();
+        $countries = self::packetaCountries($db);
+        $home = self::packetaHomeActive($db);
+        if ($countries === [] && !$home) return null;
         // Claimed before the download: a failing feed is retried after the interval, not on every worker run.
         OperationsSettings::save(['packeta_synced_at' => $now]);
         $adapter = Adapters::provider('shipping', 'packeta');
@@ -134,7 +136,23 @@ final class OperationsTasks
                 $result[$country] = Str::clip($e->getMessage(), 300);
             }
         }
+        // Home delivery checks each parcel against Packeta's carrier list (weight limit, cash on delivery).
+        if ($home) {
+            try {
+                $result['carriers'] = $adapter->syncCarriers();
+            } catch (Throwable $e) {
+                Logger::exception('packeta.carriers_failed', $e);
+                $result['carriers'] = Str::clip($e->getMessage(), 300);
+            }
+        }
         OperationsSettings::save(['packeta_result' => $result]);
         return $result;
+    }
+
+    /** An active Packeta home-delivery method (in any store). */
+    public static function packetaHomeActive(PDO $db): bool
+    {
+        if (!Db::tableExists('shipping_methods', $db)) return false;
+        return $db->query("SELECT 1 FROM shipping_methods WHERE carrier = 'packeta_home' AND active = 1 LIMIT 1")->fetchColumn() !== false;
     }
 }

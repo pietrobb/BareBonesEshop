@@ -69,8 +69,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 // Downloads (PDF, CSV import template) leave before the HTML layout starts, otherwise they are wrapped in admin markup.
-if ($page === 'invoice_pdf' || $page === 'delivery_note' || ($page === 'import' && $action === 'template')) {
-    match ($page) { 'invoice_pdf' => pageInvoicePdf(), 'delivery_note' => pageDeliveryNotes(), default => handleImportTemplate() };
+if (in_array($page, ['invoice_pdf', 'delivery_note', 'shipping_label'], true) || ($page === 'import' && $action === 'template')) {
+    match ($page) { 'invoice_pdf' => pageInvoicePdf(), 'delivery_note' => pageDeliveryNotes(), 'shipping_label' => pageShippingLabel(), default => handleImportTemplate() };
     exit;
 }
 

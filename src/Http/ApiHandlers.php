@@ -568,7 +568,7 @@ function apiPaymentMethods(): array {
         return ['error' => 'Invalid currency'];
     }
     $amount = Security::int($_GET['amount'] ?? 0);
-    $shippingMethod = Security::slug($_GET['shipping_method'] ?? '');
+    $shippingMethod = Security::code($_GET['shipping_method'] ?? '');
     // Fees as the order charges them in its VAT scenario (country + optional buyer VAT ID).
     $vat = CheckoutService::previewVatContext($country, apiPreviewVatId(), $shippingMethod, apiPreviewBillingCountry(), apiPreviewCompany(), apiPreviewResidence());
     $cart = Cart::enriched($vat['context']);
@@ -696,7 +696,7 @@ function checkoutExecute(array $input, ?array $runtimeConfig = null): array {
     $phone = trim(Security::str($input['phone'] ?? ''));
     $country = strtoupper(trim(Security::str($input['country'] ?? StoreContext::current()->marketCountry())));
     if (!preg_match('/^[A-Z]{2}$/', $country)) return checkoutRefusal('checkout.error.invalid_country');
-    $shippingMethod = Security::slug($input['shipping_method'] ?? '');
+    $shippingMethod = Security::code($input['shipping_method'] ?? '');
     $paymentMethod = $input['payment_method'] ?? 'stripe';
     $loggedInCustomerId = !empty($_SESSION['customer_id']) ? (int)$_SESSION['customer_id'] : null;
 
@@ -847,9 +847,18 @@ function checkoutExecute(array $input, ?array $runtimeConfig = null): array {
     if (!$digitalOnly) {
         // Point-delivery carriers: the chosen pick-up point must be on the carrier's list for this address.
         $pickupInput = $input['pickup_point'] ?? '';
-        $pickup = ShippingService::choosePickupPoint($selectedRate, $country, $deliveryZip, is_string($pickupInput) ? $pickupInput : '');
+        // A point chosen in the carrier's widget (Packeta) is checked with the same weight; its label is only a fallback name.
+        $pickupLabel = $input['pickup_point_label'] ?? '';
+        $pickup = ShippingService::choosePickupPoint($selectedRate, $country, $deliveryZip, is_string($pickupInput) ? $pickupInput : '',
+            ['weight_g' => $totalWeight, 'label' => is_string($pickupLabel) ? mb_substr($pickupLabel, 0, 200) : '']);
         if ($pickup['error'] !== null) return checkoutRefusal((string)$pickup['error']);
+        if ($pickup['point'] !== null && ($selectedRate['carrier'] ?? '') === 'packeta' && PaymentService::isCashOnDelivery($paymentMethod)
+            && !PacketaSettings::codAllowedAt($pickup['point'])) {
+            return checkoutRefusal('checkout.error.cod_zbox');
+        }
         if ($pickup['point'] !== null) $selectedRate['pickup_point'] = $pickup['point'];
+        $carrierError = ShippingService::checkoutError($selectedRate, $country, $phone);
+        if ($carrierError !== null) return checkoutRefusal($carrierError);
     }
     // Free shipping waives the carriage, not the cash-on-delivery surcharge, which is billed as part of the COD fee.
     $codSurcharge = CheckoutService::rateCodSurcharge($selectedRate, PaymentService::isCashOnDelivery($paymentMethod));

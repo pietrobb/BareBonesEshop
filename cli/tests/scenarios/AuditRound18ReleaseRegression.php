@@ -71,6 +71,7 @@ $r18rFingerprints = [
     '2.3.18' => '46f6b8a8da2176527907d3308ebfe0e1a42f05efe7ff993122a6416bfd749238',
     '2.3.19' => '841402df4339aa4ba2c98624102b9db8f2b9dab8f7266d0ce35c29a76a079466',
     '2.3.20' => '004259dc4ae4f2de2e02c95830e11f948f25066eaf165632d433fd745cf0351b',
+    '2.3.21' => '3a3275ef3096d80361c4df162b034f95f3457b33dd96dfaf7319f37654e520c2',
 ];
 $r18rVersion = (string)($r18rManifest['version'] ?? '');
 assert_equals($r18rFingerprints[$r18rVersion] ?? '(no fingerprint recorded for theme version ' . $r18rVersion . ')', hash_final($r18rHash),

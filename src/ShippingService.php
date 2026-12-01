@@ -26,6 +26,8 @@ class ShippingService
         'id', 'order_number', 'store_id', 'status', 'customer_name', 'customer_email', 'customer_phone', 'shipping_addr',
         'payment_method', 'subtotal', 'shipping_cost', 'total', 'currency', 'locale', 'shipping_method', 'shipping_zone',
         'shipping_weight_g', 'created_at', 'pickup_point_id', 'cod_amount', 'label_sequence', 'shipment_id',
+        // The labelled parcel: its goods value (minor units), weight in grams (0 = unknown) and the order's parcel count.
+        'parcel_value', 'parcel_weight_g', 'parcel_count',
     ];
 
     /** Country names in their own language, so the list reads the same in every storefront locale. */
@@ -159,7 +161,8 @@ class ShippingService
                 // R18: the shipping.json delivery methods stay orderable next to the store's own rates.
                 $dbCodes = array_map(static fn(array $r): string => (string)($r['method_code'] ?? ''), $dbRates);
                 $legacy = self::legacyRates($country, $weightG, $subtotal, strtoupper($currency ?? StoreContext::current()->currency()), $dbCodes);
-                return self::applyFreeShippingRules(self::withoutUnlistedPointRates(array_merge($dbRates, $legacy), $country), $subtotal, $physicalQty);
+                $offered = self::withoutUndeliverableRates(self::withoutUnlistedPointRates(array_merge($dbRates, $legacy), $country), $country, $weightG, $cod);
+                return self::applyFreeShippingRules($offered, $subtotal, $physicalQty);
             }
         }
         // R35: the merchant's method settings (active, weight limit, zones, COD) hold in every charge currency. In the price
@@ -222,7 +225,36 @@ class ShippingService
 
         $rates = array_merge($rates, self::legacyRates($country, $weightG, $subtotal, $currency, $coveredCarriers));
 
-        return self::applyFreeShippingRules(self::withoutUnlistedPointRates($rates, $country), $subtotal, $physicalQty);
+        $offered = self::withoutUndeliverableRates(self::withoutUnlistedPointRates($rates, $country), $country, $weightG, $cod);
+        return self::applyFreeShippingRules($offered, $subtotal, $physicalQty);
+    }
+
+    /**
+     * A rate whose carrier cannot take this parcel to $country is not offered (optional deliversTo(), Packeta home
+     * delivery: no carrier set for the country, over the carrier's weight, or cash on delivery it does not take). Also
+     * the store's own rates of that carrier.
+     */
+    private static function withoutUndeliverableRates(array $rates, string $country, int $weightG, bool $cod): array
+    {
+        $adapters = [];
+        foreach (self::resolveAdapters() as $adapter) $adapters[$adapter->carrierId()] = $adapter;
+        return array_values(array_filter($rates, static function (array $rate) use ($adapters, $country, $weightG, $cod): bool {
+            $adapter = $adapters[(string)($rate['carrier'] ?? '')] ?? null;
+            return $adapter === null || !method_exists($adapter, 'deliversTo') || $adapter->deliversTo($country, $weightG, $cod) === true;
+        }));
+    }
+
+    /**
+     * Why the carrier of $rate refuses this order at checkout (an i18n key), or null (optional checkoutError(): Packeta
+     * home delivery needs the recipient's phone).
+     */
+    public static function checkoutError(array $rate, string $country, string $phone): ?string
+    {
+        foreach (self::resolveAdapters() as $adapter) {
+            if ($adapter->carrierId() !== (string)($rate['carrier'] ?? '')) continue;
+            return method_exists($adapter, 'checkoutError') ? $adapter->checkoutError(strtoupper(trim($country)), $phone) : null;
+        }
+        return null;
     }
 
     /**
@@ -322,27 +354,7 @@ class ShippingService
         if ($label) return $label;
 
         $adapter = self::findAdapter($carrierId);
-        $order   = self::fetchOrder($orderId);
-        if ($shipmentId !== null) {
-            $parcel = array_values(array_filter(Fulfillment::shipments($orderId), static fn(array $s): bool => (int)$s['id'] === $shipmentId))[0] ?? null;
-            if ($parcel === null) throw new \RuntimeException("Shipment {$shipmentId} does not belong to order {$orderId}");
-            if (($parcel['status'] ?? '') === 'cancelled') throw new \RuntimeException("Shipment {$shipmentId} is cancelled");
-        }
-        $snapshot = json_decode((string)($order['shipping_rate_snapshot'] ?? ''), true);
-        $order['pickup_point_id'] = (string)($snapshot['pickup_point']['id'] ?? '');
-        $order['cod_amount'] = $shipmentId !== null ? (self::parcelCodAmount($order, $shipmentId) ?? 0) : self::labelCodAmount($order);
-        // A carrier that cannot collect would deliver it as prepaid (in-store pickup is paid at the counter).
-        if ($order['cod_amount'] > 0 && $adapter instanceof ShippingLifecycleAdapter && !$adapter->supportsCOD()) {
-            throw new \RuntimeException("Shipping carrier does not support cash on delivery: {$carrierId}");
-        }
-        // Labels cancelled earlier: a new label is a new carrier request, not a replay of the cancelled one. Counted per
-        // parcel: the carrier's idempotency key names the parcel (R14: two parcels labelled at once got one AWB).
-        $cancelled = $db->prepare("SELECT COUNT(*) FROM shipping_labels WHERE order_id = :order_id AND carrier = :carrier AND store_id = :store{$shipmentFilter}");
-        $cancelled->execute($params);
-        $order['label_sequence'] = (int)$cancelled->fetchColumn() + 1;
-        $order['shipment_id'] = $shipmentId;
-        // R33: billed elsewhere, the company is on the billing address; the label still names it.
-        $order['shipping_addr'] = (string)json_encode(OrderAddress::recipientAddress($order), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $order = self::labelOrder($orderId, $carrierId, $shipmentId, $adapter);
         // T9: the carrier API is called with no transaction open. Inside one, a slow carrier held the order lock (on
         // SQLite the whole database) for its timeout, and a rollback after it answered lost a label that exists.
         if ($db->inTransaction()) throw new \LogicException('ShippingService::generateLabel calls the carrier and must run outside a transaction');
@@ -357,6 +369,8 @@ class ShippingService
             $concurrent = $existing->fetch(\PDO::FETCH_ASSOC);
             if ($concurrent) {
                 $db->commit();
+                // A carrier without an idempotency key (Packeta) created a second parcel: it is cancelled at the carrier.
+                if ((string)$concurrent['awb'] !== (string)$result['awb']) self::voidAtCarrier($carrierId, (string)$result['awb'], $orderId);
                 return $concurrent;
             }
             // The parcel, or the whole order (R23), was cancelled while the carrier answered: the label is voided at the
@@ -393,6 +407,95 @@ class ShippingService
         }
 
         return $result + ['cod_amount' => $order['cod_amount']];
+    }
+
+    /**
+     * The order as a carrier label sees it (LABEL_ORDER_FIELDS are taken from it): the pick-up point, the cash on delivery
+     * of this parcel, the label sequence, the recipient address, and the parcel's goods value, weight and parcel count.
+     */
+    private static function labelOrder(int $orderId, string $carrierId, ?int $shipmentId, ShippingAdapter $adapter): array
+    {
+        $order = self::fetchOrder($orderId);
+        $parcels = array_values(array_filter(Fulfillment::shipments($orderId), static fn(array $s): bool => ($s['status'] ?? '') !== 'cancelled'));
+        if ($shipmentId !== null) {
+            $parcel = array_values(array_filter(Fulfillment::shipments($orderId), static fn(array $s): bool => (int)$s['id'] === $shipmentId))[0] ?? null;
+            if ($parcel === null) throw new \RuntimeException("Shipment {$shipmentId} does not belong to order {$orderId}");
+            if (($parcel['status'] ?? '') === 'cancelled') throw new \RuntimeException("Shipment {$shipmentId} is cancelled");
+        }
+        $snapshot = json_decode((string)($order['shipping_rate_snapshot'] ?? ''), true);
+        $order['pickup_point_id'] = (string)($snapshot['pickup_point']['id'] ?? '');
+        $order['cod_amount'] = $shipmentId !== null ? (self::parcelCodAmount($order, $shipmentId) ?? 0) : self::labelCodAmount($order);
+        // A carrier that cannot collect would deliver it as prepaid (in-store pickup is paid at the counter).
+        if ($order['cod_amount'] > 0 && $adapter instanceof ShippingLifecycleAdapter && !$adapter->supportsCOD()) {
+            throw new \RuntimeException("Shipping carrier does not support cash on delivery: {$carrierId}");
+        }
+        // Labels cancelled earlier: a new label is a new carrier request, not a replay of the cancelled one. Counted per
+        // parcel: the carrier's idempotency key names the parcel (R14: two parcels labelled at once got one AWB).
+        $shipmentFilter = $shipmentId !== null ? ' AND shipment_id = :shipment' : '';
+        $cancelled = Db::get()->prepare("SELECT COUNT(*) FROM shipping_labels WHERE order_id = :order_id AND carrier = :carrier AND store_id = :store{$shipmentFilter}");
+        $cancelled->execute([':order_id' => $orderId, ':carrier' => $carrierId, ':store' => StoreContext::current()->id()] + ($shipmentId !== null ? [':shipment' => $shipmentId] : []));
+        $order['label_sequence'] = (int)$cancelled->fetchColumn() + 1;
+        $order['shipment_id'] = $shipmentId;
+        // R33: billed elsewhere, the company is on the billing address; the label still names it.
+        $order['shipping_addr'] = (string)json_encode(OrderAddress::recipientAddress($order), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $order['parcel_count'] = max(1, count($parcels));
+        $order['parcel_value'] = $shipmentId !== null && count($parcels) > 1 ? Fulfillment::parcelGoodsGross($order, $shipmentId) : (int)$order['subtotal'];
+        $order['parcel_weight_g'] = $shipmentId !== null && count($parcels) > 1 ? self::parcelWeightG($orderId, $shipmentId) : (int)($order['shipping_weight_g'] ?? 0);
+        return $order;
+    }
+
+    /** Weight of one parcel's goods in grams, by the products' current weight (0 when none is known). */
+    private static function parcelWeightG(int $orderId, int $shipmentId): int
+    {
+        $products = array_column(Orders::items($orderId), 'product_id', 'id');
+        $quantities = [];
+        foreach (Fulfillment::shipmentItems([$shipmentId])[$shipmentId] ?? [] as $row) {
+            $productId = (int)($products[(int)$row['order_item_id']] ?? 0);
+            if ($productId > 0) $quantities[$productId] = ($quantities[$productId] ?? 0) + (int)$row['quantity'];
+        }
+        if ($quantities === []) return 0;
+        $stmt = Db::get()->prepare('SELECT id, weight_g FROM products WHERE id IN (' . implode(',', array_fill(0, count($quantities), '?')) . ')');
+        $stmt->execute(array_keys($quantities));
+        $grams = 0;
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $product) $grams += max(0, (int)$product['weight_g']) * ($quantities[(int)$product['id']] ?? 0);
+        return $grams;
+    }
+
+    /**
+     * Dry run of a label at a carrier that can check one (optional validateLabel(), Packeta's packetAttributesValid):
+     * the same packet data as generateLabel(), nothing is created. Throws with the carrier's reasons.
+     */
+    public static function validateLabel(int $orderId, string $carrierId, ?int $shipmentId = null): void
+    {
+        StoreContext::current()->assertPermission('shipping');
+        $adapter = self::findAdapter($carrierId);
+        if (!method_exists($adapter, 'validateLabel')) throw new \RuntimeException("Shipping carrier cannot validate a label: {$carrierId}");
+        $order = self::labelOrder($orderId, $carrierId, $shipmentId, $adapter);
+        $adapter->validateLabel(array_intersect_key($order, array_flip(self::LABEL_ORDER_FIELDS)));
+    }
+
+    /**
+     * The printable document of one active label of an order: a PDF from the carrier (a Packeta label missing because its
+     * first fetch failed is fetched again and kept), or the mock label text. null for an unknown or cancelled label.
+     * @return array{type: string, filename: string, body: string}|null
+     */
+    public static function labelDocument(int $orderId, int $labelId): ?array
+    {
+        $stmt = Db::get()->prepare("SELECT id, carrier, awb, status, label_data FROM shipping_labels WHERE id = :id AND order_id = :order AND store_id = :store");
+        $stmt->execute([':id' => $labelId, ':order' => $orderId, ':store' => StoreContext::current()->id()]);
+        $label = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if (!$label || ($label['status'] ?? '') === 'cancelled') return null;
+        $body = base64_decode((string)$label['label_data'], true);
+        $adapter = $body === false || $body === '' ? self::findAdapter((string)$label['carrier']) : null;
+        if ($adapter !== null && method_exists($adapter, 'labelPdf')) {
+            $body = (string)$adapter->labelPdf((string)$label['awb']);
+            Db::get()->prepare("UPDATE shipping_labels SET label_data = :data, updated_at = " . Db::now() . " WHERE id = :id")
+                ->execute([':data' => base64_encode($body), ':id' => $labelId]);
+        }
+        if (!is_string($body) || $body === '') return null;
+        $pdf = str_starts_with($body, '%PDF');
+        $name = 'label-' . (preg_replace('/[^A-Za-z0-9_-]/', '', (string)$label['awb']) ?: (string)$labelId);
+        return ['type' => $pdf ? 'application/pdf' : 'text/plain; charset=utf-8', 'filename' => $name . ($pdf ? '.pdf' : '.txt'), 'body' => $body];
     }
 
     /** Store the label the carrier created, and its tracking number on the order and the parcel. */
@@ -556,21 +659,23 @@ class ShippingService
      * needs a point for every rate, parcel included: refused as "choose a point" with its feed stored and as "no pick-up
      * points for this address" when the list was never stored (optional pickupPointsListed(): Packeta without
      * SHIP_PACKETA_API_KEY and its feed cron). Was: a Packeta order without a point was taken either way.
-     * @return array{points: list<array{id:string,name:string,address:string}>, required: bool}
+     * @return array{points: list<array{id:string,name:string,address:string}>, required: bool, widget: bool}
      */
     public static function pickupOptions(array $rate, string $country, string $postalCode): array
     {
         $adapter = self::pickupAdapter($rate);
-        if ($adapter === null) return ['points' => [], 'required' => false];
+        if ($adapter === null) return ['points' => [], 'required' => false, 'widget' => false];
         $required = self::pointRequired($rate, $adapter);
+        // A carrier whose points are chosen on its own map in the checkout (optional pickupWidgetEnabled(), Packeta).
+        $widget = method_exists($adapter, 'pickupWidgetEnabled') && $adapter->pickupWidgetEnabled() === true;
         try {
-            if (method_exists($adapter, 'pickupPointsListed') && !$adapter->pickupPointsListed(strtoupper(trim($country)))) return ['points' => [], 'required' => $required];
+            if (method_exists($adapter, 'pickupPointsListed') && !$adapter->pickupPointsListed(strtoupper(trim($country)))) return ['points' => [], 'required' => $required, 'widget' => $widget];
             $points = $adapter->pickupPoints(strtoupper(trim($country)), trim($postalCode));
         } catch (\Throwable $e) {
             Logger::phpLog('Pick-up points unavailable for ' . $adapter->carrierId() . ': ' . $e->getMessage());
             $points = [];
         }
-        return ['points' => array_values(array_filter($points, static fn(array $p): bool => ($p['id'] ?? '') !== '')), 'required' => $required];
+        return ['points' => array_values(array_filter($points, static fn(array $p): bool => ($p['id'] ?? '') !== '')), 'required' => $required, 'widget' => $widget];
     }
 
     /** One point of the carrier's whole list, for adapters that can look a point up by id (optional pickupPoint()). */
@@ -612,10 +717,12 @@ class ShippingService
     }
 
     /**
-     * Validate the posted pick-up point against the carrier's own list for this address.
+     * Validate the posted pick-up point against the carrier's own list for this address. A point chosen in the carrier's
+     * checkout widget that is not on the stored list is checked with the carrier (optional verifyPickupPoint(), Packeta);
+     * $context carries what that check needs (weight_g, the chosen point's label as shown).
      * @return array{point: ?array{id:string,name:string,address:string}, error: ?string} error is an i18n key
      */
-    public static function choosePickupPoint(array $rate, string $country, string $postalCode, string $pointId): array
+    public static function choosePickupPoint(array $rate, string $country, string $postalCode, string $pointId, array $context = []): array
     {
         $options = self::pickupOptions($rate, $country, $postalCode);
         $pointId = trim($pointId);
@@ -624,10 +731,34 @@ class ShippingService
         }
         // The list holds only the nearest points; a point the shopper found by searching is valid too.
         $found = $pointId !== '' ? self::pickupPointById($rate, $country, $pointId) : null;
+        if ($found === null && $pointId !== '' && $options['widget'] && ($adapter = self::pickupAdapter($rate)) !== null && method_exists($adapter, 'verifyPickupPoint')) {
+            $verified = $adapter->verifyPickupPoint(strtoupper(trim($country)), $pointId, $context);
+            $found = is_array($verified) && ($verified['id'] ?? '') === $pointId ? $verified : null;
+        }
         if ($found !== null) return ['point' => $found, 'error' => null];
         if ($pointId !== '' && ($options['points'] || $options['required'])) return ['point' => null, 'error' => 'pickup_point_invalid'];
-        if ($options['required']) return ['point' => null, 'error' => $options['points'] ? 'pickup_point_required' : 'pickup_point_unavailable'];
+        if ($options['required']) return ['point' => null, 'error' => $options['points'] || $options['widget'] ? 'pickup_point_required' : 'pickup_point_unavailable'];
         return ['point' => null, 'error' => null];
+    }
+
+    /**
+     * The checkout widget for the rates of this checkout (optional pickupWidget() of their carriers, Packeta): its API key
+     * and options, and the method codes it serves. null when no rate's carrier has one switched on.
+     * @return array{api_key: string, library: string, options: array<string, mixed>, methods: list<string>}|null
+     */
+    public static function pickupWidget(array $rates, string $country, string $locale, int $weightG = 0): ?array
+    {
+        $widget = null;
+        $methods = [];
+        foreach ($rates as $rate) {
+            $adapter = self::pickupAdapter($rate);
+            if ($adapter === null || !method_exists($adapter, 'pickupWidget')) continue;
+            $own = $adapter->pickupWidget(strtoupper(trim($country)), $locale, $weightG);
+            if (!is_array($own)) continue;
+            $widget ??= $own;
+            $methods[] = (string)($rate['method_code'] ?? $rate['key'] ?? '');
+        }
+        return $widget === null ? null : $widget + ['methods' => array_values(array_unique(array_filter($methods)))];
     }
 
     /** Cancel the latest active label exactly once and retain its audit row. */
@@ -1063,6 +1194,23 @@ class ShippingService
     }
 
     /**
+     * A status the shop polled from the carrier (PacketaTracking) for a label of the current store, applied like a
+     * tracking webhook (forward-only, the order delivered with its last parcel). $eventKey names the carrier's status
+     * event, so the same status polled twice is applied once.
+     * @return array{handled: bool, reason?: string, awb?: string, status?: string, order_id?: int, transitioned?: bool}
+     */
+    public static function applyPolledTracking(string $carrierId, string $awb, string $status, string $eventKey): array
+    {
+        StoreContext::current()->assertPermission('shipping');
+        if (!array_key_exists($status, self::TRACKING_STATUS_RANK)) return ['handled' => false, 'reason' => 'unknown_status'];
+        $stmt = Db::get()->prepare("SELECT * FROM shipping_labels WHERE awb = :awb AND carrier = :carrier AND store_id = :store LIMIT 1");
+        $stmt->execute([':awb' => $awb, ':carrier' => $carrierId, ':store' => StoreContext::current()->id()]);
+        $label = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if (!$label) return ['handled' => false, 'reason' => 'unknown_awb', 'awb' => $awb];
+        return self::applyTrackingUpdate($label, $carrierId, $awb, $status, "poll\0{$awb}\0{$status}\0{$eventKey}");
+    }
+
+    /**
      * Get tracking info for an AWB from the carrier adapter.
      */
     public static function trackShipment(string $carrierId, string $awb): array
@@ -1215,6 +1363,7 @@ class ShippingService
         return [
             'rates' => $rates,
             'selected' => $selected,
+            'weight_g' => $weightG,
             'price' => $physicalQty > 0 && $selected ? (int)$selected['price'] : 0,
             'delivery_price' => $physicalQty > 0 && $delivery ? (int)$delivery['price'] : 0,
             'free_above' => $delivery && !empty($delivery['free_above']) ? (int)$delivery['free_above'] : null,

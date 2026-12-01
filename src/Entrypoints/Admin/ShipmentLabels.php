@@ -58,7 +58,8 @@ function renderShipmentLabelForm(array $order, array $shipment, array $labels, a
     <p class="muted" data-shipment-label="<?= esc((string)$label['awb']) ?>"><?= esc(I18n::t('admin.shipment.label')) ?>: <?= esc(MethodLabels::carrier((string)$label['carrier']) . ' ' . (string)$label['awb']) ?> —
         <?= (int)($label['cod_amount'] ?? 0) > 0
             ? esc(I18n::format('admin.shipment.label_cod', ['amount' => I18n::price((int)$label['cod_amount'], (string)$order['currency'])]))
-            : esc(I18n::t('admin.shipment.label_prepaid')) ?></p>
+            : esc(I18n::t('admin.shipment.label_prepaid')) ?>
+        <?php if (!empty($label['id']) && Security::adminCan('orders.print')): ?> · <a href="admin.php?p=shipping_label&amp;id=<?= (int)$order['id'] ?>&amp;label=<?= (int)$label['id'] ?>" target="_blank" rel="noopener" data-label-download><?= esc(I18n::t('admin.shipment.label_download')) ?></a><?php endif; ?></p>
     <?php endforeach;
     if ($labels || !$carriers) return;
     $carriers = adminOrderLabelCarriers($order, $carriers);
@@ -77,7 +78,26 @@ function renderShipmentLabelForm(array $order, array $shipment, array $labels, a
         <span class="muted"><?= $cod > 0 ? esc(I18n::format('admin.shipment.label_cod', ['amount' => I18n::price($cod, (string)$order['currency'])])) : esc(I18n::t('admin.shipment.label_prepaid')) ?></span>
         <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.shipment.label_create')) ?></button>
     </form>
+    <?php if (array_intersect(['packeta', 'packeta_home'], $ready) && function_exists('renderPacketaValidateForm')) renderPacketaValidateForm($order, $shipment); ?>
     <?php endif;
+}
+
+/** The PDF (or mock text) of one active carrier label of an order, as a download (admin.php?p=shipping_label&id=&label=). */
+function pageShippingLabel(): void {
+    try {
+        $document = ShippingService::labelDocument(Security::int($_GET['id'] ?? 0), Security::int($_GET['label'] ?? 0));
+    } catch (Throwable $e) {
+        Logger::warning('admin.shipping_label_failed', ['exception_type' => get_class($e), 'fault' => $e instanceof PacketaApiException ? $e->fault : '']);
+        $document = null;
+    }
+    if ($document === null) {
+        http_response_code(404);
+        exit(esc(I18n::t('admin.shipment.label_missing')));
+    }
+    header('Content-Type: ' . $document['type']);
+    header('Content-Disposition: inline; filename="' . $document['filename'] . '"');
+    header('Cache-Control: no-store');
+    echo $document['body'];
 }
 
 /** Create the carrier label of a planned parcel (ShippingService::generateLabel; idempotent per parcel and carrier). */
@@ -90,7 +110,11 @@ function handleOrderShipmentLabel(): void {
         $carriers = adminOrderLabelCarriers($order, ShippingService::labelCarriers());
         if (!array_key_exists($carrier, $carriers)) throw new DomainException('admin.shipment.msg.invalid_form');
         if ($carriers[$carrier] !== null) throw new DomainException('admin.shipment.msg.label_unavailable');
-        $label = ShippingService::generateLabel($orderId, $carrier, (int)$shipment['id']);
+        try {
+            $label = ShippingService::generateLabel($orderId, $carrier, (int)$shipment['id']);
+        } catch (PacketaApiException $e) { // Packeta's own reasons (refused attributes) reach the admin, not only the log
+            throw new DomainException(I18n::format('admin.packeta.refused', ['error' => $e->getMessage()]), 0, $e);
+        }
         AuditLog::log('shipment', (int)$shipment['id'], null, ['label_carrier' => $carrier, 'awb' => $label['awb'], 'cod_amount' => (int)($label['cod_amount'] ?? 0)], 'Admin shipment label');
         return 'admin.shipment.msg.label_created';
     }, true, false);

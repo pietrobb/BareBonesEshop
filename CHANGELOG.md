@@ -307,7 +307,7 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   `Mgr. art.` whole. A Stripe `charge.refunded` whose refunds cannot be listed is explained by an admin refund only once
   its job has reached Stripe; one still queued no longer hides a dashboard refund of the same money.
 - **Admin layout and audit (review round 37):** desktop pages shrink around their scrollable tables instead of widening the window. Checkout radio controls keep their own width. Item-refund audit states describe refunds, not incoming payments, and the checkout-session event has a translated label.
-- **Theme assets:** the default theme is version 2.3.20 (bookshop 1.0.2), so browsers fetch the changed `storefront.css` and
+- **Theme assets:** the default theme is version 2.3.21 (bookshop 1.0.2), so browsers fetch the changed `storefront.css` and
   `storefront.js` (served with a year of cache under `?v=<theme version>`). A theme copied from the default one that
   takes over these changes bumps its own `version`.
 - **Customer sign-in needs a confirmed e-mail address.** A customer who never confirmed the address is sent the
@@ -462,7 +462,8 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   rate now requires one as its point rate does ("Choose a pick-up point"); before, an order without a point was taken
   to the address. Without the country's stored point feed (no `SHIP_PACKETA_API_KEY` or no
   `cli/packeta-pickup-points.php` cron) checkout no longer offers Packeta at all, a manual order cannot choose it, and
-  the doctor warns. Set up the feed before upgrading; for home delivery use another carrier.
+  the doctor warns. Set up the feed before upgrading; for home delivery use Packeta home delivery (`packeta_home`,
+  below) or another carrier.
 - **CSV exports (review round 25):** both start with a UTF-8 BOM. The products export adds `category`, `variant` and
   `variant_of` (a variant row follows its product; the import skips variant rows, and an empty `category` cell keeps
   the product's category). The orders export gives `created_at` in the store's time zone (was UTC) and adds
@@ -645,9 +646,31 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   `rma_rejected`). Status flashes name statuses by their label. A Czech DIČ equal to the VAT ID is printed once. Every
   `cli/` step answers `--help` and `-h` with its usage without running. A plain release installed over the web records
   its version, so its first update no longer asks for `update.php baseline`.
+- **Migration** `20261201090000_packeta_home_delivery` (Packeta home delivery): every price list with the Packeta
+  pick-up point method gets the method `packeta_home` **inactive**, its rates copied from Packeta's (the EUR list also
+  AT, HU, PL and DE) and cash on delivery linked as for Packeta. Checkout is unchanged until you review its prices and
+  turn it on in Admin → Shipping; a price list that already has the method or its rates is left alone.
 
 ### Changes
 
+- **Packeta labels, tracking, map widget and home delivery (checked against production, the widget in a browser).** Admin → Shipping → Packeta
+  takes the API key, API password (stored encrypted, never shown), sender indication, label format and default weight;
+  `SHIP_PACKETA_API_KEY`, `SHIP_PACKETA_API_PASSWORD` and `SHIP_PACKETA_SENDER` win over them. With key and password,
+  "Create label" creates the Packeta packet for the order's pick-up point (cash on delivery in whole CZK, HUF in
+  multiples of 5) and stores its PDF label ("Download label"), cancelling a parcel cancels the packet, and "Validate
+  with Packeta" checks an order's packet data without creating anything. Optional: the checkout lets the customer pick a
+  point or Z-BOX on Packeta's map (the point is checked on the server; the Content-Security-Policy allows
+  widget.packeta.com only while it is on), and the worker polls shipped parcels every few hours, delivers the order on
+  "delivered" and flags returned or cancelled parcels for the admin. Nothing changes until Packeta is configured. See
+  `docs/PACKETA.md` for what was checked live and what is still to test. A point chosen in the widget keeps its street,
+  city and zip on the order (Packeta's validate answer nests them under `address`). One API key serves the
+  pick-up point feed, labels and the widget: without one here, the key saved in Admin → Alerts & integrations is used.
+  On a staging copy the `SHIP_PACKETA_*` variables read as unset and `packeta.json` is not copied, so staging creates,
+  cancels and tracks no real packets. Default theme 2.3.21. Home delivery (`packeta_home`): the parcel goes to the
+  customer's address with one Packeta carrier per country (SK Packeta Home, CZ Zásilkovna domů, AT Austrian Post, HU,
+  PL, RO, DE; chosen in Admin → Shipping → Packeta). The pick-up point refresh also stores Packeta's carrier list, so
+  the method is offered only within the carrier's weight and with cash on delivery only where the carrier takes it;
+  checkout requires a phone number, and the label is the carrier's own where Packeta provides one.
 - **Stock per warehouse and a domestic IČ DPH VIES calls invalid (round 65).** The warehouse page in Admin → Warehouses
   lists its stock rows (on hand, reserved, free; search by SKU or name) and moves free units of a SKU to another
   warehouse, with a ledger entry each way. An IČ DPH of the seller's own state that VIES answers is invalid stays on a

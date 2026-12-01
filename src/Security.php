@@ -108,13 +108,15 @@ class Security {
 
     public static function contentSecurityPolicy(): string {
         $nonce = self::cspNonce();
+        // The Packeta pick-up point widget (its library, frame and calls) only while it is enabled (PacketaSettings).
+        $packeta = array_map(static fn(array $hosts): string => $hosts === [] ? '' : ' ' . implode(' ', $hosts), PacketaSettings::cspSources());
         return "default-src 'self'; "
-            . "script-src 'self' 'nonce-$nonce' https://js.stripe.com; "
+            . "script-src 'self' 'nonce-$nonce' https://js.stripe.com{$packeta['script']}; "
             . "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
             . "font-src 'self' https://fonts.gstatic.com; "
             . "img-src 'self' data: https:; "
-            . "connect-src 'self' https://api.stripe.com; "
-            . "frame-src https://js.stripe.com; "
+            . "connect-src 'self' https://api.stripe.com{$packeta['connect']}; "
+            . "frame-src https://js.stripe.com{$packeta['frame']}; "
             . "object-src 'none'; "
             . "base-uri 'self'; "
             . "form-action " . implode(' ', array_merge(["'self'"], self::paymentRedirectOrigins())) . "; "

@@ -18,12 +18,13 @@ return [
     'products'   => $catalog,
     'product'    => $catalog,
     'orders'     => array_merge($orders, ['OrderOperations']),
-    'order'      => array_merge($orders, ['OrderOperations', 'ManualOrders']), // + payment link (R10 UX3), line edit (UX7)
+    'order'      => array_merge($orders, ['OrderOperations', 'ManualOrders', 'PacketaAdmin']), // + payment link (R10 UX3), line edit (UX7), Packeta validate
     'order_new'  => ['ManualOrders'],
     'awaiting_payment' => ['Recovery'],
     'abandoned_carts' => ['Recovery'],
     'invoice_pdf' => $orders,
     'delivery_note' => ['OrderOperations'],
+    'shipping_label' => ['ShipmentLabels'], // a carrier label's PDF (Packeta) or mock text
     'import'     => $operations,
     'cache'      => $operations,
     'audit'      => $operations,
@@ -43,7 +44,7 @@ return [
     'purchase_orders' => ['Taxonomy', 'Suppliers'],
     'feeds'      => $operations,
     'feed'       => $operations,
-    'shipping'   => $operations,
+    'shipping'   => array_merge($operations, ['PacketaAdmin']),
     'payments'   => $operations,
     'digital_assets' => $catalog,
     'reviews'    => $catalog,
