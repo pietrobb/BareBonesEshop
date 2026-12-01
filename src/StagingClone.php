@@ -303,6 +303,12 @@ final class StagingClone
             self::ensureDir($private . '/' . $dir, 0700, $within);
         }
         self::writeFile($private . '/' . MailSettings::FILE, "{\"mode\":\"log\"}\n", 0600, $within);
+        // R68 (review round 27, high H1): a copy made before R68 got live's operations.json; a refresh takes it out.
+        $operations = $private . '/' . OperationsSettings::FILE;
+        if ($plan['refresh'] && (is_link($operations) || is_file($operations))) {
+            unlink($operations);
+            $log('removed ' . OperationsSettings::FILE . ' from the copy (one made before R68 held live\'s alerts, recipients and Packeta key there)');
+        }
         $log("store settings, legal texts, invoices, downloads and secrets: {$privateCopied} files");
         foreach ([$private . '/stores.json', $target . '/stores.json'] as $stores) {
             $removed = self::detachStores($stores, $within);

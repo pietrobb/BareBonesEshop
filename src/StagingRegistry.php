@@ -104,7 +104,7 @@ final class StagingRegistry
         }
         $file = self::ensureDir($livePrivate) . '/' . self::LOCK;
         if (is_link($file)) throw new RuntimeException("{$file} is a symbolic link: refused");
-        $handle = @fopen($file, 'c');
+        $handle = @fopen($file, 'c') ?: @fopen($file, 'r');
         if ($handle === false) throw new RuntimeException("Cannot open {$file}");
         try {
             if (!flock($handle, LOCK_EX | LOCK_NB)) {

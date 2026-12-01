@@ -163,7 +163,10 @@ try {
     // A refresh reads what it keeps (password, test credentials) from the copy's config.
     $r68sRefresh = $r68sPlanError(['refresh' => true, 'password' => '']);
     $r68sRefreshed = $r68sRefresh === 'accepted';
+    // A copy made before R68 holds live's operations.json: the refresh takes it out.
+    @copy($r68sLivePrivate . '/' . OperationsSettings::FILE, $r68sPrivate . '/' . OperationsSettings::FILE);
     if ($r68sRefreshed) StagingClone::run(StagingClone::plan($r68sLive, $r68sLiveCfg, $r68sExample, ['refresh' => true, 'password' => ''] + $r68sOpts), static function (string $line): void {});
+    assert_true($r68sRefreshed && !file_exists($r68sPrivate . '/' . OperationsSettings::FILE), "R68 H1: a refresh removes the live operations.json an older clone copied");
     // Then the staging site changes its config.php and cli/staging-erasures.php; live has an erasure to hand over.
     file_put_contents($r68sTarget . '/config.php', $r68sEvilConfig);
     @mkdir($r68sTarget . '/cli', 0777, true);

@@ -113,7 +113,8 @@ final class OperationsSettings
         $dir = dirname($path);
         if (!is_dir($dir) && !@mkdir($dir, 0750, true)) return 'no_data_dir';
         $lockFile = $path . '.lock';
-        $lock = is_link($lockFile) ? false : @fopen($lockFile, 'c');
+        // flock() needs no write access: a lock file another account made (root's step) is opened for reading.
+        $lock = is_link($lockFile) ? false : (@fopen($lockFile, 'c') ?: @fopen($lockFile, 'r'));
         if ($lock === false) return 'write';
         try {
             if (!flock($lock, LOCK_EX)) return 'write';
