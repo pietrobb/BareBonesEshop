@@ -48,6 +48,11 @@ assert_true(str_contains($r45ciScript, 'for attempt in 1 2 3') && str_contains($
     && str_contains($r45ciScript, 'Acquire::Retries "5"') && str_contains($r45ciScript, 'chmod -R a+rX "$debs"'),
     'R45 CI: each install attempt is time-limited and retried, and the cache stays readable for actions/cache');
 
+// R68: the full suite on MySQL 8.4 grew past the 40-minute job budget; GitHub cancelled the job with 0 failed assertions.
+$r45ciDatabaseJob = $r45ciJobs((string)file_get_contents($r45ciRoot . '/.github/workflows/ci.yml'))['database-qualification'] ?? '';
+assert_true(preg_match('/^    timeout-minutes: (\d+)\n/m', $r45ciDatabaseJob, $r45ciDatabaseTimeout) === 1 && (int)$r45ciDatabaseTimeout[1] >= 60,
+    'R68 CI: the MySQL/MariaDB application job has at least 60 minutes for the full suite and the signed update');
+
 $r45ciPhpstan = $r45ciJobs((string)file_get_contents($r45ciRoot . '/.github/workflows/ci.yml'))['phpstan'] ?? '';
 $r45ciPhpstanCache = $r45ciPhpstanDownload = null;
 foreach ($r45ciSteps($r45ciPhpstan) as $r45ciIndex => $r45ciStep) {
