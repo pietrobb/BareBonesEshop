@@ -868,6 +868,13 @@ function checkoutExecute(array $input, ?array $runtimeConfig = null): array {
     // Shipping rates include domestic VAT like catalog prices; zero-rated sales are charged them net.
     $shippingCost = CheckoutService::chargedShipping($shippingCost, $vat, $cartCurrency);
     $codSurcharge = CheckoutService::chargedShipping($codSurcharge, $vat, $cartCurrency);
+    if (!$digitalOnly) {
+        // R69 (review round 28, medium 3/4): the cheapest standard delivery offered with this order, as charged — what a
+        // withdrawal refunds of the delivery at most (Withdrawal::cheapestStandardDelivery()), at this order's prices.
+        $standard = ShippingService::cheapestStandardPrice(ShippingService::calculateRates($country, $totalWeight, $cart['subtotal'] - $totalDiscount, false,
+            $totalVolume, ShippingService::physicalQuantity($cart['items']), $cartCurrency));
+        if ($standard !== null) $selectedRate['standard_delivery'] = CheckoutService::chargedShipping($standard, $vat, $cartCurrency);
+    }
 
     $currency = $cart['items'][0]['currency'] ?? 'eur';
     $paymentBaseAmount = max(0, $cart['subtotal'] - $totalDiscount) + $shippingCost + $codSurcharge;

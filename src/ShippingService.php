@@ -313,6 +313,22 @@ class ShippingService
         return $rates;
     }
 
+    /**
+     * R69 (review round 28, medium 3/4): the price of the cheapest standard delivery among $rates (calculated without cash
+     * on delivery): a carrier's delivery or pick-up point, not collection in the store. Null when there is none.
+     */
+    public static function cheapestStandardPrice(array $rates): ?int
+    {
+        $cheapest = null;
+        foreach ($rates as $rate) {
+            $code = (string)($rate['method_code'] ?? $rate['key'] ?? '');
+            if (($rate['carrier'] ?? '') === 'pickup' || ($rate['service_type'] ?? '') === 'store_pickup' || self::isPickupMethod($code)) continue;
+            $price = max(0, (int)($rate['base_price'] ?? $rate['price'] ?? 0));
+            $cheapest = $cheapest === null ? $price : min($cheapest, $price);
+        }
+        return $cheapest;
+    }
+
     public static function selectRate(
         string $methodCode,
         string $country,

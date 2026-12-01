@@ -854,6 +854,8 @@ final class InvoiceService
     private static function withdrawnDeliveryLine(PDO $db, array $order, array $snapshot, array $orderItems, array $rmaItems, array $quantities, string $locale): ?array
     {
         if (!in_array((string)($order['status'] ?? ''), ['delivered', 'returned'], true)) return null;
+        // R69 (review round 28, low): a business purchase has no consumer's right of withdrawal and no delivery refund.
+        if (Withdrawal::businessPurchase($order)) return null;
         $shipping = null;
         foreach ((array)($snapshot['components'] ?? []) as $component) {
             if (is_array($component) && ($component['type'] ?? '') === 'shipping' && (int)($component['gross'] ?? 0) > 0) $shipping = $component;
@@ -1415,6 +1417,10 @@ final class InvoiceService
             // The order lock every refund path takes (requestRefund, the refund job, webhooks), then the balance again: the
             // check above ran outside it, so a refund committed since could leave this credit note plus it over the paid sum.
             Orders::lockWithin((int)$order['id']);
+            // R69 (review round 28): the lines again under the lock — whether this return brings back the last goods and so
+            // refunds the delivery (withdrawnDeliveryLine()) was decided outside it: two returns credited at once each saw
+            // the other's goods still out, and the delivery was never refunded.
+            [$source, $order, $snapshot, $fullLines] = self::rmaCreditDraft($db, $sourceInvoiceId, $rmaId, $quantities);
             $lockedOrder = Orders::byId((int)$order['id']) ?: $order;
             // R15 high 3: under the lock again, each VAT rate capped at what the invoice still has uncredited at that rate.
             $less = 0;

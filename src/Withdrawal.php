@@ -185,10 +185,11 @@ class Withdrawal {
      * physical lines): a withdrawal statement of the order exists, and each of those lines is in one, or all of its units
      * came back through returns opened within the withdrawal period (a return there is how the consumer withdraws too).
      * A partial withdrawal is not: its delivery is not refunded (InvoiceService::withdrawnDeliveryLine()).
+     * R69 (review round 28, low): returns opened within the period alone count too — the consumer who sent all goods back
+     * through the account withdrew without a separate statement (was: no statement, no delivery refund).
      */
     public static function withdrewAllGoods(array $order, array $physical): bool {
         $statements = self::forOrder((int)$order['id']);
-        if ($statements === []) return false;
         $covered = [];
         foreach ($statements as $statement) {
             foreach ((array)(json_decode((string)$statement['items'], true) ?: []) as $itemId => $qty) $covered[(int)$itemId] = true;
@@ -207,28 +208,41 @@ class Withdrawal {
     }
 
     /**
-     * R68 (review round 27, medium M7a): the price of the cheapest standard delivery the shop offers now to the order's
-     * destination for its weight, without cash on delivery (minor units of the order's currency); in-store pickup is no
-     * delivery and does not count. Null when none can be priced (the refund then takes what the order paid for delivery).
+     * R68 (review round 27, medium M7a): the price of the cheapest standard delivery to the order's destination for its
+     * weight, without cash on delivery (minor units of the order's currency); in-store pickup is no delivery and does not
+     * count. Null when none can be priced (the refund then takes what the order paid for delivery).
+     * R69 (review round 28, medium 3/4): as offered with the order — checkout records it in the shipping snapshot
+     * (standard_delivery), so a later price change or free-shipping promotion does not lower the refund. An order placed
+     * before carries none: today's offer then, with the free-shipping threshold met by what the buyer paid for the goods
+     * after discounts (was: the subtotal before them, so a coupon that took the order under the threshold refunded nothing).
      */
     public static function cheapestStandardDelivery(array $order): ?int {
+        $snapshot = json_decode((string)($order['shipping_rate_snapshot'] ?? ''), true);
+        if (is_array($snapshot) && is_int($snapshot['standard_delivery'] ?? null)) return max(0, $snapshot['standard_delivery']);
         $country = strtoupper((string)(OrderAddress::delivery($order)['country'] ?? ''));
         if ($country === '') return null;
+        $paidForGoods = max(0, (int)($order['subtotal'] ?? 0) - abs((int)($order['discount_amount'] ?? 0)));
         try {
-            $rates = ShippingService::calculateRates($country, (int)($order['shipping_weight_g'] ?? 0), (int)($order['subtotal'] ?? 0), false, 0, 0,
+            $rates = ShippingService::calculateRates($country, (int)($order['shipping_weight_g'] ?? 0), $paidForGoods, false, 0, 0,
                 strtoupper((string)($order['currency'] ?? '')) ?: null);
         } catch (Throwable $e) {
             Logger::warning('withdrawal.delivery_rates_failed', ['order_id' => (int)($order['id'] ?? 0), 'exception_type' => get_class($e)]);
             return null;
         }
-        $cheapest = null;
-        foreach ($rates as $rate) {
-            $code = (string)($rate['method_code'] ?? $rate['key'] ?? '');
-            if (($rate['carrier'] ?? '') === 'pickup' || ($rate['service_type'] ?? '') === 'store_pickup' || ShippingService::isPickupMethod($code)) continue;
-            $price = max(0, (int)($rate['base_price'] ?? $rate['price'] ?? 0));
-            $cheapest = $cheapest === null ? $price : min($cheapest, $price);
+        return ShippingService::cheapestStandardPrice($rates);
+    }
+
+    /**
+     * R69 (review round 28, low): a purchase for a business (a company, company or VAT ID in the billing details) — the
+     * consumer's right of withdrawal and its delivery refund (InvoiceService::withdrawnDeliveryLine()) do not apply to it.
+     * A company name in the delivery address alone (goods sent to a workplace) does not make the buyer a business.
+     */
+    public static function businessPurchase(array $order): bool {
+        $billing = OrderAddress::billing($order);
+        foreach (OrderAddress::COMPANY_KEYS as $key) {
+            if (trim((string)($billing[$key] ?? '')) !== '') return true;
         }
-        return $cheapest;
+        return false;
     }
 
     /**
