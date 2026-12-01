@@ -765,8 +765,10 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   followed until it is returned (10). The map's "find my location" works (geolocation allowed for widget.packeta.com
   only while the widget is on); with the widget on and no stored point list the doctor warns and a checkout without
   JavaScript says it needs it. Default theme 2.3.22.
-- **Parcels of different orders no longer deadlock** when planned at the same time on MySQL/MariaDB (a parcel's planned
-  quantity is read by primary key, not by an index range up to the next order) (review round 27).
+- **Parcels of different orders no longer deadlock** when planned at the same time on MySQL/MariaDB (review round 27): a
+  parcel inserts its lines first and then reads the planned total with a locking read, so another order's parcel may
+  wait for it but never the other way round; the locking read still sees a parcel of the same line committed meanwhile,
+  so the same goods are never planned twice.
 - **Smaller fixes (review round 27).** Admin → Alerts & integrations can send a test alert to each address and the
   Telegram chat and says which delivered it. The checkout explains a foreign VAT ID that VIES calls invalid (VAT is
   charged; the VAT ID stays on the order and invoice marked "not verified in VIES"). The Czech checkout labels the tax

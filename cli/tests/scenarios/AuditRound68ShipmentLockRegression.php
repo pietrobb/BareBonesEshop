@@ -4,8 +4,10 @@
 // "… FROM shipment_items JOIN shipments … FOR UPDATE": InnoDB locked idx_shipment_items_order_item from the line up to the
 // next one, the supremum for the newest order, so two parcels of different orders planned at once each waited for the
 // other's shipment_items insert ("insert intention" into heap no 1) and deadlocked: 4 of 24 parcels failed after their
-// retries on MariaDB 10.11. The planned rows are now read by primary key under the order row lock the caller holds.
-// Shown with a second connection that may wait one second for a lock: it must not wait at all.
+// retries on MariaDB 10.11. A parcel now inserts its line first and reads the planned total after (a locking read, so it
+// still sees parcels committed after its snapshot: R8): another order's parcel may wait for it, never the other way
+// round, so no deadlock. Shown with a second connection that may wait one second: a lock wait is allowed, a deadlock
+// (1213) is not, and once the first parcel is committed the other goes through.
 
 echo "\n--- R68 medium 6: a parcel being planned locks its own shipment rows, not the index range after them ---\n";
 $r68sDb = Db::get();
@@ -89,20 +91,25 @@ try {
     $b->exec("USE `{$target}`");
     $b->exec('SET SESSION innodb_lock_wait_timeout = 1');
     $b->exec('SET SESSION foreign_key_checks = 0');
-    $b->beginTransaction();
-    try {
-        $b->prepare("INSERT INTO shipments (store_id, order_id, warehouse_id, status, idempotency_key) VALUES ('default', ?, ?, 'planned', 'r68s-other')")
-            ->execute([(int)$newest + 1000, $warehouse]);
-        $shipment = (int)$b->lastInsertId();
-        $b->prepare('INSERT INTO shipment_items (shipment_id, order_item_id, sku, quantity) VALUES (?, ?, ?, 1)')
-            ->execute([$shipment, (int)$line['id'] + 1000, 'R68S-X']);
-        $out['other_parcel'] = 'ok';
-    } catch (PDOException $e) {
-        $out['other_parcel'] = 'waited: ' . $e->getMessage();
-    } finally {
-        if ($b->inTransaction()) $b->rollBack();
-    }
+    $otherParcel = static function () use ($b, $newest, $warehouse, $line): string {
+        $b->beginTransaction();
+        try {
+            $b->prepare("INSERT INTO shipments (store_id, order_id, warehouse_id, status, idempotency_key) VALUES ('default', ?, ?, 'planned', 'r68s-other')")
+                ->execute([(int)$newest + 1000, $warehouse]);
+            $shipment = (int)$b->lastInsertId();
+            $b->prepare('INSERT INTO shipment_items (shipment_id, order_item_id, sku, quantity) VALUES (?, ?, ?, 1)')
+                ->execute([$shipment, (int)$line['id'] + 1000, 'R68S-X']);
+            $b->query("SELECT COALESCE(SUM(quantity), 0) FROM shipment_items WHERE order_item_id = " . ((int)$line['id'] + 1000) . " FOR UPDATE")->fetchAll();
+            return 'ok';
+        } catch (PDOException $e) {
+            return (int)($e->errorInfo[1] ?? 0) === 1205 ? 'waited' : 'failed: ' . $e->getMessage();
+        } finally {
+            if ($b->inTransaction()) $b->rollBack();
+        }
+    };
+    $out['other_parcel'] = $otherParcel();
     $db->rollBack();
+    $out['other_parcel_after'] = $otherParcel();
 } catch (Throwable $e) {
     $out['error'] = get_class($e) . ': ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine();
 } finally {
@@ -123,7 +130,8 @@ if ($r68sExit !== 0 || !is_array($r68sOut) || isset($r68sOut['error'])) {
     assert_true(false, "R68 shipment lock: child shop ran (exit {$r68sExit}: " . substr($r68sStdout . $r68sStderr, -1500) . ')');
 } else {
     assert_equals([1, 1], [$r68sOut['older'] ?? null, $r68sOut['parcels'] ?? null], 'R68 shipment lock: each order was planned as one parcel');
-    assert_equals('ok', $r68sOut['other_parcel'] ?? null, "R68 shipment lock ({$r68sOut['server']}): another order's parcel is planned while a parcel of the newest order is");
+    assert_true(in_array($r68sOut['other_parcel'] ?? null, ['ok', 'waited'], true), "R68 shipment lock ({$r68sOut['server']}): another order's parcel planned while a parcel of the newest order is open at most waits for it, no deadlock (" . ($r68sOut['other_parcel'] ?? '?') . ')');
+    assert_equals('ok', $r68sOut['other_parcel_after'] ?? null, "R68 shipment lock ({$r68sOut['server']}): once that parcel is committed, the other order's parcel goes through");
 }
 foreach (glob(PathPattern::quote($r68sRoot) . '/*') ?: [] as $r68sFile) @unlink($r68sFile);
 @rmdir($r68sRoot);
