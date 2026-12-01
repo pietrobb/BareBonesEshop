@@ -46,6 +46,8 @@ class EmailTemplates {
         'billing_address' => ['BareBones Klient s.r.o.', 'IČO: 12345678', 'Obchodná 5', '811 06 Bratislava', 'Slovensko'],
         'product_name' => 'Tričko Basic', 'product_url' => 'https://shop.example.com/p/tricko-basic',
         'confirm_url' => 'https://shop.example.com/?page=stock-notify&confirm=sample',
+        'rma_number' => 'RMA-123-A1B2C3', 'has_iban' => true, 'iban_masked' => 'SK31 **** 7541', 'goods_back' => false, // R68
+        'iban_url' => 'https://shop.example.com/?page=refund-account&t=sample',
     ];
 
     /** Template names that have a default HTML file in any locale. */
@@ -179,7 +181,7 @@ class EmailTemplates {
      * download link, the invoice link with its token): they may only be a whole link (href="{{x}}") or stand alone
      * in the text, never part of another URL or attribute (an image or link that would send the token to a foreign server).
      */
-    public const SECRET_VARIABLES = ['reset_url', 'verify_url', 'unsubscribe_url', 'cart_url', 'url', 'invoice_download_url', 'pay_url'];
+    public const SECRET_VARIABLES = ['reset_url', 'verify_url', 'unsubscribe_url', 'cart_url', 'url', 'invoice_download_url', 'pay_url', 'iban_url']; // R68: iban_url (refund_account)
 
     /** Secret variables used anywhere else than as a whole href or a stand-alone text value. */
     public static function secretLeaks(string $subject, string $html, string $text): array {

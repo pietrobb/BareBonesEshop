@@ -162,7 +162,7 @@ class PacketaShipping implements ShippingLifecycleAdapter
             'phone' => $phone !== '' ? $phone : null,
             'addressId' => $addressId,
             'currency' => $currency,
-            'cod' => $cod > 0 ? self::codAmount($cod, $currency) : null,
+            'cod' => $cod > 0 ? self::codAmount($cod, $currency, $order) : null, // R68 (L4): the order's parcels add up
             'value' => Money::decimal(max(0, (int)($order['parcel_value'] ?? $order['subtotal'] ?? 0)), $currency),
             'weight' => rtrim(rtrim(number_format($weightG / 1000, 3, '.', ''), '0'), '.'),
             'eshop' => $sender !== '' ? $sender : null,
@@ -181,13 +181,49 @@ class PacketaShipping implements ShippingLifecycleAdapter
      * Cash on delivery as Packeta takes it: CZK in whole crowns, HUF in multiples of 5 forints, any other currency with
      * at most two decimals (docs: data-structures, PacketAttributes.cod). Rounded half up; $cents in minor units.
      */
-    public static function codAmount(int $cents, string $currency): string
+    public static function codAmount(int $cents, string $currency, array $order = []): string
     {
+        // R68 (review round 27, low L4): of an order sent in several parcels, the parcel that collects the rest of its total
+        // takes the order's amount rounded once, less what the other parcels collect as rounded: the parcels add up to the
+        // order's cash on delivery (Packeta's whole crowns / 5 Ft kept). Was: each rounded alone, so 12 343 + 7 773 Ft
+        // were collected as 12 345 + 7 775 = 20 120 Ft for an order of 20 116 Ft (20 115 Ft rounded).
+        $step = ['CZK' => 100, 'HUF' => 500][strtoupper($currency)] ?? 0;
+        $round = static fn(int $minor): int => intdiv(max(0, $minor) + intdiv($step, 2), max(1, $step)) * $step;
+        $share = $step > 0 ? self::closingParcelCod($cents, $order, $round) : null;
+        if ($share !== null) $cents = $share;
         return match (strtoupper($currency)) {
-            'CZK' => (string)intdiv(max(0, $cents) + 50, 100),
-            'HUF' => (string)(intdiv(max(0, $cents) + 250, 500) * 5),
+            'CZK' => (string)intdiv($round($cents), 100),
+            'HUF' => (string)intdiv($round($cents), 100),
             default => number_format(max(0, $cents) / 100, 2, '.', ''),
         };
+    }
+
+    /**
+     * R68 (L4): $cents in minor units for the parcel of $order (a label order: id, shipment_id, parcel_count) that closes
+     * the order's cash on delivery: the order's total rounded once ($round) less the other parcels' amounts each rounded.
+     * Null for an order in one parcel, a parcel that does not close it, or without the order's parcels. An order total the
+     * carrier cannot collect exactly is rounded at the order level, and logged.
+     */
+    private static function closingParcelCod(int $cents, array $order, callable $round): ?int
+    {
+        $orderId = (int)($order['id'] ?? 0);
+        $shipmentId = (int)($order['shipment_id'] ?? 0);
+        if ($orderId <= 0 || $shipmentId <= 0 || (int)($order['parcel_count'] ?? 1) <= 1) return null;
+        $full = Orders::byId($orderId);
+        if ($full === null) return null;
+        $stmt = Db::get()->prepare("SELECT id FROM shipments WHERE order_id = ? AND store_id = ? AND status <> 'cancelled' AND id <> ? ORDER BY id");
+        $stmt->execute([$orderId, (string)$full['store_id'], $shipmentId]);
+        $ids = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+        // The order's last parcel closes it (ShippingService::parcelCodAmount() gives it the rest); the others round alone.
+        if ($ids !== [] && max($ids) > $shipmentId) return null;
+        $others = array_map(static fn(int $id): int => (int)(ShippingService::parcelCodAmount($full, $id) ?? 0), $ids);
+        $total = (int)$full['total'];
+        if ($cents + array_sum($others) !== $total) return null;
+        $share = $round($total) - array_sum(array_map($round, $others));
+        if ($round($total) !== $total) {
+            Logger::info('packeta.cod_rounded', ['order_id' => $orderId, 'total' => $total, 'cod' => $round($total), 'shipment_id' => $shipmentId]);
+        }
+        return max(0, $share);
     }
 
     /**

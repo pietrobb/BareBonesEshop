@@ -1,0 +1,1 @@
+Konto für Ihre Erstattung — Bestellung {{order_number}}

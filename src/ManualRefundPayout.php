@@ -10,6 +10,16 @@
  */
 final class ManualRefundPayout {
 
+    /**
+     * R68 (review round 27, low L6): where a return's IBAN came from (rma_requests.iban_source). One typed on the public
+     * withdrawal form (anyone knowing the order number and e-mail can use it) pays out only once the customer confirmed it
+     * through the link e-mailed to the order's address (SOURCE_LINK, or iban_confirmed_at set): ibanUsable().
+     */
+    public const SOURCE_WITHDRAWAL_FORM = 'withdrawal_form';
+    public const SOURCE_ACCOUNT = 'account';
+    public const SOURCE_ADMIN = 'admin';
+    public const SOURCE_LINK = 'link';
+
     /** Whether the order's item refunds are paid back by hand (no payment id: no provider refund job pays them). */
     public static function paidBackByHand(array $order): bool {
         return trim((string)($order['payment_id'] ?? '')) === '';
@@ -49,17 +59,92 @@ final class ManualRefundPayout {
 
     /**
      * The order's item refunds awaiting their payout, oldest first.
-     * @return list<array{refund_id:int, amount:int, credit_note_id:int, rma_number:string, iban:string, created_at:string}>
+     * R68 (review round 27, low L6): with where its IBAN came from and whether it may be paid to (ibanUsable()).
+     * @return list<array{refund_id:int, amount:int, credit_note_id:int, rma_id:int, rma_number:string, iban:string, iban_source:string, iban_usable:bool, created_at:string}>
      */
     public static function awaiting(array $order): array {
         if (!self::paidBackByHand($order)) return [];
-        $stmt = Db::get()->prepare("SELECT r.id, r.amount, r.credit_note_id, r.created_at, q.rma_number, q.refund_iban
+        $sourced = Db::hasColumn('rma_requests', 'iban_source');
+        $stmt = Db::get()->prepare("SELECT r.id, r.amount, r.credit_note_id, r.created_at, r.rma_id, q.rma_number, q.refund_iban"
+            . ($sourced ? ', q.iban_source, q.iban_confirmed_at' : '') . "
             FROM order_refunds r LEFT JOIN rma_requests q ON q.id = r.rma_id AND q.store_id = r.store_id
             WHERE r.order_id = :order AND r.store_id = :store AND r.status = 'pending' ORDER BY r.id");
         $stmt->execute([':order' => (int)$order['id'], ':store' => StoreContext::current()->id()]);
         return array_map(static fn(array $row): array => ['refund_id' => (int)$row['id'], 'amount' => (int)$row['amount'],
-            'credit_note_id' => (int)$row['credit_note_id'], 'rma_number' => (string)($row['rma_number'] ?? ''),
-            'iban' => (string)($row['refund_iban'] ?? ''), 'created_at' => (string)($row['created_at'] ?? '')], $stmt->fetchAll(PDO::FETCH_ASSOC));
+            'credit_note_id' => (int)$row['credit_note_id'], 'rma_id' => (int)($row['rma_id'] ?? 0), 'rma_number' => (string)($row['rma_number'] ?? ''),
+            'iban' => (string)($row['refund_iban'] ?? ''), 'iban_source' => (string)($row['iban_source'] ?? ''), 'iban_usable' => self::ibanUsable($row),
+            'created_at' => (string)($row['created_at'] ?? '')], $stmt->fetchAll(PDO::FETCH_ASSOC));
+    }
+
+    /**
+     * R68 (review round 27, low L6): whether a return's IBAN ($rma: its rma_requests row) may be paid to: a valid one the
+     * customer's account, the admin or the e-mailed link gave, or one from the public withdrawal form the customer then
+     * confirmed through that link. One from before R68 (no source) counts as given.
+     */
+    public static function ibanUsable(array $rma): bool {
+        $iban = (string)($rma['refund_iban'] ?? '');
+        if ($iban === '' || !BankTransferInstructions::validIban($iban)) return false;
+        return (string)($rma['iban_source'] ?? '') !== self::SOURCE_WITHDRAWAL_FORM || trim((string)($rma['iban_confirmed_at'] ?? '')) !== '';
+    }
+
+    /**
+     * R68 (review round 27, medium M7b + low L6): a new link token for the customer to give or confirm the IBAN of this
+     * return's refund (its hash stored on the return, the token itself only e-mailed: Withdrawal::refundAccountMail()). '' without the
+     * columns (migration window).
+     */
+    public static function issueIbanToken(int $rmaId): string {
+        if ($rmaId <= 0 || !Db::hasColumn('rma_requests', 'iban_token')) return '';
+        $token = bin2hex(random_bytes(24));
+        Db::get()->prepare('UPDATE rma_requests SET iban_token = ? WHERE id = ? AND store_id = ?')
+            ->execute([hash('sha256', $token), $rmaId, StoreContext::current()->id()]);
+        return $token;
+    }
+
+    /** The open return a link token belongs to (null: unknown, used or its return closed). */
+    public static function returnByIbanToken(string $token): ?array {
+        if (!preg_match('/^[a-f0-9]{48}$/', $token) || !Db::hasColumn('rma_requests', 'iban_token')) return null;
+        $stmt = Db::get()->prepare("SELECT * FROM rma_requests WHERE iban_token = ? AND store_id = ? AND status IN ('requested', 'approved', 'received') LIMIT 1");
+        $stmt->execute([hash('sha256', $token), StoreContext::current()->id()]);
+        $rma = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+        return $rma !== null && hash_equals((string)$rma['iban_token'], hash('sha256', $token)) ? $rma : null;
+    }
+
+    /**
+     * R68 (review round 27, M7b + L6): the customer gave ($iban) or confirmed (empty $iban: the one on file) the account of
+     * the return's refund through the e-mailed link. The token is used up. Errors: invalid_link, iban_invalid, iban_required.
+     * @return array{ok: bool, error: ?string, rma_id: int}
+     */
+    public static function confirmIbanByToken(string $token, string $iban): array {
+        $rma = self::returnByIbanToken($token);
+        if ($rma === null) return ['ok' => false, 'error' => 'invalid_link', 'rma_id' => 0];
+        $iban = self::normalizeIban($iban);
+        if ($iban !== '' && !BankTransferInstructions::validIban($iban)) return ['ok' => false, 'error' => 'iban_invalid', 'rma_id' => (int)$rma['id']];
+        $kept = self::normalizeIban((string)($rma['refund_iban'] ?? ''));
+        if ($iban === '' && ($kept === '' || !BankTransferInstructions::validIban($kept))) return ['ok' => false, 'error' => 'iban_required', 'rma_id' => (int)$rma['id']];
+        $source = $iban === '' || $iban === $kept ? (string)($rma['iban_source'] ?? '') : self::SOURCE_LINK;
+        $stmt = Db::get()->prepare('UPDATE rma_requests SET refund_iban = ?, iban_source = ?, iban_confirmed_at = ?, iban_token = NULL, updated_at = ' . Db::now() . '
+            WHERE id = ? AND store_id = ? AND iban_token = ?');
+        $stmt->execute([$iban !== '' ? $iban : $kept, $source !== '' ? $source : self::SOURCE_LINK, gmdate('Y-m-d H:i:s'), (int)$rma['id'], StoreContext::current()->id(), hash('sha256', $token)]);
+        if ($stmt->rowCount() !== 1) return ['ok' => false, 'error' => 'invalid_link', 'rma_id' => (int)$rma['id']];
+        AuditLog::log('rma_refund_iban', (int)$rma['id'], null, null, 'Refund IBAN ' . ($iban !== '' && $iban !== $kept ? 'given' : 'confirmed')
+            . ' by the customer through the e-mailed link: ' . self::maskIban($iban !== '' ? $iban : $kept));
+        return ['ok' => true, 'error' => null, 'rma_id' => (int)$rma['id']];
+    }
+
+    /**
+     * R68 (review round 27, M7b): the admin enters the IBAN of a return of this order paid back by hand (the customer gave
+     * it by phone or letter); it may be paid to at once. False when the IBAN is invalid or the return is not this order's.
+     */
+    public static function setIbanByAdmin(int $orderId, int $rmaId, string $iban, string $actor): bool {
+        $iban = self::normalizeIban($iban);
+        $order = Orders::byId($orderId);
+        $rma = Rma::byId($rmaId);
+        if ($iban === '' || !BankTransferInstructions::validIban($iban) || !$order || !self::paidBackByHand($order) || !$rma || (int)$rma['order_id'] !== $orderId) return false;
+        $sourced = Db::hasColumn('rma_requests', 'iban_source');
+        Db::get()->prepare('UPDATE rma_requests SET refund_iban = ?' . ($sourced ? ', iban_source = ?, iban_confirmed_at = ?, iban_token = NULL' : '') . ', updated_at = ' . Db::now() . '
+            WHERE id = ? AND store_id = ?')->execute(array_merge([$iban], $sourced ? [self::SOURCE_ADMIN, gmdate('Y-m-d H:i:s')] : [], [$rmaId, StoreContext::current()->id()]));
+        AuditLog::log('rma_refund_iban', $rmaId, null, null, "Refund IBAN entered by {$actor}: " . self::maskIban($iban));
+        return true;
     }
 
     /** What the return's item refunds awaiting their payout pay (0: none awaits). */
@@ -81,6 +166,10 @@ final class ManualRefundPayout {
         // transaction. Was: the refund committed first, so a failure after it (a deadlock settling the payment) left it
         // paid out with the payment still "Paid" and nothing to click again; the customer's e-mail went before both.
         $done = self::pendingRefundWithin($orderId, $refundId, static function (array $order, array $refund) use ($orderId, $refundId, $actor, $note): ?bool {
+            // R68 (review round 27, low L6): not to an IBAN from the public withdrawal form the customer has not confirmed
+            // through the e-mailed link (anyone knowing the order number and e-mail could have typed it).
+            $rma = Rma::byId((int)$refund['rma_id']);
+            if ($rma !== null && (string)($rma['refund_iban'] ?? '') !== '' && !self::ibanUsable($rma)) return null;
             if (!Rma::completeRefund($refundId, 'manual-admin')) return null;
             AuditLog::log('order_refund', $orderId, 'pending', 'succeeded', 'Item refund of ' . AuditLogLabels::amount((int)$refund['amount'], (string)($order['currency'] ?? 'eur'))
                 . " paid out by hand by {$actor}: " . self::maskIbansIn($note));
@@ -136,21 +225,26 @@ final class ManualRefundPayout {
     public static function cancel(int $orderId, int $refundId, string $actor, string $note): bool {
         $note = trim($note);
         if ($note === '') return false;
+        // R68 (review round 27, medium M7c): the IBAN an erasure kept stays: the return is open again and its refund owed.
         return self::pendingRefundWithin($orderId, $refundId, static function (array $order, array $refund) use ($refundId, $actor, $note): ?bool {
-            if (!Rma::failRefund($refundId, "Payout of item refund #{$refundId} cancelled by {$actor}: " . self::maskIbansIn($note))) return null;
-            self::forgetErasedIban((int)$refund['rma_id']);
-            return true;
+            return Rma::failRefund($refundId, "Payout of item refund #{$refundId} cancelled by {$actor}: " . self::maskIbansIn($note)) ? true : null;
         }) !== null;
     }
 
     /**
      * R66: the IBAN an erasure kept for a payout still owed (GdprService) goes once nothing of the return awaits one.
      * Others stay for the retention period of closed returns (data-retention.json rma_requests_text).
+     * R68 (review round 27, medium M7c + low L2): once the return can no longer lead to a payout — refunded (paid out or
+     * closed without payout) or rejected, with no payout pending — and by the erasure's own flag (rma_requests.erased_at).
+     * Was: on any payout confirm or cancel (a cancelled payout is owed again: its IBAN went), and only for a return whose
+     * reason carried the erasure marker (a withdrawal's return of an erased guest kept it for good).
      */
-    private static function forgetErasedIban(int $rmaId): void {
+    public static function forgetErasedIban(int $rmaId): void {
         if ($rmaId <= 0) return;
+        $flagged = Db::hasColumn('rma_requests', 'erased_at');
         Db::get()->prepare("UPDATE rma_requests SET refund_iban = NULL WHERE id = :rma AND store_id = :store AND refund_iban IS NOT NULL
-            AND reason LIKE :erased AND NOT EXISTS (SELECT 1 FROM order_refunds r WHERE r.rma_id = rma_requests.id AND r.status = 'pending')")
-            ->execute([':rma' => $rmaId, ':store' => StoreContext::current()->id(), ':erased' => GdprService::ERASURE_MARKER_PREFIX . '%']);
+            AND " . ($flagged ? 'erased_at IS NOT NULL' : 'reason LIKE :erased') . " AND status IN ('refunded', 'rejected')
+            AND NOT EXISTS (SELECT 1 FROM order_refunds r WHERE r.rma_id = rma_requests.id AND r.status = 'pending')")
+            ->execute([':rma' => $rmaId, ':store' => StoreContext::current()->id()] + ($flagged ? [] : [':erased' => GdprService::ERASURE_MARKER_PREFIX . '%']));
     }
 }

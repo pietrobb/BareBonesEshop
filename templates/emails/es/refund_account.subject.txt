@@ -1,0 +1,1 @@
+Cuenta para su reembolso — pedido {{order_number}}
