@@ -77,7 +77,7 @@ class EmailTemplates {
         }
         foreach ($files as $file) {
             foreach (self::tokens((string)file_get_contents($file)) as $token) {
-                if (preg_match('~^(?:#(?:if|each) )?(\w+)$~', $token, $m)) $names[$m[1]] = true;
+                if ($token !== 'else' && preg_match('~^(?:#(?:if|each) )?(\w+)$~', $token, $m)) $names[$m[1]] = true;
             }
         }
         $names = array_keys($names);
@@ -150,6 +150,9 @@ class EmailTemplates {
             foreach (self::tokens($part) as $token) {
                 if (preg_match('~^/(if|each)$~', $token, $m)) {
                     if (--$depth[$m[1]] < 0) $malformed['{{' . $token . '}}'] = true;
+                } elseif ($token === 'else') {
+                    // R69: {{else}} belongs inside an {{#if}} block; outside one it would print nothing.
+                    if ($depth['if'] <= 0) $malformed['{{else}}'] = true;
                 } elseif (preg_match('~^(?:#(if|each) )?(\w+)$~', $token, $m)) {
                     if ($m[1] !== '') $depth[$m[1]]++;
                     if (!isset($allowed[$m[2]])) $unknown[$m[2]] = true;
@@ -597,7 +600,7 @@ class EmailTemplates {
             $token = trim($token);
             if (preg_match('~^#(?:if|each) ~', $token)) $depth++;
             elseif (preg_match('~^/(?:if|each)$~', $token)) $depth = max(0, $depth - 1);
-            elseif ($depth === 0 && preg_match('~^\w+$~', $token)) $names[$token] = true;
+            elseif ($depth === 0 && $token !== 'else' && preg_match('~^\w+$~', $token)) $names[$token] = true;
         }
         return $names;
     }
