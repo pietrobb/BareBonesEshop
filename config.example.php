@@ -157,6 +157,13 @@ return [
         // web_worker_interval seconds (the web installer sets it). A real cron is better: turn this off then.
         'web_worker' => false,
         'web_worker_interval' => 60,
+        // The worker (cron or web_worker) makes a backup once a day (config/backup.json) and then applies the GDPR
+        // retention (config/data-retention.json; only with a backup of the last 26 h, like cli/gdpr-gc.php --apply).
+        // false = you run php cli/backup.php / php cli/gdpr-gc.php --apply yourself. A run of your own that day is not repeated.
+        'scheduled_backup' => true,
+        'scheduled_gdpr_retention' => true,
+        // true = your own daily backup (hosting panel, external dump) covers the retention run instead of one of the shop's.
+        'gdpr_retention_external_backup' => false,
         'monitor_cron' => '', // e.g. */5 * * * * php cli/monitor.php
         // Live nginx site config (absolute path, readable by PHP): doctor and staging-preflight warn
         // when its PHP location lacks the @redirect fallback that store-prefixed scripts need. '' = not checked.

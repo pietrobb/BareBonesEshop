@@ -70,6 +70,9 @@ AuditEmailVerificationRegression.php
 AuditApiPatchRegression.php
 AuditApiDomainsRegression.php
 
+# Backups and GDPR retention (the data of orders and invoices)
+AuditRound68OpsRegression.php   # R68: the worker's daily backup and GDPR retention (cron or web worker), doctor checks the newest backup's age
+
 # Storefront and the test runner itself
 AuditStorefrontCoreRegression.php
 AuditSuiteProgressRegression.php

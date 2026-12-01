@@ -26,6 +26,9 @@ function pageIntegrations(): void {
             <label><input type="checkbox" name="alerts_enabled" value="1"<?= ($saved['alerts_enabled'] ?? (($config['incident_alerts']['enabled'] ?? false) === true)) ? ' checked' : '' ?>> <?= $t('alerts_enabled') ?></label>
             <p><button class="btn btn-primary" type="submit"><?= esc(I18n::t('admin.btn.save')) ?></button></p>
         </form>
+        <?php /* R68 (review round 27, low L5): a test alert on the channels set here, without a command line */ ?>
+        <form method="post" action="admin.php?p=integrations&amp;action=test_alert" data-integrations-test-alert><?= $csrf ?>
+            <p class="muted"><?= $t('test_alert_hint') ?></p><button class="btn" type="submit"><?= $t('test_alert') ?></button></form>
     </div>
     <div class="card" data-integrations="telegram">
         <h3><?= $t('telegram') ?></h3>
@@ -129,6 +132,22 @@ function handleIntegrationsPacketaRefresh(): void {
             setFlash($failed === [] ? 'ok' : 'err', I18n::format($failed === [] ? 'admin.integrations.packeta_done' : 'admin.integrations.packeta_some_failed',
                 ['result' => implode(', ', array_map(static fn($country, $value): string => $country . ': ' . $value, array_keys($result), $result))]));
         }
+    }
+    header('Location: admin.php?p=integrations');
+    exit;
+}
+
+/** R68 (review round 27, low L5): sends a test alert on every configured channel and says which delivered it. */
+function handleIntegrationsTestAlert(): void {
+    if (!Security::rateLimit('admin_alert_test', 5, 3600)) {
+        setFlash('err', I18n::t('admin.integrations.test_alert_limited'));
+    } else {
+        $result = IncidentMonitor::sendTest();
+        $lines = array_map(static fn(string $to, string $status): string => I18n::format('admin.integrations.test_alert_mail.' . $status, ['to' => $to]),
+            array_keys($result['mail']), $result['mail']);
+        if ($result['telegram'] !== null) $lines[] = I18n::t('admin.integrations.test_alert_telegram.' . $result['telegram']);
+        $failed = array_intersect(['failed', 'invalid'], [...array_values($result['mail']), (string)$result['telegram']]) !== [];
+        setFlash($lines === [] || $failed ? 'err' : 'ok', $lines === [] ? I18n::t('admin.integrations.test_alert_none') : implode(' ', $lines));
     }
     header('Location: admin.php?p=integrations');
     exit;

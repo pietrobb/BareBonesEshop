@@ -79,6 +79,9 @@ while true; do php cli/worker.php --once; sleep 60; done
 #      the stored rates stay; check it with the ECB, then run eur-rates.php --force)
 #    Hosting without cron: set 'operations' => ['web_worker' => true] instead
 #    (page requests then run one worker pass at most every 60 seconds).
+#    Either way the worker makes the daily backup and then applies the GDPR
+#    retention itself (operations.scheduled_backup / scheduled_gdpr_retention);
+#    the two cron lines above only choose the hour, a run that day is not repeated.
 ```
 
 Open <http://localhost:8080> for the storefront and
@@ -521,6 +524,8 @@ SQLite/MySQL parity.
 ```bash
 php cli/backup.php --gc                       # cron: database copy + <backup>.files.tar, then retention GC
 php cli/gdpr-gc.php --apply --quiet           # cron, daily: GDPR retention (pre-retention snapshot first; MySQL: --skip-backup after your dump)
+# Without these cron lines the worker (cron or operations.web_worker) makes the day's backup, then applies the GDPR
+# retention after it; doctor fails when the newest backup is older than 72 hours or the retention never ran.
 php cli/restore.php --list
 php cli/restore.php <backup.db>               # SQLite: verified swap under the maintenance gate
 php cli/restore.php <backup.sql> --i-stopped-writers   # MySQL/MariaDB: scratch database first, then live

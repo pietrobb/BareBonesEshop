@@ -154,8 +154,11 @@ function dashboardHealth(array $operations, int $totalProducts): void {
             <li><?= $light($monitor['available']) ?><span><?= esc(I18n::t($monitor['available'] ? 'admin.ops.evidence_available' : 'admin.ops.evidence_unavailable')) ?></span></li>
             <li><span class="dot" aria-hidden="true"></span><span><?= esc(I18n::t('admin.dashboard.total_products')) ?></span><strong><?= $totalProducts ?></strong></li>
         </ul>
-        <?php /* R65 (review round 25, low UX): an unset cron printed nothing after the label */
-        $cronText = static fn(string $cron, string $key): string => trim($cron) !== '' ? '<code>' . esc($cron) . '</code>' : esc(I18n::format('admin.ops.cron_not_set', ['key' => $key])); ?>
+        <?php /* R65 (review round 25, low UX): an unset cron printed nothing after the label. R68 (review round 27, high H2): with
+        operations.web_worker page requests run the worker (and its daily backup and GDPR retention): no cron line to add. */
+        $webWorker = !empty($monitor['web_worker']);
+        $cronText = static fn(string $cron, string $key): string => trim($cron) !== '' ? '<code>' . esc($cron) . '</code>'
+            : esc($webWorker ? I18n::t($key === 'operations.worker_cron' ? 'admin.ops.worker_web' : 'admin.ops.monitor_web') : I18n::format('admin.ops.cron_not_set', ['key' => $key])); ?>
         <p class="muted small" data-cron-row><?= esc(I18n::t('admin.ops.worker_cron')) ?>: <?= $cronText((string)$monitor['worker_cron'], 'operations.worker_cron') ?> · <?= esc(I18n::t('admin.ops.monitor_cron')) ?>: <?= $cronText((string)$monitor['monitor_cron'], 'operations.monitor_cron') ?><br>
             <?= esc(I18n::t('admin.common.correlation')) ?>: <?= esc($operations['correlation_id']) ?> · <?= esc(I18n::t('admin.common.store')) ?>: <?= esc($operations['store_id']) ?></p>
     </section>

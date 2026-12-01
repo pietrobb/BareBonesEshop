@@ -124,7 +124,38 @@ class Db {
      * A pause longer than that sleep lets them in. Not inside a caller's transaction (it keeps the lock anyway), not on MySQL.
      */
     public static function yieldWriteLock(): void {
-        if (self::driver() === 'sqlite' && !self::transactionOpen()) usleep(120_000);
+        if (self::driver() !== 'sqlite' || self::transactionOpen()) return;
+        // R68 (review round 27, low): the pause only when a writer waits (one took the lock in a short gap), else at least
+        // every WRITE_YIELD_SLICE seconds for a writer in a long busy-handler sleep (≤ 100 ms), so none waits longer than
+        // about a second. Was: 120 ms after every batch, waited or not (a 30 000-item feed took 52 s instead of 31 s).
+        $now = microtime(true);
+        if (self::$lastWriteYield === 0.0) self::$lastWriteYield = $now;
+        if ($now - self::$lastWriteYield < self::WRITE_YIELD_SLICE && !self::writerWaiting()) return;
+        usleep(120_000);
+        self::$lastWriteYield = microtime(true);
+    }
+
+    /** R68: seconds a long SQLite writer may go between full pauses (yieldWriteLock()). */
+    public const WRITE_YIELD_SLICE = 0.5;
+    private static float $lastWriteYield = 0.0;
+
+    /** R68: after a few milliseconds outside a transaction another connection holds the write lock: a writer was waiting. */
+    private static function writerWaiting(): bool {
+        usleep(5_000);
+        $db = self::get();
+        $timeout = (int)$db->query('PRAGMA busy_timeout')->fetchColumn();
+        $db->exec('PRAGMA busy_timeout = 0');
+        try {
+            if ($db->exec('BEGIN IMMEDIATE') === false) return true;
+            $db->exec('ROLLBACK');
+            return false;
+        } catch (PDOException $e) {
+            // SQLITE_BUSY (5) / SQLITE_LOCKED (6): another connection writes now.
+            if (in_array((int)($e->errorInfo[1] ?? 0), [5, 6], true)) return true;
+            throw $e;
+        } finally {
+            $db->exec('PRAGMA busy_timeout = ' . $timeout);
+        }
     }
 
     /**

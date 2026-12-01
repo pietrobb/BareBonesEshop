@@ -73,8 +73,8 @@ try {
     if (!$r65oHad) @unlink($r65oFeed);
 }
 
-// 2. VIES answers "invalid": a Slovak IČ DPH on the Slovak shop's order stays, marked unverified and explained; a foreign one
-//    is still left out (R33).
+// 2. VIES answers "invalid": a Slovak IČ DPH on the Slovak shop's order stays, marked unverified and explained; R68: a foreign
+//    one too (was: left out, R33).
 $pdo->exec("DELETE FROM vat_id_cache WHERE vat_id IN ('SK2065650001', 'DE206565001')");
 try {
     $r65oCache = $pdo->prepare("INSERT INTO vat_id_cache (vat_id, country, status, trader_name, checked_at, ttl_seconds) VALUES (?, ?, 'invalid', NULL, ?, 86400)");
@@ -90,8 +90,9 @@ try {
         'R65 VIES: a domestic order keeps the buyer\'s IČ DPH VIES calls invalid, printed as not verified in VIES (was: dropped without a word; ' . ($r65oDomestic['error'] ?? 'ok') . ')');
     $r65oForeign = $r65oManual(['company' => 'R65 Ops GmbH', 'vat_id' => 'DE206565001']);
     $r65oForeignBilling = OrderAddress::billing(Orders::byId((int)($r65oForeign['order_id'] ?? 0)) ?? []);
-    assert_equals([true, null], [$r65oForeign['ok'], $r65oForeignBilling['ic_dph'] ?? null],
-        'R65 VIES: a foreign VAT ID VIES calls invalid is still left out of the invoice (R33)');
+    // R68 (review round 27, low L1): kept as the domestic one, marked not verified in VIES (was: left out without a word, R33).
+    assert_equals([true, 'DE206565001', '1'], [$r65oForeign['ok'], $r65oForeignBilling['ic_dph'] ?? null, $r65oForeignBilling['ic_dph_unverified'] ?? null],
+        'R65 VIES: a foreign VAT ID VIES calls invalid stays on the invoice address too, marked unverified (R68)');
     $r65oShown = ['context' => ['seller_country' => 'SK'], 'scenario' => ['scenario' => VatService::SCENARIO_DOMESTIC]];
     $r65oWarn = I18n::t('checkout.vat_reason.vat_id_invalid_domestic');
     assert_equals([true, false], [
@@ -174,7 +175,8 @@ try {
     $r65oNumber = (string)(Orders::byId($r65oOrderId)['order_number'] ?? '');
     [$r65oBom, $r65oRows] = $r65oCsv(static fn($out) => OrderExport::writeCsv($out, ['q' => $r65oNumber, 'period' => 'all']));
     $r65oLocal = (new DateTimeImmutable('2026-07-01 22:30:00', new DateTimeZone('UTC')))->setTimezone(new DateTimeZone(StoreContext::current()->timezone()))->format('Y-m-d H:i:s');
-    assert_equals([true, $r65oLocal, 'R65O-2026001', '23%: net 12.20, VAT 2.80'], [$r65oBom, $r65oRows[0]['created_at'] ?? null, $r65oRows[0]['invoice_number'] ?? null, $r65oRows[0]['vat_breakdown'] ?? null],
+    // R68 (review round 27, low): amounts with a decimal comma in the ";" export.
+    assert_equals([true, $r65oLocal, 'R65O-2026001', '23%: net 12,20 / VAT 2,80'], [$r65oBom, $r65oRows[0]['created_at'] ?? null, $r65oRows[0]['invoice_number'] ?? null, $r65oRows[0]['vat_breakdown'] ?? null],
         'R65 CSV: the orders export has a BOM, the store\'s local time, the invoice number and the VAT breakdown (was: UTC, neither)');
     $pdo->prepare('DELETE FROM invoices WHERE order_id = ?')->execute([$r65oOrderId]);
     [, $r65oRows] = $r65oCsv(static fn($out) => OrderExport::writeCsv($out, ['q' => $r65oNumber, 'period' => 'all']));

@@ -1494,7 +1494,7 @@ exportProductsCsv($rtOut, 'SA-BOOK');
 fclose($rtOut);
 $rtCsv = (string)file_get_contents($rtFile);
 assert_true(str_starts_with($rtCsv, "\xEF\xBB\xBFsku;name;slug;product_type;price;compare_price;stock;status;summary;weight_g;stock_low_threshold;stock_critical_threshold;vat_class;category;variant;variant_of\n")
-    && str_contains($rtCsv, ';23.98;29.99;'), 'CSV export: thresholds are exported and prices use the import format (euros)');
+    && str_contains($rtCsv, ';23,98;29,99;'), 'CSV export: thresholds are exported and prices use the import format (euros; R68: a decimal comma with ";")');
 $rtResult = Import::csv($rtFile);
 assert_true($rtResult['success'] && !$rtResult['errors'] && $rtResult['imported'] === 2, 'CSV round trip: the unchanged export imports cleanly');
 assert_equals($rtBefore, $rtRow('SA-BOOK'), 'CSV round trip: unchanged export leaves the product byte-identical (price, description, images, tags, category, attrs)');

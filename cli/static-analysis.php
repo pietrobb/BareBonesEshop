@@ -203,7 +203,8 @@ $architectureBudgets = [
     /* +2 lines R66: erasure reports refunds still owed */ 'src/Entrypoints/Admin/Customers.php' => ['lines' => 342, 'functions' => 6, 'max_function_lines' => 133, 'coupling' => 10],
     'src/Entrypoints/Admin/EmailTemplates.php' => ['lines' => 135, 'functions' => 7, 'max_function_lines' => 46, 'coupling' => 3],
     // R23 UX: SMTP settings form (MailSettings) and test e-mail.
-    'src/Entrypoints/Admin/Integrations.php' => ['lines' => 147, 'functions' => 4, 'max_function_lines' => 94, 'coupling' => 9],
+    // +19 lines, +1 function, +3 function lines, +1 coupling R68 (review round 27, low L5): "Send test alert" (IncidentMonitor::sendTest()).
+    'src/Entrypoints/Admin/Integrations.php' => ['lines' => 166, 'functions' => 5, 'max_function_lines' => 97, 'coupling' => 10],
     'src/Entrypoints/Admin/MailDelivery.php' => ['lines' => 138, 'functions' => 3, 'max_function_lines' => 69, 'coupling' => 6],
     // Data files: route => page modules, side menu and page permissions.
     'src/Entrypoints/Admin/Modules.php' => ['lines' => 65, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 0],

@@ -445,12 +445,18 @@ class Import {
             $db->prepare('UPDATE variants SET ' . implode(', ', array_map(static fn(string $c): string => "{$c} = :{$c}", array_keys($set))) . ' WHERE id = :id')
                 ->execute(array_combine(array_map(static fn(string $c): string => ":{$c}", array_keys($set)), array_values($set)) + [':id' => (int)$variant['id']]);
             AuditLog::log('product', (int)$product['id'], ['variant' => $sku] + array_intersect_key($variant, $set), ['variant' => $sku] + $set, 'CSV import');
+            // R68 (review round 27, low): the product is stamped changed, so catalogWritten() rebuilds the public feeds and
+            // sitemaps with the variant's new price or name (was: variants only, the feeds kept the old ones until their TTL).
+            $db->prepare('UPDATE products SET updated_at = ' . Db::now() . ' WHERE id = :id')->execute([':id' => (int)$product['id']]);
         }
         if ($cell('stock') !== '' && !VariantAvailability::isDigitalType((string)$product['product_type']) && (int)($variant['digital'] ?? 0) !== 1) {
             if (!ctype_digit($cell('stock'))) throw new \InvalidArgumentException('Invalid stock');
             $stock = (int)$cell('stock');
             $current = Warehouse::ledgered($sku) ? Warehouse::totalAvailable($sku) : (int)$variant['stock'];
             if ($stock !== $current) {
+                // R68: as a product's stock-only change (updateProduct()): stock_updated_at, and the feeds when it goes in or out of stock.
+                $db->prepare('UPDATE products SET stock_updated_at = ' . Db::now() . ' WHERE id = :id')->execute([':id' => (int)$product['id']]);
+                if (($current > 0) !== ($stock > 0)) Cache::catalogChanged();
                 if (Products::setAvailableStock($sku, (string)$product['product_type'], $stock, 'import', 'csv_import')) {
                     Warehouse::syncProductStock([$sku]);
                 } else {
@@ -890,9 +896,9 @@ class Import {
         return $translations;
     }
 
-    /** Undo Security::csvCell(): the export prefixes formula-like cells with an apostrophe. */
+    /** Undo Security::csvCell(): the export prefixes formula-like cells with an apostrophe (R68: and CsvExport::cell()'s ZIPs and phones). */
     public static function csvCellDecode(string $value): string {
-        if (strlen($value) > 1 && $value[0] === "'" && Security::csvCell(substr($value, 1)) === $value) return substr($value, 1);
+        if (strlen($value) > 1 && $value[0] === "'" && CsvExport::cell(substr($value, 1)) === $value) return substr($value, 1);
         return $value;
     }
 

@@ -19,6 +19,27 @@ final class CsvExport
     public const DELIMITER = ImportTemplates::DELIMITER;
 
     /**
+     * R68 (review round 27, low): an amount as Excel reads it where ";" separates the columns (DELIMITER; SK/CZ/DE/PL/HU):
+     * with a decimal comma. Was "19.90", which those Excels read as text or a date. Import::parsePriceToCents() reads both.
+     */
+    public static function money(int $cents): string
+    {
+        return str_replace('.', ',', Import::formatCents($cents));
+    }
+
+    /**
+     * R68 (review round 27, low): Security::csvCell() (a formula opens as text), and a number Excel would mangle kept as
+     * text the same way: with a leading zero (ZIP 01001, an EAN 0…) or a phone number with "+" (+421…), which Excel turned
+     * into 1001 and 4,21E+11. The apostrophe of the formula escape marks it (Excel shows it in the cell) and the shop's
+     * own import removes it again (Import::csvCellDecode()).
+     */
+    public static function cell(mixed $value): string
+    {
+        $text = is_scalar($value) ? (string)$value : '';
+        return preg_match('/^(?:0\d+|\+\d[\d ]*)$/D', $text) === 1 ? "'" . $text : Security::csvCell($text);
+    }
+
+    /**
      * @param resource $out
      * @param list<string> $header
      * @param callable(array<string,mixed>): list<mixed> $mapRow database row to CSV cells (already escaped)
