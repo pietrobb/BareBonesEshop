@@ -349,12 +349,13 @@ class Fulfillment {
 
     /**
      * Quantity of an order line already in non-cancelled shipments of one warehouse (optionally ignoring one idempotency key).
-     * R68 (review round 27, medium 6): $locking reads the rows by primary key. "… FOR UPDATE" over the shipments join
-     * locked the idx_shipment_items_order_item range up to the next order line (the supremum for the newest order), so two
-     * parcels of different orders each waited for the other's shipment_items insert and deadlocked (4 of 24 under load).
-     * Every change of an order's parcels (createShipmentWithin, shipWithin, cancel) runs under its order row lock, which
-     * the caller holds and took before its first read (adminShipmentAction()), so the ids read here are current; the
-     * rows themselves are then read by id with a locking read (the latest committed version, record locks only).
+     * R68 (review round 27, medium 6): $locking is a locking read ("… FOR UPDATE", MySQL), so rows committed after this
+     * transaction's snapshot count too. It locks the idx_shipment_items_order_item range up to the next order line (the
+     * supremum for the newest order); createShipment() therefore inserts its own line first and reads after, so two
+     * parcels of different orders no longer wait for each other's insert in a cycle (4 of 24 failed under load before).
+     * R69 (review round 28, low): a deadlock that is still possible there (1–3 on empty tables under load, all of them run
+     * again by Db::retryDeadlocks() and planned) is accepted: reading by primary key instead missed parcels committed
+     * after the snapshot and planned the same goods twice (R8 on MariaDB). Was: this comment claimed reads by primary key.
      */
     private static function plannedQuantity(int $orderId, int $orderItemId, string $sku, ?int $warehouseId, ?string $exceptKey = null, bool $locking = false): int {
         $db = Db::get();
