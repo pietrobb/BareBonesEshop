@@ -163,6 +163,7 @@ class IncidentMonitor {
             'store_id' => $row['store_id'], 'correlation_id' => $row['correlation_id'],
             'count' => max(1, (int)$row['occurrences'] - (int)$row['notified_count']),
             'occurred_at' => gmdate('c', (int)$row['window_started_at']),
+            'hint' => self::hint((string)$row['code'], (string)$cfg['locale']),
         ];
         $remember = static function (string $hash) use (&$delivered, $db, $fingerprint): void {
             $delivered[] = $hash;
@@ -261,6 +262,16 @@ class IncidentMonitor {
             }
         }
         return $result;
+    }
+
+    /**
+     * R69 (review round 28, low): what the merchant does about an incident (incident.hint.<code>), '' for a code without
+     * one. Was: a backup stopped by the web worker's time limit raised an incident that only named its code.
+     */
+    public static function hint(string $code, ?string $locale = null): string {
+        $key = 'incident.hint.' . str_replace('.', '_', $code);
+        $text = $locale === null ? I18n::t($key) : I18n::tIn($key, $locale);
+        return $text === $key ? '' : $text;
     }
 
     public static function heartbeat(string $probe, string $status = 'ok'): void {

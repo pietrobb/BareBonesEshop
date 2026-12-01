@@ -36,6 +36,7 @@ return [
     ['payments', 'payments.manage', 'admin.nav.payments', [], 'admin.nav.group.settings'],
     ['mail', 'mail.manage', 'admin.nav.mail', [], 'admin.nav.group.settings'],
     ['integrations', 'mail.manage', 'admin.nav.integrations', [], 'admin.nav.group.settings'],
+    ['backups', 'mail.manage', 'admin.nav.backups', [], 'admin.nav.group.settings'],
     ['stores', 'stores.manage', 'admin.nav.stores', [], 'admin.nav.group.settings'],
     ['admin_users', 'admins.manage', 'admin.title.admin_users', [], 'admin.nav.group.settings'],
     ['audit', 'reports.view', 'admin.nav.audit', [], 'admin.nav.group.system'],
