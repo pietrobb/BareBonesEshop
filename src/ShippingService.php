@@ -708,6 +708,19 @@ class ShippingService
         return $stmt->fetchAll(\PDO::FETCH_ASSOC);
     }
 
+    /**
+     * R69 (review round 28, low): what the carrier reported of a parcel gone wrong (PacketaTracking: turning back, returned,
+     * cancelled, refused, not collected) for its order page, or null. Was: told only on the dashboard, the order showed
+     * the parcel "shipped".
+     */
+    public static function labelCarrierState(array $label): ?string
+    {
+        $code = isset($label['carrier_status_code']) ? (int)$label['carrier_status_code'] : null;
+        if ($code !== null && isset(PacketaTracking::FLAGGED[$code])) return PacketaTracking::FLAGGED[$code];
+        if ((int)($label['carrier_returning'] ?? 0) === 1) return 'returning';
+        return ($label['status'] ?? '') === 'failed' ? 'failed' : null;
+    }
+
     /** Retrieve carrier pickup points through the optional full lifecycle contract. */
     public static function pickupPoints(string $carrierId, string $country, string $postalCode = ''): array
     {

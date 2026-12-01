@@ -65,19 +65,8 @@ function renderShipmentLabelLinks(array $order, array $labels): void {
             ? esc(I18n::format('admin.shipment.label_cod', ['amount' => I18n::price((int)$label['cod_amount'], (string)$order['currency'])]))
             : esc(I18n::t('admin.shipment.label_prepaid')) ?>
         <?php if (!empty($label['id']) && Security::adminCan('orders.print')): ?> · <a href="admin.php?p=shipping_label&amp;id=<?= (int)$order['id'] ?>&amp;label=<?= (int)$label['id'] ?>" target="_blank" rel="noopener" data-label-download><?= esc(I18n::t('admin.shipment.label_download')) ?></a><?php endif; ?>
-        <?php if (($state = adminLabelCarrierState($label)) !== null): ?><br><strong class="form-error" data-label-state="<?= esc($state) ?>"><?= esc(I18n::t('admin.shipment.label_state.' . $state)) ?></strong><?php endif; ?></p>
+        <?php if (($state = ShippingService::labelCarrierState($label)) !== null): ?><br><strong class="form-error" data-label-state="<?= esc($state) ?>"><?= esc(I18n::t('admin.shipment.label_state.' . $state)) ?></strong><?php endif; ?></p>
     <?php endforeach;
-}
-
-/**
- * R69 (review round 28, low): what the carrier reported of a parcel gone wrong (PacketaTracking: turning back, returned,
- * cancelled, refused, not collected), or null. Was: told only on the dashboard, the order showed the parcel "shipped".
- */
-function adminLabelCarrierState(array $label): ?string {
-    $code = isset($label['carrier_status_code']) ? (int)$label['carrier_status_code'] : null;
-    if ($code !== null && isset(PacketaTracking::FLAGGED[$code])) return PacketaTracking::FLAGGED[$code];
-    if ((int)($label['carrier_returning'] ?? 0) === 1) return 'returning';
-    return ($label['status'] ?? '') === 'failed' ? 'failed' : null;
 }
 
 function renderShipmentLabelForm(array $order, array $shipment, array $labels, array $carriers, string $action): void {

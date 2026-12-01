@@ -313,7 +313,8 @@ $architectureBudgets = [
     // "Validate with Packeta" next to the label form and Packeta's refusal reasons shown to the admin.
     // +9 lines, +1 function R68 (review round 27, low): the labels of a shipped parcel are listed with "Download label" too
     // (renderShipmentLabelLinks), with the carrier's own tracking number; max_function_lines ratcheted to the current 22.
-    'src/Entrypoints/Admin/ShipmentLabels.php' => ['lines' => 130, 'functions' => 8, 'max_function_lines' => 22, 'coupling' => 6],
+    // +1 line R69 (review round 28, low): a label shows a parcel gone wrong (ShippingService::labelCarrierState()).
+    'src/Entrypoints/Admin/ShipmentLabels.php' => ['lines' => 131, 'functions' => 8, 'max_function_lines' => 22, 'coupling' => 6],
     // Packeta settings card (Admin → Shipping, PacketaSettings) and "Validate with Packeta" (packetAttributesValid dry run).
     // +47 lines, +1 function, +2 max_function_lines, +3 coupling: home delivery (packeta_home) — the carrier per destination
     // country, chosen from the synced Packeta carrier list (renderPacketaHomeCarriers), and validation of home-delivery parcels.
