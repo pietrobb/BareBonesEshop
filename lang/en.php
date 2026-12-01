@@ -2648,6 +2648,7 @@ return [
     'admin.audit.entity.email_template' => 'E-mail template',
     'admin.audit.entity.mail_settings' => 'E-mail delivery',
     'admin.audit.entity.operations_settings' => 'Alerts & integrations',
+    'admin.audit.entity.backup' => 'Backup',
     'admin.audit.entity.feed' => 'Feed',
     'admin.audit.entity.import' => 'Import',
     'admin.audit.entity.inventory' => 'Stock',

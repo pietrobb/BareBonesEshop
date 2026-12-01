@@ -2657,6 +2657,7 @@ return [
     'admin.audit.entity.email_template' => 'Šablóna e-mailu',
     'admin.audit.entity.mail_settings' => 'Doručovanie e-mailov',
     'admin.audit.entity.operations_settings' => 'Upozornenia a integrácie',
+    'admin.audit.entity.backup' => 'Záloha',
     'admin.audit.entity.feed' => 'Feed',
     'admin.audit.entity.import' => 'Import',
     'admin.audit.entity.inventory' => 'Zásoba',

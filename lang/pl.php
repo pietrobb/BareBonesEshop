@@ -2627,6 +2627,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.audit.entity.email_template' => 'Szablon e-maila',
     'admin.audit.entity.mail_settings' => 'Wysyłka e-maili',
     'admin.audit.entity.operations_settings' => 'Alerty i integracje',
+    'admin.audit.entity.backup' => 'Kopia zapasowa',
     'admin.audit.entity.feed' => 'Feed',
     'admin.audit.entity.import' => 'Import',
     'admin.audit.entity.inventory' => 'Stan magazynowy',

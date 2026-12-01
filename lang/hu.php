@@ -2627,6 +2627,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.audit.entity.email_template' => 'E-mail-sablon',
     'admin.audit.entity.mail_settings' => 'E-mail-kézbesítés',
     'admin.audit.entity.operations_settings' => 'Riasztások és integrációk',
+    'admin.audit.entity.backup' => 'Biztonsági mentés',
     'admin.audit.entity.feed' => 'Feed',
     'admin.audit.entity.import' => 'Importálás',
     'admin.audit.entity.inventory' => 'Készlet',

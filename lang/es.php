@@ -2573,6 +2573,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.audit.entity.email_template' => 'Plantilla de correo',
     'admin.audit.entity.mail_settings' => 'Envío de correo',
     'admin.audit.entity.operations_settings' => 'Alertas e integraciones',
+    'admin.audit.entity.backup' => 'Copia de seguridad',
     'admin.audit.entity.feed' => 'Feed',
     'admin.audit.entity.import' => 'Importación',
     'admin.audit.entity.inventory' => 'Existencias',

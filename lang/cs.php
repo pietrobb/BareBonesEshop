@@ -2627,6 +2627,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.audit.entity.email_template' => 'Šablona e-mailu',
     'admin.audit.entity.mail_settings' => 'Doručování e-mailů',
     'admin.audit.entity.operations_settings' => 'Upozornění a integrace',
+    'admin.audit.entity.backup' => 'Záloha',
     'admin.audit.entity.feed' => 'Feed',
     'admin.audit.entity.import' => 'Import',
     'admin.audit.entity.inventory' => 'Zásoba',
