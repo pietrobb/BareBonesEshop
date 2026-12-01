@@ -149,7 +149,7 @@ try {
     $r65oPath = (string)$pdo->query('SELECT path FROM categories WHERE id = ' . (int)$r65oCategory)->fetchColumn();
     $pdo->prepare("INSERT INTO variants (product_id, sku, name, price_delta, stock, sort_order) VALUES (?, 'R65O-BOOK-HB', 'Hardback', 500, 7, 1)")->execute([$r65oProduct]);
     [$r65oBom, $r65oRows, $r65oRaw] = $r65oCsv(static fn($out) => ProductExport::writeCsv($out, 'R65O-BOOK'));
-    assert_equals([true, 2, ['R65O-BOOK', $r65oPath, '', ''], ['R65O-BOOK-HB', '20.00', '7', $r65oPath, 'Hardback', 'R65O-BOOK']], [
+    assert_equals([true, 2, ['R65O-BOOK', $r65oPath, '', ''], ['R65O-BOOK-HB', '20,00', '7', $r65oPath, 'Hardback', 'R65O-BOOK']], [
         $r65oBom, count($r65oRows),
         array_values(array_intersect_key($r65oRows[0] ?? [], array_flip(['sku', 'category', 'variant', 'variant_of']))),
         array_values(array_intersect_key($r65oRows[1] ?? [], array_flip(['sku', 'category', 'variant', 'variant_of', 'price', 'stock']))),

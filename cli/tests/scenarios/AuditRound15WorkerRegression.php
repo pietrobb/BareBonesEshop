@@ -22,8 +22,9 @@ try {
     $r15wJobs = $r15wBase . '/worker/jobs';
     $r15wDbPath = $r15wBase . '/worker/shop.sqlite';
     $r15wConfig = $r15wBase . '/worker/config.php';
+    // R68: without the daily backup and GDPR retention the worker queues for itself (AuditRound68OpsRegression).
     file_put_contents($r15wConfig, '<?php return ' . var_export(['jobs_dir' => $r15wJobs, 'queue' => ['backend' => 'database'],
-        'db_driver' => 'sqlite', 'db_sqlite_path' => $r15wDbPath], true) . ';');
+        'db_driver' => 'sqlite', 'db_sqlite_path' => $r15wDbPath, 'operations' => ['scheduled_backup' => false, 'scheduled_gdpr_retention' => false]], true) . ';');
     file_put_contents($r15wBase . '/worker/src/autoload.php', '<?php require_once ' . var_export($r15wRoot . '/src/autoload.php', true) . ';');
     copy($r15wRoot . '/cli/cli-only.php', $r15wBase . '/worker/cli/cli-only.php');
     copy($r15wRoot . '/cli/worker.php', $r15wBase . '/worker/cli/worker.php');
