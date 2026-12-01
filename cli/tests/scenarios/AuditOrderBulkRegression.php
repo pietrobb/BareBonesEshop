@@ -127,7 +127,7 @@ foreach ($a152Drivers as $a152Driver => $_) {
 
         // CSV export: every cell a spreadsheet would run as a formula starts with an apostrophe.
         $a152Csv = $a152Request('export', []);
-        // R65: the export starts with a UTF-8 BOM (Excel); R66: ';'-separated (CsvExport::DELIMITER).
+        // R65: the export starts with a UTF-8 BOM (Excel); R66: ';'-separated (CsvExport::DELIMITER); R68: a decimal comma.
         $a152Rows = array_map(static fn(string $line): array => str_getcsv($line, ';', '"', ''), preg_split('/\r?\n(?=[^\r\n])/', rtrim(preg_replace('/^\xEF\xBB\xBF/', '', $a152Csv['output']), "\n")));
         assert_equals('order_number', $a152Rows[0][0] ?? null, "{$a152Label}: the admin can export orders as CSV");
         $a152ByNumber = [];
@@ -136,7 +136,7 @@ foreach ($a152Drivers as $a152Driver => $_) {
         $a152Paid = $a152ByNumber['A152-PAID'] ?? [];
         assert_equals([
             'customer_name' => "'=HYPERLINK(\"http://evil.test\",\"x\")", 'customer_email' => "'@SUM(1+1)@example.test", 'customer_phone' => "'+421 900 000 000",
-            'company' => "'\rCR Company", 'street' => "'-2+3 Main St", 'city' => "'\tTabCity", 'currency' => 'EUR', 'total' => '34.90', 'items' => '3', 'notes' => "'=1+2 leave at door",
+            'company' => "'\rCR Company", 'street' => "'-2+3 Main St", 'city' => "'\tTabCity", 'currency' => 'EUR', 'total' => '34,90', 'items' => '3', 'notes' => "'=1+2 leave at door",
         ], array_intersect_key($a152Paid, array_flip(['customer_name', 'customer_email', 'customer_phone', 'company', 'street', 'city', 'notes', 'total', 'currency', 'items'])),
             "{$a152Label}: =, @, +, -, tab and CR cells are neutralized; amounts stay plain numbers");
         $a152Unsafe = [];

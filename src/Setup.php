@@ -350,7 +350,7 @@ class Setup
                 $add('fail', 'database.schema', 'Commerce schema is not ready.', 'Run php cli/migrate.php.');
             }
             // R49 (low): the ordinary doctor audits the totals the threshold decides on; --oss-cache the whole history.
-            $add(...array_values(OssThresholdCache::doctorCheck($probe, !$ossCache))); self::retentionCheck($probe, $add);
+            $add(...array_values(OssThresholdCache::doctorCheck($probe, !$ossCache))); self::retentionCheck($probe, $config, $add);
             self::adminChecks($config, $add);
             self::storeCurrencyChecks($probe, is_array($stores) ? (array)($stores['stores'] ?? []) : [], $add);
             foreach (is_array($stores) ? (array)($stores['stores'] ?? []) : [] as $storeId => $store) {
@@ -370,7 +370,7 @@ class Setup
         }
 
         self::providerChecks($config, $add);
-        self::operationsChecks($config, $root, $add);
+        self::operationsChecks($config, $root, $add, $probe ?? null);
 
         // R50 (setup): 'info' is something optional or worth confirming (an integration not connected, the VAT regime):
         // it neither blocks "ready" nor keeps the admin checklist from turning green.
@@ -728,17 +728,18 @@ class Setup
             'action' => $bundles === [] ? '' : 'Sell the download as its own product (or as a format of the book), not as a bundle component.'];
     }
 
-    /** Retention deadlines are only met when cli/gdpr-gc.php --apply actually runs; nothing in the app schedules it. */
-    private static function retentionCheck(PDO $db, callable $add): void {
+    /**
+     * Retention deadlines are only met when the retention is applied. R68 (review round 27, high H2): the worker applies it
+     * daily (ScheduledMaintenance), with cron or the web worker; the check fails when it never ran or stopped (was: a
+     * warning whose advice was a cron line).
+     */
+    private static function retentionCheck(PDO $db, array $config, callable $add): void {
         try {
-            $last = $db->query("SELECT MAX(run_at) FROM data_retention_runs WHERE mode = 'apply'")->fetchColumn();
+            [$status, $message, $action] = ScheduledMaintenance::retentionCheck($db, $config);
         } catch (Throwable) {
             return;
         }
-        $recent = is_string($last) && $last !== '' && strtotime($last . ' UTC') >= time() - 8 * 86400;
-        $add($recent ? 'pass' : 'warn', 'operations.gdpr_retention_gc',
-            $recent ? "GDPR retention GC last applied {$last} UTC." : ($last ? "GDPR retention GC last applied {$last} UTC, more than 8 days ago." : 'GDPR retention GC has never been applied: personal data outlives its retention period.'),
-            $recent ? '' : 'Schedule it daily, e.g. cron "17 3 * * * php cli/gdpr-gc.php --apply --quiet" (MySQL: after your external backup, with --skip-backup).');
+        $add($status, 'operations.gdpr_retention_gc', $message, $action);
     }
 
     public static function apply(?array $config = null, ?string $root = null): array
@@ -1003,7 +1004,7 @@ class Setup
         return $sets;
     }
 
-    private static function operationsChecks(array $config, string $root, callable $add): void
+    private static function operationsChecks(array $config, string $root, callable $add, ?PDO $db = null): void
     {
         // R60 (review round 25, medium 3): a hand-edited shipping.json stops every update that changes it, and restoring
         // the shipped file to get past that brought back Standard 3.99 € / Express 7.99 € without a word.
@@ -1077,9 +1078,10 @@ class Setup
                 . ' you do not move in (this check lists it until then), and delete'
                 . ' <live path>.pending if a restore left one. The shop does not start a new GDPR salt meanwhile: it would not match the restored records.');
         }
-        $backupPath = $root . '/config/backup.json';
-        $backup = is_file($backupPath) ? json_decode((string)file_get_contents($backupPath), true) : null;
-        $add(is_array($backup) && !empty($backup['enabled']) ? 'pass' : 'fail', 'operations.backup', 'Backup configuration ' . (is_array($backup) && !empty($backup['enabled']) ? 'enabled' : 'missing or disabled'), 'Enable config/backup.json and run a restore probe.');
+        // R68 (review round 27, high H2): the age of the newest backup and, on MySQL, the dump client (was: passed on the
+        // configuration alone, while a shop without cron never had a backup).
+        [$backupStatus, $backupMessage, $backupAction] = ScheduledMaintenance::backupCheck($config, $root, null, $db);
+        $add($backupStatus, 'operations.backup', $backupMessage, $backupAction);
         $add(is_file($root . '/health.php') ? 'pass' : 'fail', 'operations.health', 'Health/readiness endpoint ' . (is_file($root . '/health.php') ? 'present' : 'missing'), 'Restore health.php.');
         // R68 (review round 27, low): a staging copy whose code is served (the nginx include is added by hand), or whose
         // daily maintenance failed. The command line does not know the web server: not yet known to be refused warns too.

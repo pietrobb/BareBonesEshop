@@ -194,9 +194,11 @@ try {
 
         [$l, $r] = $a135Do('guest_invalid_vat');
         $a135Invalid = json_decode((string)($r['new_orders'][0]['shipping_addr'] ?? ''), true) ?: [];
-        assert_true(count($r['new_orders']) === 1 && ($a135Invalid['company'] ?? '') === 'A135 Neplatna GmbH' && !array_key_exists('ic_dph', $a135Invalid)
-            && (string)($r['new_orders'][0]['vat_scenario'] ?? '') !== 'reverse_charge',
-            "{$l}: R33 — an IČ DPH VIES answered is invalid is not stored on the order address the invoice reads, and VAT is charged (" . json_encode($a135Invalid) . ')');
+        // R68 (review round 27, low L1): kept, marked not verified in VIES (the invoice prints the mark), as a domestic one
+        // (was R33: left out without a word).
+        assert_true(count($r['new_orders']) === 1 && ($a135Invalid['company'] ?? '') === 'A135 Neplatna GmbH' && ($a135Invalid['ic_dph'] ?? '') === 'DE999999999'
+            && ($a135Invalid['ic_dph_unverified'] ?? '') === '1' && (string)($r['new_orders'][0]['vat_scenario'] ?? '') !== 'reverse_charge',
+            "{$l}: an IČ DPH VIES answered is invalid stays on the order address marked unverified, and VAT is charged (" . json_encode($a135Invalid) . ')');
     }
 } finally {
     if (isset($a135Drivers['mysql'])) $a135Run(['mysql', 'teardown', 'none', $a135App, $a135Drivers['mysql'], $a135Root, '{}']);

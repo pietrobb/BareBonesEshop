@@ -74,6 +74,9 @@ final class AppConfig
         if (isset($config['provider_defaults']) && is_array($config['provider_defaults'])) {
             $config['provider_defaults']['mail'] = $example['provider_defaults']['mail'] ?? 'log';
         }
+        // R68 (review round 27, high H2): the suite's worker runs make no daily backup of the suite database and apply no
+        // GDPR retention to the fixtures (scenarios of the old orders they need); ScheduledMaintenance's tests call it directly.
+        $config['operations'] = ['scheduled_backup' => false, 'scheduled_gdpr_retention' => false] + (array)($config['operations'] ?? []);
         return $config;
     }
 

@@ -205,7 +205,8 @@ $architectureBudgets = [
     // R23 UX: SMTP settings form (MailSettings) and test e-mail.
     // +59 lines, +4 functions, +19 max function lines, +4 coupling R68 (review round 27, low L5 and medium M3): mail.manage in every store, the
     // current password for a staging copy and the Telegram/Packeta secrets, every recorded staging copy and its nginx warning.
-    'src/Entrypoints/Admin/Integrations.php' => ['lines' => 206, 'functions' => 8, 'max_function_lines' => 113, 'coupling' => 13],
+    // +19 lines, +1 function, +3 function lines, +1 coupling R68 (review round 27, low L5): "Send test alert" (IncidentMonitor::sendTest()).
+    'src/Entrypoints/Admin/Integrations.php' => ['lines' => 226, 'functions' => 9, 'max_function_lines' => 116, 'coupling' => 14],
     'src/Entrypoints/Admin/MailDelivery.php' => ['lines' => 138, 'functions' => 3, 'max_function_lines' => 69, 'coupling' => 6],
     // Data files: route => page modules, side menu and page permissions.
     'src/Entrypoints/Admin/Modules.php' => ['lines' => 65, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 0],

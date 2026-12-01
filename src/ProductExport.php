@@ -39,9 +39,10 @@ final class ProductExport {
         fwrite($out, "\xEF\xBB\xBF");
         // A failure mid-stream is logged, raised as an incident and thrown (CsvExportTruncated).
         return CsvExport::stream($out, $stmt, self::COLUMNS, static function (array $row): array {
-            $row['price'] = Import::formatCents((int)$row['price']);
-            if ($row['compare_price'] !== null) $row['compare_price'] = Import::formatCents((int)$row['compare_price']);
-            return array_values(array_map(static fn($cell): string => Security::csvCell($cell === null ? '' : (string)$cell), $row));
+            // R68 (review round 27, low): a decimal comma and SKUs with a leading zero kept as text for Excel (CsvExport::money(), cell()).
+            $row['price'] = CsvExport::money((int)$row['price']);
+            if ($row['compare_price'] !== null) $row['compare_price'] = CsvExport::money((int)$row['compare_price']);
+            return array_values(array_map(static fn($cell): string => CsvExport::cell($cell === null ? '' : (string)$cell), $row));
         }, 'products');
     }
 }

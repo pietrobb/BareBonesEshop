@@ -272,7 +272,9 @@ class CheckoutService {
         // R49 (low): VIES could not answer for the VAT ID (down, rate-limited): VAT was charged without a word.
         if ($charged && in_array($status, ['unverified', 'unavailable', 'error'], true)) $parts[] = I18n::t('checkout.vat_reason.vat_id_unverified');
         // R65 (review round 25, medium 9): a domestic IČ DPH VIES answers is invalid stays on the order, as unverified.
-        if ($status === 'invalid' && !empty($vat['vat_id_of_seller'])) $parts[] = I18n::t('checkout.vat_reason.vat_id_invalid_domestic');
+        // R68 (review round 27, low L1): so does a foreign one (a Czech company in the Slovak shop), charged VAT for it (no
+        // reverse charge); was: VAT charged, the VAT ID dropped from the order and invoice, and not a word in the checkout.
+        if ($status === 'invalid') $parts[] = I18n::t(!empty($vat['vat_id_of_seller']) ? 'checkout.vat_reason.vat_id_invalid_domestic' : 'checkout.vat_reason.vat_id_invalid');
         return implode(' ', $parts);
     }
 
@@ -611,17 +613,12 @@ class CheckoutService {
      * belongs on the invoice; it was dropped without a word ($sellerCountry '' keeps R33's rule for every VAT ID).
      */
     public static function withoutInvalidVatId(array $fields, ?string $vatIdStatus, string $sellerCountry = ''): array {
-        $domestic = $sellerCountry !== '' && self::vatIdCountry((string)($fields['ic_dph'] ?? '')) === strtoupper($sellerCountry);
-        if ($vatIdStatus === 'invalid' && !$domestic) unset($fields['ic_dph']);
+        // R68 (review round 27, low L1): a foreign one too, as the domestic one (the checkout says so, vatIdNotice()): it was
+        // dropped without a word while the order was charged VAT for it. $sellerCountry '' keeps R33's rule.
+        if ($vatIdStatus === 'invalid' && $sellerCountry === '') unset($fields['ic_dph']);
         // R38 (low): nor as the registration of a buyer VIES does not name (mismatch_country / mismatch_name).
         if (($vatIdStatus === 'unverified' || $vatIdStatus === 'invalid' || str_starts_with((string)$vatIdStatus, 'mismatch_')) && isset($fields['ic_dph'])) $fields['ic_dph_unverified'] = '1';
         return $fields;
-    }
-
-    /** The member state of a VAT ID by its prefix (Greece's is EL). */
-    private static function vatIdCountry(string $vatId): string {
-        $prefix = strtoupper(substr(trim($vatId), 0, 2));
-        return $prefix === 'EL' ? 'GR' : $prefix;
     }
 
     /**

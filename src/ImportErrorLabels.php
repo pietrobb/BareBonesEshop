@@ -15,6 +15,9 @@ final class ImportErrorLabels {
         'Missing required field: sku or name' => 'missing_sku_name',
         'Missing required field: price' => 'missing_price',
         'Price must not be negative' => 'price_negative',
+        // R68 (review round 27, low): the variant rows' errors (Import::importVariantRow()) were shown in English.
+        'Invalid stock' => 'stock',
+        'Invalid weight_g' => 'weight',
     ];
     /** Errors with values: pattern => [admin.import.err.<key>, placeholder names of the groups]. More specific first. */
     private const PATTERNS = [
@@ -28,7 +31,9 @@ final class ImportErrorLabels {
         '/^Price must not exceed (.+)$/s' => ['price_max', ['max']],
         '/^Price must be at least (.+) \(a variant discount would make its price negative\)$/s' => ['price_min', ['min']],
         '/^Invalid status "(.*)" \(use (.+)\)$/s' => ['status', ['value', 'allowed']],
-        '/^Invalid (name(?:_[a-z]{2})?): control characters are not allowed$/s' => ['control_chars', ['field']], // R59 (low)
+        '/^Invalid (name(?:_[a-z]{2})?|variant): control characters are not allowed$/s' => ['control_chars', ['field']], // R59 (low)
+        "/^variant_of '(.+)' is not a product of this catalog$/s" => ['variant_parent', ['product']], // R68 (review round 27, low)
+        "/^Product '(.+)' has no variant '(.+)': add new variants in the product editor$/s" => ['variant_missing', ['product', 'sku']],
     ];
 
     public static function text(string $error): string {
