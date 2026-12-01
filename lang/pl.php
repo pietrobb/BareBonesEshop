@@ -2827,7 +2827,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'email.digital.valid_until' => 'ważny do {date}',
     'email.digital.download_limit' => 'maksymalnie {count} pobrań',
     // R68 (review round 27): refund IBAN link and source, delivery refund of a withdrawal, waived digital content
-    'withdrawal.waived' => 'W tym zamówieniu nie ma już od czego odstąpić: jego treści cyfrowe dostarczyliśmy za Twoją zgodą, przez którą utraciłeś prawo odstąpienia od umowy.',
+    'withdrawal.waived' => 'W tym zamówieniu nie ma już od czego odstąpić: jego treści cyfrowe dostarczyliśmy za Twoją zgodą, z którą prawo odstąpienia od umowy wygasło.',
     'withdrawal.iban_hint_required' => 'Pieniądze wyślemy na to konto, gdy towar do nas dotrze. Przed wypłatą wyślemy e-mailem link do jego potwierdzenia.',
     'withdrawal.iban_hint_optional' => 'Opcjonalnie: jeśli będziemy zwracać pieniądze (np. zapłacone za pobraniem), wyślemy je na to konto. Bez niego wyślemy później e-mailem link do jego podania.',
     'refund_account.title' => 'Konto do zwrotu pieniędzy',

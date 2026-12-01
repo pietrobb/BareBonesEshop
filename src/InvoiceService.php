@@ -848,7 +848,8 @@ final class InvoiceService
      * no delivery). The payment fee (cash on delivery) is not a delivery cost and stays. Only when withdrawal statements
      * (or returns opened within the withdrawal period) cover every physical line and every unit is back after this credit,
      * and no live credit note credited the delivery yet: a partial withdrawal refunds no delivery. Was: never, the full
-     * withdrawal refunded the goods only. The line names no order item or return item (both 0). Null when none is owed.
+     * withdrawal refunded the goods only. The line names no return item (0) and, as its order line, minus the order id (no real line:
+     * no download or report takes it for one; 0 matched legacy rows). Null when none is owed.
      */
     private static function withdrawnDeliveryLine(PDO $db, array $order, array $snapshot, array $orderItems, array $rmaItems, array $quantities, string $locale): ?array
     {
@@ -869,9 +870,9 @@ final class InvoiceService
             if (($back[(int)$item['id']] ?? 0) < (int)$item['quantity']) return null;
         }
         $credited = $db->prepare("SELECT 1 FROM credit_note_items cni JOIN invoices i ON i.id = cni.credit_note_id LEFT JOIN order_refunds r ON r.id = cni.refund_id
-            WHERE i.order_id = :order AND i.store_id = :store AND i.status <> :cancelled AND cni.order_item_id = 0 AND cni.rma_item_id = 0
+            WHERE i.order_id = :order AND i.store_id = :store AND i.status <> :cancelled AND cni.order_item_id = :line AND cni.rma_item_id = 0
               AND (cni.refund_id = 0 OR " . Rma::LIVE_REFUND_SQL . ") LIMIT 1");
-        $credited->execute([':order' => (int)$order['id'], ':store' => StoreContext::current()->id(), ':cancelled' => self::STATUS_CANCELLED]);
+        $credited->execute([':order' => (int)$order['id'], ':store' => StoreContext::current()->id(), ':cancelled' => self::STATUS_CANCELLED, ':line' => -(int)$order['id']]);
         $done = $credited->fetchColumn() !== false;
         $credited->closeCursor();
         if ($done) return null;
@@ -883,7 +884,7 @@ final class InvoiceService
         }
         if ($gross <= 0) return null;
         return [
-            'order_item_id' => 0, 'rma_item_id' => 0, 'sku' => '', 'name' => self::loadInvoiceLabels($locale)['shipping'] ?? 'Shipping',
+            'order_item_id' => -(int)$order['id'], 'rma_item_id' => 0, 'sku' => '', 'name' => self::loadInvoiceLabels($locale)['shipping'] ?? 'Shipping',
             'quantity' => 1, 'unit_gross' => $gross, 'gross' => $gross, 'net' => $net, 'vat' => $gross - $net,
             'rate_basis_points' => (int)$shipping['rate_basis_points'],
         ];

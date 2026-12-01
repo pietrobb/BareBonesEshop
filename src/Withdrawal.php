@@ -290,8 +290,10 @@ class Withdrawal {
         $orderId = (int)($payload['order_id'] ?? 0);
         $order = $orderId > 0 ? Orders::byId($orderId) : null;
         if (!$order || !ManualRefundPayout::paidBackByHand($order) || !Db::tableExists('withdrawal_requests')) return 0;
-        if (!Db::hasColumn('withdrawal_requests', 'rma_id')) return 0; // migration window: the job runs again after it
-        $stmt = Db::get()->prepare('SELECT * FROM withdrawal_requests WHERE order_id = ? AND store_id = ? AND rma_id IS NULL ORDER BY id');
+        // Migration window (no withdrawal_requests.rma_id yet): the statements whose IBAN no return took over, as before.
+        $waiting = Db::hasColumn('withdrawal_requests', 'rma_id') ? 'rma_id IS NULL'
+            : (Db::hasColumn('withdrawal_requests', 'refund_iban') ? "refund_iban IS NOT NULL AND refund_iban <> ''" : '1 = 0');
+        $stmt = Db::get()->prepare("SELECT * FROM withdrawal_requests WHERE order_id = ? AND store_id = ? AND {$waiting} ORDER BY id");
         $stmt->execute([$orderId, StoreContext::current()->id()]);
         $opened = 0;
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $statement) $opened = self::openStatementReturn($order, $statement) ?: $opened;
@@ -306,9 +308,12 @@ class Withdrawal {
      */
     private static function openStatementReturn(array $order, array $statement): int {
         $db = Db::get();
-        $claim = $db->prepare('UPDATE withdrawal_requests SET rma_id = 0 WHERE id = ? AND store_id = ? AND rma_id IS NULL');
-        $claim->execute([(int)$statement['id'], StoreContext::current()->id()]);
-        if ($claim->rowCount() !== 1) return 0;
+        $linked = Db::hasColumn('withdrawal_requests', 'rma_id'); // false in the migration window: no claim, the IBAN moves
+        if ($linked) {
+            $claim = $db->prepare('UPDATE withdrawal_requests SET rma_id = 0 WHERE id = ? AND store_id = ? AND rma_id IS NULL');
+            $claim->execute([(int)$statement['id'], StoreContext::current()->id()]);
+            if ($claim->rowCount() !== 1) return 0;
+        }
         $items = [];
         foreach ((array)(json_decode((string)$statement['items'], true) ?: []) as $itemId => $qty) $items[(int)$itemId] = (int)$qty;
         $iban = (string)($statement['refund_iban'] ?? '');
@@ -319,12 +324,15 @@ class Withdrawal {
         if (!$created) {
             Logger::warning('withdrawal.return_not_opened', ['order_id' => (int)$order['id'], 'statement_id' => (int)$statement['id'], 'error' => $error]);
             // Another return claimed these lines (the statement is done); else the next run tries again.
-            if ($error !== 'no_items') $db->prepare('UPDATE withdrawal_requests SET rma_id = NULL WHERE id = ? AND store_id = ?')->execute([(int)$statement['id'], StoreContext::current()->id()]);
+            if ($linked && $error !== 'no_items') $db->prepare('UPDATE withdrawal_requests SET rma_id = NULL WHERE id = ? AND store_id = ?')->execute([(int)$statement['id'], StoreContext::current()->id()]);
             return 0;
         }
         $rmaId = (int)$rmaId;
-        $db->prepare('UPDATE withdrawal_requests SET rma_id = ?' . (Db::hasColumn('withdrawal_requests', 'refund_iban') ? ', refund_iban = NULL' : '') . ' WHERE id = ? AND store_id = ?')
-            ->execute([$rmaId, (int)$statement['id'], StoreContext::current()->id()]);
+        $hasIban = Db::hasColumn('withdrawal_requests', 'refund_iban');
+        if ($linked || $hasIban) {
+            $db->prepare('UPDATE withdrawal_requests SET ' . implode(', ', array_filter([$linked ? 'rma_id = ?' : '', $hasIban ? 'refund_iban = NULL' : ''])) . ' WHERE id = ? AND store_id = ?')
+                ->execute(array_merge($linked ? [$rmaId] : [], [(int)$statement['id'], StoreContext::current()->id()]));
+        }
         if (trim((string)($statement['erased_at'] ?? '')) !== '' && Db::hasColumn('rma_requests', 'erased_at')) {
             $db->prepare('UPDATE rma_requests SET erased_at = ? WHERE id = ? AND store_id = ?')->execute([(string)$statement['erased_at'], $rmaId, StoreContext::current()->id()]);
         }
@@ -426,7 +434,7 @@ class Withdrawal {
             $statement = Db::get()->prepare('SELECT * FROM withdrawal_requests WHERE id = ?');
             $statement->execute([$id]);
             $row = $statement->fetch(PDO::FETCH_ASSOC);
-            if ($row && Db::hasColumn('withdrawal_requests', 'rma_id')) $rmaId = self::openStatementReturn($order, $row);
+            if ($row) $rmaId = self::openStatementReturn($order, $row);
         }
         return ['ok' => true, 'error' => null, 'id' => $id, 'received_at' => $receivedAt, 'confirmation' => $confirmation, 'rma_id' => $rmaId];
     }
