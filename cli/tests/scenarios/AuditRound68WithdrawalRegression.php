@@ -85,7 +85,7 @@ try {
     // here: nothing paid yet). Given none, the delivery opens the return anyway and e-mails the guest the link to give
     // it; through the link the IBAN is saved and may be paid to. Was: no IBAN asked, no return, no way for a guest.
     [$r68wId, $r68wSource, $r68wItems] = $r68wOrder('r68w-cod', 'cod', 'shipped');
-    $r68wAsks = [Withdrawal::asksIban(Orders::byId($r68wId)), Withdrawal::ibanRequired(Orders::byId($r68wId))];
+    $r68wAsks = [Withdrawal::asksIban(Orders::byId($r68wId)), Withdrawal::holdsPayment(Orders::byId($r68wId))];
     $r68wSubmit = Withdrawal::submit(Orders::byId($r68wId), 'R68W', [$r68wItems['A']], '', '');
     $r68wOpened = $r68wDeliver($r68wId);
     $r68wCodRma = (int)($r68wOpened[0] ?? 0);
@@ -97,10 +97,10 @@ try {
             (string)($r68wAfter['refund_iban'] ?? ''), (string)($r68wAfter['iban_source'] ?? ''), ManualRefundPayout::ibanUsable($r68wAfter),
             $r68wCodRma > 0 ? array_map('intval', array_column(Rma::items($r68wCodRma), 'quantity', 'order_item_id')) : []],
         'R68 M7b: a COD withdrawal on the way asks for the IBAN, the delivery opens its return without one and e-mails the link that saves it (was: no IBAN asked, no return)');
-    // Required where the shop holds the money: a paid bank transfer refuses a withdrawal without one.
+    // R69 (review round 28, medium 5): never required, also where the shop holds the money (AuditRound69IbanRegression).
     [$r68wPaidId, , $r68wPaidItems] = $r68wOrder('r68w-required');
-    assert_equals('iban_required', Withdrawal::submit(Orders::byId($r68wPaidId), 'R68W', [$r68wPaidItems['A']], '', '')['error'],
-        'R68 M7b: the IBAN is required when the shop holds money to pay back');
+    assert_equals(null, Withdrawal::submit(Orders::byId($r68wPaidId), 'R68W', [$r68wPaidItems['A']], '', '')['error'],
+        'R68 M7b / R69: a paid bank transfer accepts a withdrawal without an IBAN (asked for by e-mail)');
 
 } catch (Throwable $e) {
     $r68wFailed('M7b', $e);
@@ -116,7 +116,7 @@ try {
     $r68wEarly = ManualRefundPayout::confirm($r68wId, $r68wFormRefund, 'r68w-admin', 'sent');
     $r68wToken = ManualRefundPayout::issueIbanToken($r68wFormRma);
     $r68wBadToken = ManualRefundPayout::confirmIbanByToken(str_repeat('a', 48), '')['error'];
-    $r68wConfirmed = ManualRefundPayout::confirmIbanByToken($r68wToken, '')['ok'];
+    $r68wConfirmed = ManualRefundPayout::confirmIbanByToken($r68wToken, $r68wIban)['ok']; // R69: typed again in full
     $r68wReused = ManualRefundPayout::confirmIbanByToken($r68wToken, 'GB82 WEST 1234 5698 7654 32')['error'];
     $r68wPaid = ManualRefundPayout::confirm($r68wId, $r68wFormRefund, 'r68w-admin', 'sent');
     assert_equals([[ManualRefundPayout::SOURCE_WITHDRAWAL_FORM, false], 1, false, 'invalid_link', true, 'invalid_link', true, $r68wIban],
@@ -181,7 +181,7 @@ try {
     Withdrawal::submit(Orders::byId($r68wId), 'R68W', [$r68wItems['A']], '', $r68wIban);
     GdprService::anonymizeGuest('r68w-guest@example.test', 'r68w-test');
     $r68wGuestRma = (int)($r68wDeliver($r68wId)[0] ?? 0);
-    ManualRefundPayout::confirmIbanByToken(ManualRefundPayout::issueIbanToken($r68wGuestRma), '');
+    ManualRefundPayout::confirmIbanByToken(ManualRefundPayout::issueIbanToken($r68wGuestRma), $r68wIban); // R69: typed again in full
     [, $r68wGuestRefund] = $r68wCredit($r68wSource, $r68wGuestRma, 'r68w-guest');
     $r68wGuestPaid = ManualRefundPayout::confirm($r68wId, $r68wGuestRefund, 'r68w-admin', 'sent');
     assert_equals([true, true, ''], [$r68wGuestRma > 0, $r68wGuestPaid, (string)$r68wRma($r68wGuestRma)['refund_iban']],

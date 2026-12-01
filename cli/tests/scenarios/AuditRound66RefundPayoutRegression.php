@@ -147,7 +147,7 @@ try {
     // Refunded again and paid out: one e-mail, the payment partially refunded.
     $r66pAgain = (int)InvoiceService::credit($r66pSource, $r66pRma, InvoiceService::creditableQuantities($r66pRma), 'r66p-b-again')['refund_id'];
     // R68 (review round 27, L6): an IBAN from the public withdrawal form is paid to once the customer confirmed it by the e-mailed link.
-    ManualRefundPayout::confirmIbanByToken(ManualRefundPayout::issueIbanToken($r66pRma), '');
+    ManualRefundPayout::confirmIbanByToken(ManualRefundPayout::issueIbanToken($r66pRma), $r66pIban); // R69: confirmed by retyping it
     assert_equals([true, 1, 'partially_refunded'],
         [ManualRefundPayout::confirm($r66pId, $r66pAgain, 'r66p-admin', 'Sent again'), $r66pMails($r66pId), $r66pRead('SELECT payment_status FROM orders WHERE id = ?', [$r66pId])],
         'R66 refund payout: after the cancel the return is refunded and paid out once');
@@ -162,7 +162,7 @@ try {
     $r66pErased = GdprService::anonymizeGuest('r66p-gdpr@example.test', 'r66p-test');
     $r66pKept = [$r66pErased['retained_refund_ibans'] ?? null, $r66pRead('SELECT refund_iban FROM rma_requests WHERE id = ?', [$r66pGRma]),
         $r66pRead("SELECT COALESCE(refund_iban, '') FROM withdrawal_requests WHERE order_id = ?", [$r66pWId])];
-    ManualRefundPayout::confirmIbanByToken(ManualRefundPayout::issueIbanToken($r66pGRma), ''); // R68 (L6): confirmed by the customer's link
+    ManualRefundPayout::confirmIbanByToken(ManualRefundPayout::issueIbanToken($r66pGRma), $r66pIban); // R68 (L6) / R69: confirmed by retyping it in the customer's link
     ManualRefundPayout::confirm($r66pGId, $r66pGRefund, 'r66p-admin', 'Sent');
     assert_equals([[2, $r66pIban, $r66pIban], ''],
         [$r66pKept, $r66pRead("SELECT COALESCE(refund_iban, '') FROM rma_requests WHERE id = ?", [$r66pGRma])],

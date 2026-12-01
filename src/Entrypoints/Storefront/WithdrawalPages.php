@@ -30,10 +30,10 @@ function renderWithdrawal(): string {
                         ['at' => ShopTime::stamp($result['received_at']), 'email' => (string)$order['customer_email'], 'order' => (string)$order['order_number']]);
                     $view['show_form'] = false;
                 }
-                // R66: a mistyped IBAN shows the review again, with the account form's message. R68 (M7b): so does a
-                // missing one where the shop holds money to pay back (Withdrawal::ibanRequired()).
-                if ($refusal === 'iban_invalid' || $refusal === 'iban_required') {
-                    $ibanError = $t($refusal === 'iban_invalid' ? 'account.return_iban_invalid' : 'account.return_iban_required');
+                // R66: a mistyped IBAN shows the review again, with the account form's message. R69 (review round 28,
+                // medium 5): a missing one is accepted (asked for by e-mail).
+                if ($refusal === 'iban_invalid') {
+                    $ibanError = $t('account.return_iban_invalid');
                     $refusal = null;
                 }
             }
@@ -45,8 +45,8 @@ function renderWithdrawal(): string {
                     'id' => (int)$item['id'], 'name' => (string)$item['name'], 'quantity' => (int)$item['quantity'],
                 ], Withdrawal::openItems($order));
                 $view['asks_iban'] = Withdrawal::asksIban($order);
-                // R68 (review round 27, M7b + L6): the hint says whether it is needed and that it is confirmed by e-mail.
-                $view['iban_hint'] = $t(Withdrawal::ibanRequired($order) ? 'withdrawal.iban_hint_required' : 'withdrawal.iban_hint_optional');
+                // R68 (review round 27, M7b + L6): the hint says what it is for and that it is confirmed by e-mail.
+                $view['iban_hint'] = $t(Withdrawal::holdsPayment($order) ? 'withdrawal.iban_hint_paid' : 'withdrawal.iban_hint_optional');
                 if ($ibanError !== null) $view['error'] = $ibanError;
             }
             if ($refusal !== null) {

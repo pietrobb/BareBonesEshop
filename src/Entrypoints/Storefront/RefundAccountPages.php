@@ -2,7 +2,8 @@
 /**
  * R68 (review round 27, M7b + L6): ?page=refund-account&t=TOKEN — the link e-mailed to the order's address when a return of
  * an order paid back by hand opened without an IBAN, or with one typed on the public withdrawal form. The customer gives
- * the IBAN, or confirms the one on file (shown masked); only then is it paid to (ManualRefundPayout::ibanUsable()). A GET
+ * the IBAN, or confirms the one on file (shown masked) by typing it again in full (R69); only then is it paid to
+ * (ManualRefundPayout::ibanUsable()). A GET
  * changes nothing (mail scanners open links); the token is used up by the POST.
  */
 function renderRefundAccount(): string {
@@ -38,7 +39,7 @@ function renderRefundAccount(): string {
         'title' => $t('refund_account.title'),
         'intro' => $t($view['has_iban'] ? 'refund_account.intro_confirm' : 'refund_account.intro_give', ['rma' => $view['rma_number'], 'iban' => $view['iban_masked']]),
         'csrf_token' => Security::csrfToken(),
-        'iban_label' => $t($view['has_iban'] ? 'refund_account.other_iban' : 'account.refund_iban'),
+        'iban_label' => $t($view['has_iban'] ? 'refund_account.retype_iban' : 'account.refund_iban'),
         'iban_hint' => $t('account.refund_iban_hint'),
         'submit_label' => $t($view['has_iban'] ? 'refund_account.confirm' : 'refund_account.save'),
     ]);

@@ -259,11 +259,13 @@ class Withdrawal {
     }
 
     /**
-     * R68 (review round 27, medium M7b): the IBAN is required where the shop holds money to pay back (paid by transfer, or
-     * collected on delivery); optional where none was paid yet (a cash-on-delivery parcel on its way: a refused parcel owes
-     * nothing back). A missing one is asked for by e-mail once the return opens (openStatementReturn()).
+     * R68 (review round 27, medium M7b): whether the shop holds money of the order to pay back (paid by transfer, or
+     * collected on delivery); none where nothing was paid yet (a cash-on-delivery parcel on its way: a refused parcel owes
+     * nothing back). R69 (review round 28, medium 5): the form's hint only — the IBAN is never required (art. 11a of
+     * Directive 2023/2673 lets the form ask for the name, the contract and the e-mail); a missing one is asked for by e-mail
+     * once the return opens (openStatementReturn()).
      */
-    public static function ibanRequired(array $order): bool {
+    public static function holdsPayment(array $order): bool {
         return self::asksIban($order) && in_array((string)($order['payment_status'] ?? ''), ['paid', 'partially_refunded'], true);
     }
 
@@ -388,9 +390,8 @@ class Withdrawal {
 
     /**
      * Record the statement for the selected open lines (order_item ids) and acknowledge it. On an order paid back by
-     * hand (asksIban()) the form asks for the IBAN and a mistyped one is refused (iban_invalid); R68: a missing one too
-     * where the shop holds the money (iban_required, ibanRequired()), else it is asked for by e-mail when the return opens
-     * (refundAccountMail(), which also has the customer confirm one typed here). Once the goods were delivered the statement
+     * hand (asksIban()) the form asks for the IBAN and a mistyped one is refused (iban_invalid); R69: a missing one is
+     * asked for by e-mail when the return opens (refundAccountMail(), which also has the customer confirm one typed here). Once the goods were delivered the statement
      * opens a return of the withdrawn lines carrying it, so receiving them leads to the refund and its payout
      * (ManualRefundPayout). Goods still on their way: the IBAN waits on the statement until the order is delivered or
      * the refused parcel comes back as returned (openWithdrawnReturn()), or a return is opened before that.
@@ -401,10 +402,9 @@ class Withdrawal {
         $reason = mb_substr(trim($reason), 0, 2000);
         $iban = '';
         if (self::asksIban($order)) {
-            $iban = ManualRefundPayout::normalizeIban((string)$refundIban);
+            // R69 (review round 28, low): a Czech or Slovak account in its domestic form too (ManualRefundPayout::ibanFromInput()).
+            $iban = ManualRefundPayout::ibanFromInput((string)$refundIban, ManualRefundPayout::orderCountry($order));
             if ($iban !== '' && !BankTransferInstructions::validIban($iban)) return ['ok' => false, 'error' => 'iban_invalid', 'id' => 0, 'received_at' => '', 'confirmation' => '', 'rma_id' => 0];
-            // R68 (review round 27, medium M7b): required where the shop holds the money to pay back (ibanRequired()).
-            if ($iban === '' && $refundIban !== null && self::ibanRequired($order)) return ['ok' => false, 'error' => 'iban_required', 'id' => 0, 'received_at' => '', 'confirmation' => '', 'rma_id' => 0];
         }
         $db = Db::get();
         $db->beginTransaction();
@@ -462,6 +462,8 @@ class Withdrawal {
             'received_at' => ShopTime::stamp($receivedAt, (string)($order['locale'] ?? ''), (string)($order['store_id'] ?? '') ?: null),
             'items' => array_map(static fn(array $l): array => ['name' => (string)$l['name'], 'sku' => (string)$l['sku'], 'quantity' => (int)$l['quantity']], array_values($lines)),
             'reason' => $reason,
+            // R69 (review round 28, low): cash on delivery is refunded by bank transfer, not "the same way you paid".
+            'cash_on_delivery' => OrderWorkflow::isCashOnDelivery($order),
             'seller_name' => (string)($seller['name'] ?? ''),
             'seller_email' => (string)($seller['email'] ?? ''),
         ], (int)$order['id']);
