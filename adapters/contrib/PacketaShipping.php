@@ -603,10 +603,10 @@ class PacketaShipping implements ShippingLifecycleAdapter
      */
     protected static function phone(string $phone): string
     {
-        $digits = preg_replace('/\D/', '', $phone) ?? '';
-        if (str_starts_with($digits, '00')) $digits = substr($digits, 2);
+        $written = (string)preg_replace('/\D/', '', $phone);
+        $digits = str_starts_with($written, '00') ? substr($written, 2) : $written;
         if (strlen($digits) < 6 || strlen($digits) > 15) return '';
-        return (str_starts_with(trim($phone), '+') || str_starts_with(preg_replace('/\D/', '', $phone) ?? '', '00') ? '+' : '') . $digits;
+        return (str_starts_with(trim($phone), '+') || $digits !== $written ? '+' : '') . $digits;
     }
 
     /** Without the API, an invented AWB looked like a real parcel. Mock data only when explicitly asked for. */

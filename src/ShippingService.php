@@ -496,6 +496,7 @@ class ShippingService
             // label from before the kind was stored gets the kind its destination's carrier gives now.
             $stored = ['label_kind' => (string)($label['label_kind'] ?? '') ?: (method_exists($adapter, 'labelKind') ? (string)$adapter->labelKind($order) : ''),
                 'courier_number' => (string)($label['courier_number'] ?? '')];
+            /** @var array<string, string> $fetched the adapter adds what it fetched (courier_number, courier_tracking) */
             $fetched = $stored;
             $body = (string)$adapter->labelPdf((string)$label['awb'], $fetched);
             if ($kind && ($fetched !== $stored || (string)($label['label_kind'] ?? '') === '')) {

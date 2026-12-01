@@ -97,6 +97,7 @@ final class PacketaTracking
      * back" is not final: the parcel is polled until 7 delivered, 10 returned or 11 cancelled, each flagged status (and a
      * parcel turning back, isReturning) reported once.
      * @param array{deadline: ?float, failures: int, stopped: bool}|null $run shared by the stores of one job run
+     * @param-out array{deadline: ?float, failures: int, stopped: bool} $run
      * @return array{polled: int, updated: int, flagged: int, stopped: bool}
      */
     public static function pollStore(?ShippingAdapter $adapter = null, int $limit = self::BATCH, ?array &$run = null): array
