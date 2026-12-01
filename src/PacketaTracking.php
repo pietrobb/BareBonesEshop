@@ -7,9 +7,10 @@ declare(strict_types=1);
  * the API connected). The job asks packetStatus for the shipped Packeta parcels of every store that are not final yet and
  * records their status like a tracking webhook (ShippingService::applyPolledTracking()):
  *  - 7 delivered: the label is delivered, and the order once its last parcel is (OrderWorkflow "delivered");
- *  - 9 posted back, 10 returned, 11 cancelled, 17/18 rejected, 20 storage time expired: the label ends as "failed" and the
- *    admin is told (an incident on the dashboard and an audit row). The order is not moved: a return is received with
- *    the existing "returned" transition once the goods are back.
+ *  - 9 posted back, 10 returned, 11 cancelled, 17/18 rejected, 20 storage time expired: the label is "failed" and the
+ *    admin is told once per status (an incident on the dashboard and an audit row). The order is not moved: a return is
+ *    received with the existing "returned" transition once the goods are back. R68 (review round 27, low): only 7, 10 and
+ *    11 are final; a parcel posted back (9) or turning back (isReturning) is polled until it is returned (10).
  */
 final class PacketaTracking
 {
@@ -21,6 +22,12 @@ final class PacketaTracking
     private const OPEN_STATUSES = ['created', 'in_transit', 'out_for_delivery', 'ready_for_pickup'];
     /** Packeta codes the admin must act on: code => what happened. */
     public const FLAGGED = [9 => 'returning', 10 => 'returned', 11 => 'cancelled', 17 => 'rejected', 18 => 'rejected', 20 => 'expired'];
+    /** R68 (review round 27, low): Packeta codes after which a parcel changes no more: delivered, returned, cancelled. */
+    public const FINAL_CODES = [7, 10, 11];
+    /** R68: consecutive failed calls (Packeta unreachable, a wrong password) that end a run. */
+    public const FAILURE_LIMIT = 5;
+    /** R68: seconds one run may poll (all stores together); the rest waits for the next run. */
+    public const TIME_BUDGET_SECONDS = 120;
 
     /**
      * Queue one tracking job when tracking is on and the last one was queued INTERVAL_SECONDS ago or longer. The marker is
@@ -50,18 +57,25 @@ final class PacketaTracking
         }
     }
 
-    /** Worker job: poll every store's open Packeta parcels. @return array{polled: int, updated: int, flagged: int} */
+    /** Worker job: poll every store's open Packeta parcels. @return array{polled: int, updated: int, flagged: int, stopped: bool} */
     public static function handleJob(array $payload = [], array $job = []): array
     {
-        $totals = ['polled' => 0, 'updated' => 0, 'flagged' => 0];
+        $totals = ['polled' => 0, 'updated' => 0, 'flagged' => 0, 'stopped' => false];
         if (!PacketaSettings::trackingEnabled()) return $totals;
+        // R68 (review round 27, low): one run shares a time budget and the count of consecutive Packeta failures.
+        $run = ['deadline' => microtime(true) + self::TIME_BUDGET_SECONDS, 'failures' => 0, 'stopped' => false];
         $previous = StoreContext::current();
         try {
             foreach (array_keys(Bootstrap::stores()['stores'] ?? []) as $storeCode) {
+                if ($run['stopped']) break;
                 try {
                     Bootstrap::initStoreContext('/', '', (string)$storeCode);
                     if (!StoreContext::current()->allows('shipping')) continue;
-                    foreach (self::pollStore() as $key => $count) $totals[$key] += $count;
+                    foreach (self::pollStore(null, self::BATCH, $run) as $key => $count) {
+                        if ($key !== 'stopped') $totals[$key] += $count;
+                    }
+                } catch (JobLeaseLost $e) {
+                    throw $e; // another worker owns the job now: this run ends
                 } catch (Throwable $e) {
                     Logger::exception('packeta.tracking_store_failed', $e, ['store' => (string)$storeCode]);
                 }
@@ -69,17 +83,26 @@ final class PacketaTracking
         } finally {
             StoreContext::activate($previous);
         }
+        $totals['stopped'] = $run['stopped'];
         return $totals;
     }
 
     /**
-     * Poll the current store's shipped Packeta parcels that are not final (label created … ready for pick-up), the least
-     * recently checked first. Each checked label is touched (updated_at), so a long list is worked through over the runs.
-     * @return array{polled: int, updated: int, flagged: int}
+     * Poll the current store's shipped Packeta parcels that are not final (label created … ready for pick-up, and a
+     * parcel coming back), the least recently checked first. Each checked label is touched (updated_at), so a long list
+     * is worked through over the runs.
+     * R68 (review round 27, low): a run stops after FAILURE_LIMIT consecutive failed calls (Packeta unreachable, a wrong
+     * password: every other parcel would wait its 20 s timeout too) or once its time budget is spent, and renews the
+     * job's lease between calls (JobQueue::heartbeat(); was: 100 × 20 s per store against a 300 s lease). Code 9 "posted
+     * back" is not final: the parcel is polled until 7 delivered, 10 returned or 11 cancelled, each flagged status (and a
+     * parcel turning back, isReturning) reported once.
+     * @param array{deadline: ?float, failures: int, stopped: bool}|null $run shared by the stores of one job run
+     * @return array{polled: int, updated: int, flagged: int, stopped: bool}
      */
-    public static function pollStore(?ShippingAdapter $adapter = null, int $limit = self::BATCH): array
+    public static function pollStore(?ShippingAdapter $adapter = null, int $limit = self::BATCH, ?array &$run = null): array
     {
-        $counts = ['polled' => 0, 'updated' => 0, 'flagged' => 0];
+        $run ??= ['deadline' => null, 'failures' => 0, 'stopped' => false];
+        $counts = ['polled' => 0, 'updated' => 0, 'flagged' => 0, 'stopped' => false];
         $adapter ??= Adapters::provider('shipping', 'packeta');
         if (!$adapter instanceof ShippingAdapter) return $counts;
         $db = Db::get();
@@ -89,37 +112,66 @@ final class PacketaTracking
         $shipped = Db::hasColumn('shipping_labels', 'shipment_id')
             ? "(s.status = 'shipped' OR (l.shipment_id IS NULL AND o.status = 'shipped'))" : "o.status = 'shipped'";
         $join = Db::hasColumn('shipping_labels', 'shipment_id') ? ' LEFT JOIN shipments s ON s.id = l.shipment_id AND s.store_id = l.store_id' : '';
+        $codes = Db::hasColumn('shipping_labels', 'carrier_status_code');
+        // A parcel coming back ("failed" before its final code) is still asked about.
+        $state = $codes ? "(l.status IN ({$open}) OR (l.status = 'failed' AND (l.carrier_status_code IS NULL OR l.carrier_status_code NOT IN (" . implode(',', self::FINAL_CODES) . '))))'
+            : "l.status IN ({$open})";
         // Pick-up point and home-delivery packets alike: both are tracked by packetStatus.
-        $stmt = $db->prepare("SELECT l.id, l.order_id, l.awb, l.status, l.carrier FROM shipping_labels l
+        $stmt = $db->prepare("SELECT l.id, l.order_id, l.awb, l.status, l.carrier" . ($codes ? ', l.carrier_status_code, l.carrier_returning' : '') . " FROM shipping_labels l
             JOIN orders o ON o.id = l.order_id AND o.store_id = l.store_id{$join}
-            WHERE l.store_id = ? AND l.carrier IN ('packeta', 'packeta_home') AND l.status IN ({$open}) AND {$shipped}
+            WHERE l.store_id = ? AND l.carrier IN ('packeta', 'packeta_home') AND {$state} AND {$shipped}
             ORDER BY l.updated_at, l.id LIMIT " . max(1, min(1000, $limit)));
         $stmt->execute([$store, ...self::OPEN_STATUSES]);
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $label) {
+            if ($run['deadline'] !== null && microtime(true) >= $run['deadline']) {
+                Logger::info('packeta.tracking_budget_spent', ['store' => $store, 'polled' => $counts['polled']]);
+                $run['stopped'] = true;
+                break;
+            }
+            JobQueue::heartbeat();
             $counts['polled']++;
             $db->prepare('UPDATE shipping_labels SET updated_at = ' . Db::now() . ' WHERE id = ?')->execute([(int)$label['id']]);
             try {
                 $tracking = $adapter->trackShipment((string)$label['awb']);
+                $run['failures'] = 0;
             } catch (Throwable $e) {
                 Logger::warning('packeta.tracking_failed', ['label_id' => (int)$label['id'], 'fault' => $e instanceof PacketaApiException ? $e->fault : get_class($e)]);
+                if (++$run['failures'] >= self::FAILURE_LIMIT) {
+                    IncidentMonitor::report('shipping.packeta_tracking_unavailable', 'shipping', 'warning', ['count' => $run['failures']]);
+                    $run['stopped'] = true;
+                    break;
+                }
                 continue;
             }
             $code = (int)($tracking['status_code'] ?? 0);
-            $status = PacketaShipping::trackingStatus($code);
-            if ($status === null || $status === (string)$label['status']) continue;
-            $event = $code . "\0" . (string)($tracking['events'][0]['timestamp'] ?? '');
-            $result = ShippingService::applyPolledTracking((string)$label['carrier'], (string)$label['awb'], $status, $event);
-            if (empty($result['handled'])) continue;
-            $counts['updated']++;
-            AuditLog::log('shipping_label', (int)$label['id'], (string)$label['status'], $status . ' (Packeta ' . $code . ')', 'Packeta tracking');
-            if (isset(self::FLAGGED[$code])) {
-                $counts['flagged']++;
-                IncidentMonitor::report('shipping.packeta_parcel_' . self::FLAGGED[$code], 'shipping', 'warning', [
-                    'order_id' => (int)$label['order_id'], 'awb' => (string)$label['awb'], 'status_code' => $code,
-                    'status_text' => (string)($tracking['status_text'] ?? ''),
-                ]);
+            $returning = !empty($tracking['returning']);
+            $previousCode = $codes && $label['carrier_status_code'] !== null ? (int)$label['carrier_status_code'] : null;
+            $wasReturning = $codes && (int)$label['carrier_returning'] === 1;
+            if ($codes && ($code !== $previousCode || $returning !== $wasReturning)) {
+                $db->prepare('UPDATE shipping_labels SET carrier_status_code = ?, carrier_returning = ? WHERE id = ?')->execute([$code, $returning ? 1 : 0, (int)$label['id']]);
             }
+            $status = PacketaShipping::trackingStatus($code);
+            $handled = false;
+            if ($status !== null && $status !== (string)$label['status']) {
+                $event = $code . "\0" . (string)($tracking['events'][0]['timestamp'] ?? '');
+                $result = ShippingService::applyPolledTracking((string)$label['carrier'], (string)$label['awb'], $status, $event);
+                $handled = !empty($result['handled']);
+                if ($handled) {
+                    $counts['updated']++;
+                    AuditLog::log('shipping_label', (int)$label['id'], (string)$label['status'], $status . ' (Packeta ' . $code . ')', 'Packeta tracking');
+                }
+            }
+            // Without the stored code (before migration 20261202090000) a flagged status is reported when the label changes.
+            if (!$codes && !$handled) continue;
+            $flag = self::FLAGGED[$code] ?? ($returning ? 'returning' : null);
+            if ($flag === null || $code === $previousCode || ($flag === 'returning' && $wasReturning)) continue;
+            $counts['flagged']++;
+            IncidentMonitor::report('shipping.packeta_parcel_' . $flag, 'shipping', 'warning', [
+                'order_id' => (int)$label['order_id'], 'awb' => (string)$label['awb'], 'status_code' => $code,
+                'status_text' => (string)($tracking['status_text'] ?? ''),
+            ]);
         }
+        $counts['stopped'] = $run['stopped'];
         return $counts;
     }
 }

@@ -794,6 +794,9 @@ class CheckoutService {
             'pickup_search_capable' => $selected !== null && $capable($selected), 'pickup_search' => $search, 'pickup_search_label' => I18n::t('pickup_point_search'),
             'pickup_point_none' => I18n::t($options['required'] ? 'pickup_point_choose' : 'pickup_point_address'),
             'pickup_unavailable' => $options['required'] && !$options['points'] && !$options['widget'] ? I18n::t('pickup_point_unavailable') : '',
+            // R68 (review round 27, low): the map widget without a stored point list cannot work without JavaScript: say so
+            // (<noscript>) instead of a form that can never be sent.
+            'pickup_widget_nojs' => $options['required'] && !$options['points'] && $options['widget'] ? I18n::t('pickup_point_widget_nojs') : '',
         ];
     }
 

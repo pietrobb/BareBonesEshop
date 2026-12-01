@@ -203,6 +203,7 @@
   // methods it serves. Its library loads on the first click only; when it cannot load, the list (if any) stays usable.
   let packetaLibrary = null;
   let packetaFailed = false;
+  let packetaGroup = '';
   function loadPacketaLibrary(src) {
     if (window.Packeta && window.Packeta.Widget) return Promise.resolve();
     if (!packetaLibrary) {
@@ -275,6 +276,9 @@
         pointInput.value = String(point.id);
         labelInput.value = label;
         show(label, false);
+        // A Z-BOX may refuse cash on delivery: the payment methods follow the chosen point (checked again on submit).
+        packetaGroup = point.group === 'zbox' ? 'zbox' : '';
+        refreshCheckoutPayments();
       }, options);
     });
     document.addEventListener('change', (event) => {
@@ -307,6 +311,8 @@
       amount: String(checkoutGoods(subtotal) + shippingPrice), shipping: String(shippingPrice),
       shipping_method: selectedShipping, vat_id: checkoutVatId(), company: checkoutCompany(), billing_country: checkoutBillingCountry(), residence_country: checkoutResidence()
     };
+    const packetaBox = document.querySelector('[data-packeta-widget]');
+    if (packetaGroup && packetaBox && !packetaBox.hidden) params.pickup_group = packetaGroup;
     let result;
     try {
       result = await fetchCheckoutJson('payment_methods', params);

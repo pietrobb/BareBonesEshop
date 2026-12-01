@@ -89,6 +89,32 @@ final class PacketaApi
         return trim($number);
     }
 
+    /**
+     * R68 (review round 27, low): the documented method for a home-delivery packet's number in its carrier's system,
+     * packetCourierNumberV2 (docs: api-methods; the docs list only V2), which also names the carrier's own tracking number.
+     * Its answer is not checked live yet: <result> with courierNumber (and courierTrackingNumber) children, or a bare
+     * number like packetCourierNumber. Packeta's fault for the call (an account or carrier that does not know V2) falls
+     * back to packetCourierNumber, which was checked live on 2026-11-30; a transport or password failure does not.
+     * @return array{courier_number: string, tracking_number: string}
+     */
+    public function courierNumber(string $packetId): array
+    {
+        try {
+            $result = $this->call('packetCourierNumberV2', ['packetId' => self::packetId($packetId)]);
+            $number = is_array($result) ? ($result['courierNumber'] ?? $result['number'] ?? null) : $result;
+            $tracking = is_array($result) ? ($result['courierTrackingNumber'] ?? $result['carrierTrackingNumber'] ?? $result['trackingNumber'] ?? '') : '';
+            if (!is_string($number) || !preg_match('/^[A-Za-z0-9\-]{1,64}$/', trim($number))) {
+                throw new PacketaApiException('InvalidResponse', 'Packeta packetCourierNumberV2 answer has no courier number');
+            }
+            $tracking = is_string($tracking) && preg_match('/^[A-Za-z0-9\-]{1,64}$/', trim($tracking)) ? trim($tracking) : '';
+            return ['courier_number' => trim($number), 'tracking_number' => $tracking];
+        } catch (PacketaApiException $e) {
+            if (in_array($e->fault, ['Transport', 'Configuration', 'IncorrectApiPasswordFault', 'PacketIdFault'], true)) throw $e;
+            Logger::info('packeta.courier_number_v2_fallback', ['fault' => $e->fault]);
+        }
+        return ['courier_number' => $this->packetCourierNumber($packetId), 'tracking_number' => ''];
+    }
+
     /** The carrier's own label of a home-delivery packet as PDF bytes (A6 only, docs: label-printing/carrier-label). */
     public function packetCourierLabelPdf(string $packetId, string $courierNumber): string
     {
