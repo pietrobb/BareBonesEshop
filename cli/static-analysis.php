@@ -255,7 +255,8 @@ $architectureBudgets = [
     // +12 lines R60: a fully refunded order keeps the money refunded outside it, and the credit note e-mail is offered for it.
     // +2 lines R61: "Refunded in full" names the amount it pays, and a return refunded by hand closes the payment.
     // +3 lines R62: no refund button before the invoice is issued, the refund by hand names its amount and admin.
-    /* R49: a received return names the money refunded outside it and what "Refunded" still pays after counting it */ 'src/Entrypoints/Admin/Orders.php' => ['lines' => 1037, 'functions' => 17, 'max_function_lines' => 332, 'coupling' => 26],
+    /* R49: a received return names the money refunded outside it and what "Refunded" still pays after counting it;
+       +1 line, +1 coupling (Withdrawal) R70 (review round 29, medium 6/7): the list marks a business purchase and a parcel gone wrong */ 'src/Entrypoints/Admin/Orders.php' => ['lines' => 1038, 'functions' => 17, 'max_function_lines' => 332, 'coupling' => 27],
     // R10 UX7: manual order form and the pending order's line editor; pricing and stock rules live in ManualOrder.
     // +4 lines, +3 function lines R31: the manual order form has the billing address fields.
     // +23 lines, +1 function R38: fields that are not UTF-8 are refused with 400 naming the field (was HTTP 500).

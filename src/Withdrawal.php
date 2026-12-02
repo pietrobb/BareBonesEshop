@@ -34,9 +34,12 @@ class Withdrawal {
         return $order;
     }
 
-    /** null when the consumer may still withdraw, else 'not_applicable' or 'period_over'. */
+    /** null when the consumer may still withdraw, else 'not_applicable', 'business' or 'period_over'. */
     public static function refusal(array $order, ?int $now = null): ?string {
         if (in_array((string)($order['status'] ?? ''), self::CLOSED_STATUSES, true)) return 'not_applicable';
+        // R70 (review round 29, medium 6): a business purchase has no consumer right of withdrawal. Was: the statement was
+        // taken and its confirmation promised the delivery refund.
+        if (self::businessPurchase($order)) return 'business';
         if (!self::withinPeriod($order, $now)) return 'period_over';
         if (self::openItems($order) !== []) return null;
         // R68 (review round 27, medium M7d): nothing left to withdraw from because the rest is digital content supplied with

@@ -175,9 +175,9 @@ try {
         'an empty {{#if}}' => str_replace($r11dLink, '{{#if withdrawal_url}}{{/if}}<a href="#">', $r11dDefault),
         'a block of another condition' => str_replace($r11dLink, '{{#if adr_name}}' . $r11dLink . '{{/if}}', $r11dDefault),
         'an element style rule' => str_replace('<body', '<head><style>p { display: none }</style></head><body', $r11dDefault),
-        'an entity-encoded inline style' => str_replace('<h3>Odstúpenie od zmluvy</h3>' . "\n" . '<p>', '<h3>Odstúpenie od zmluvy</h3>' . "\n" . '<p style="display&#58;none">', $r11dDefault),
-        'a 1px font' => str_replace('<h3>Odstúpenie od zmluvy</h3>' . "\n" . '<p>', '<h3>Odstúpenie od zmluvy</h3>' . "\n" . '<p style="font-size:1px">', $r11dDefault),
-        'a closed <details>' => str_replace('<h3>Odstúpenie od zmluvy</h3>' . "\n" . '<p>', '<details><summary>Viac</summary><p>', $r11dDefault),
+        'an entity-encoded inline style' => str_replace('{{else}}' . "\n" . '<p>', '{{else}}' . "\n" . '<p style="display&#58;none">', $r11dDefault),
+        'a 1px font' => str_replace('{{else}}' . "\n" . '<p>', '{{else}}' . "\n" . '<p style="font-size:1px">', $r11dDefault),
+        'a closed <details>' => str_replace('{{else}}' . "\n" . '<p>', '{{else}}' . "\n" . '<details><summary>Viac</summary><p>', $r11dDefault),
         'a title attribute' => str_replace('<a href="{{terms_url}}">{{terms_url}}</a>', '<span title="{{terms_url}}">tu</span>', $r11dDefault),
     ];
     foreach ($r11dBypasses as $r11dWhat => $r11dHtml) {

@@ -721,6 +721,28 @@ class ShippingService
         return ($label['status'] ?? '') === 'failed' ? 'failed' : null;
     }
 
+    /**
+     * R70 (review round 29, medium 7): labelCarrierState() of the parcels of $orderIds (current store), for the order
+     * list: order id => the state of its newest parcel gone wrong. Was: shown only on the order page.
+     * @param list<int> $orderIds
+     * @return array<int, string>
+     */
+    public static function ordersCarrierStates(array $orderIds): array
+    {
+        $orderIds = array_values(array_unique(array_map('intval', $orderIds)));
+        if ($orderIds === [] || !Db::tableExists('shipping_labels')) return [];
+        $codes = Db::hasColumn('shipping_labels', 'carrier_status_code') ? ', carrier_status_code, carrier_returning' : '';
+        $stmt = Db::get()->prepare("SELECT order_id, status{$codes} FROM shipping_labels WHERE store_id = ? AND order_id IN ("
+            . implode(',', array_fill(0, count($orderIds), '?')) . ") AND (status = 'failed'" . ($codes !== '' ? ' OR carrier_returning = 1' : '') . ') ORDER BY id');
+        $stmt->execute([StoreContext::current()->id(), ...$orderIds]);
+        $states = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $label) {
+            $state = self::labelCarrierState($label);
+            if ($state !== null) $states[(int)$label['order_id']] = $state;
+        }
+        return $states;
+    }
+
     /** Retrieve carrier pickup points through the optional full lifecycle contract. */
     public static function pickupPoints(string $carrierId, string $country, string $postalCode = ''): array
     {

@@ -160,6 +160,7 @@ function pageOrders(): void {
     $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
     $stmt->execute();
     $orders = $stmt->fetchAll();
+    $parcelStates = ShippingService::ordersCarrierStates(array_column($orders, 'id')); // R70: a parcel gone wrong
     ?>
     <h1><?= esc(I18n::t('admin.title.orders')) ?> <span class="muted">(<?= $total ?>)</span></h1>
     <?php if (Security::adminCan('orders.edit')): ?><p><a class="btn btn-primary btn-sm" href="admin.php?p=order_new" data-order-new><?= esc(I18n::t('admin.title.order_new')) ?></a></p><?php endif; ?>
@@ -197,10 +198,10 @@ function pageOrders(): void {
             <tr>
                 <td><input type="checkbox" name="order_ids[]" value="<?= (int)$o['id'] ?>" aria-label="<?= esc(I18n::t('admin.orders.select') . ' ' . $o['order_number']) ?>"></td>
                 <td><a href="admin.php?p=order&id=<?= $o['id'] ?>"><?= esc($o['order_number']) ?></a></td>
-                <td><?= esc($o['customer_name']) ?></td>
+                <td><?= esc($o['customer_name']) ?><?php if (Withdrawal::businessPurchase($o)): ?><br><span class="badge" title="<?= esc(I18n::t('admin.order.business_hint')) ?>" data-order-list-business><?= esc(I18n::t('admin.order.business')) ?></span><?php endif; ?></td>
                 <td class="muted"><?= esc($o['customer_email']) ?></td>
                 <td><?= I18n::price((int)$o['total'], $o['currency']) ?></td>
-                <td><span class="badge badge-<?= esc($o['status']) ?>"><?= esc(OrderStatusLabels::order((string)$o['status'])) ?></span></td>
+                <td><span class="badge badge-<?= esc($o['status']) ?>"><?= esc(OrderStatusLabels::order((string)$o['status'])) ?></span><?php if (isset($parcelStates[(int)$o['id']])): ?><br><strong class="form-error" data-order-list-parcel="<?= esc($parcelStates[(int)$o['id']]) ?>"><?= esc(I18n::t('admin.shipment.label_state.' . $parcelStates[(int)$o['id']])) ?></strong><?php endif; ?></td>
                 <td><span class="badge badge-<?= esc($o['payment_status'] ?? 'pending') ?>"><?= esc(OrderStatusLabels::paymentOf($o)) ?></span><br><span class="muted" title="<?= esc((string)($o['payment_method'] ?? '')) ?>"><?= esc(PaymentService::adminLabel($o)) ?></span></td>
                 <td class="muted" title="<?= esc((string)($o['shipping_method'] ?? '')) ?>" data-order-list-shipping><?= esc(ConsumerNotice::shippingMethod(['locale' => ''] + $o)) ?></td>
                 <td class="muted"><?= esc(I18n::dateTime((string)$o['created_at'])) ?></td>
@@ -237,7 +238,7 @@ function pageOrder(): void {
     <div class="grid grid-2">
         <div class="card">
             <h3><?= esc(I18n::t('admin.th.customer')) ?></h3>
-            <p><strong><?= esc($order['customer_name']) ?></strong></p>
+            <p><strong><?= esc($order['customer_name']) ?></strong><?php if (Withdrawal::businessPurchase($order)): // R70 (review round 29, medium 6) ?> <span class="badge" data-order-business><?= esc(I18n::t('admin.order.business')) ?></span><br><span class="muted"><?= esc(I18n::t('admin.order.business_hint')) ?></span><?php endif; ?></p>
             <p><?= esc($order['customer_email']) ?></p>
             <p><?= esc($order['customer_phone']) ?></p>
             <?php if ($addr): ?>
