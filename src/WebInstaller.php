@@ -857,6 +857,11 @@ final class WebInstaller
                 if ($name !== "install.zone.{$code}") $rename->execute([$name, $scope, $code, $seededName]);
                 if ($description !== "install.zone.{$code}_desc") $describe->execute([$description, $scope, $code, $seededDescription]);
             }
+            // R70 (review round 29, low): so does the sample warehouse still named as seeded. Was: "Hlavný sklad" in a Czech shop.
+            $warehouse = I18n::tIn('install.warehouse.main', $locale);
+            if ($warehouse !== 'install.warehouse.main' && Db::tableExists('warehouses', $db)) {
+                $db->prepare("UPDATE warehouses SET name = ? WHERE code = 'main' AND name = 'Hlavný sklad'")->execute([$warehouse]);
+            }
             $db->commit();
         } catch (Throwable $e) {
             if ($db->inTransaction()) $db->rollBack();

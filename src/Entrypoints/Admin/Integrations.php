@@ -183,11 +183,17 @@ function handleIntegrationsPacketaRefresh(): void {
         } else {
             $failed = array_filter($result, static fn($value): bool => !is_int($value));
             setFlash($failed === [] ? 'ok' : 'err', I18n::format($failed === [] ? 'admin.integrations.packeta_done' : 'admin.integrations.packeta_some_failed',
-                ['result' => implode(', ', array_map(static fn($country, $value): string => $country . ': ' . $value, array_keys($result), $result))]));
+                ['result' => integrationsPacketaResult($result)]));
         }
     }
     header('Location: admin.php?p=integrations');
     exit;
+}
+
+/** R70 (review round 29, low): points per country and the home-delivery carriers, named in the admin's language (was: "carriers: 4"). */
+function integrationsPacketaResult(array $result): string {
+    return implode(', ', array_map(static fn($key, $value): string => ($key === 'carriers' ? I18n::t('admin.integrations.packeta_carriers') : $key) . ': ' . $value,
+        array_keys($result), $result));
 }
 
 /** R68 (review round 27, low L5): sends a test alert on every configured channel and says which delivered it. */
