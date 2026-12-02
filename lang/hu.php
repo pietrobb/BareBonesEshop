@@ -493,6 +493,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.backups.database' => 'Adatbázis',
     'admin.backups.files' => 'Fájlok',
     'admin.backups.download' => 'Letöltés',
+    'admin.backups.recovery' => 'A bolt zárva van (503): egy visszaállítás megszakadt, vagy félig lecserélt adatbázist vagy fájlokat hagyott hátra. Lent állítson vissza ismét egy mentést — ugyanazt, vagy a visszaállítás előtti mentést (pre-restore snapshot), hogy visszakapja az előtte lévő állapotot. Ha egy visszaállítás befejeződik, a bolt és az adminisztráció újra megnyílik. Addig a bolt és az adminisztráció többi oldala zárva marad.',
     'admin.backups.restore_hint' => 'Az élő adatbázist (a fájlok opcióval a bolt fájljait is) a mentés váltja fel: az azóta leadott rendelések és változások elvesznek. Közben a bolt zárva van (503), és előbb mentés készül a jelenlegi adatbázisról. Egy régebbi mentés erre a verzióra migrálódik. Utána lehet, hogy újra be kell jelentkeznie. Parancssorból: php cli/restore.php. A mentett SMTP-jelszó, az API-kulcsok (riasztások, Packeta) és az adminok kétlépcsős kulcsai a config.php admin_identity_key kulcsával vannak titkosítva: új szerveren írja be annak config.php-jába a régi szerver kulcsát, különben nem fejthetők vissza (kétlépcsős belépésű admin nem tud belépni).',
     'admin.backups.limited' => 'Túl sok próbálkozás, próbálja újra egy óra múlva.',
     'admin.backups.created' => 'A mentés elkészült: {path}',

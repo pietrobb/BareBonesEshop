@@ -583,6 +583,47 @@ final class MaintenanceMode
         self::unclaim($root);
     }
 
+    /** @var list<array{reason: string, restore_scope?: string}> the failures of the window this admin request may recover (gate()) */
+    private static array $recovery = [];
+
+    /**
+     * R70 (capability review run 770): whether the window is one only restores left failed (each failure has restore_scope)
+     * and no step holds it now. A restore run again completes it, and Admin → Backups runs one: an admin restore that was
+     * killed or left half-done closed admin.php too (503), and the merchant without a command line could not finish it.
+     */
+    public static function restoreRecovery(string $root): bool
+    {
+        $failures = self::failures(self::marker($root));
+        if ($failures === [] || self::heldElsewhere($root)) return false;
+        foreach ($failures as $failure) {
+            if (!isset($failure['restore_scope'])) return false;
+        }
+        return true;
+    }
+
+    /**
+     * The web gate (src/autoload.php): 503 during maintenance. The admin entrypoint ($admin) passes a window restoreRecovery()
+     * allows; it then serves only the sign-in and Admin → Backups with its restore (recovery()).
+     */
+    public static function gate(string $root, bool $admin): void
+    {
+        if (!self::active($root)) return;
+        if ($admin && self::restoreRecovery($root)) {
+            self::$recovery = self::failures(self::marker($root));
+            return;
+        }
+        self::respond();
+    }
+
+    /**
+     * The failures of the restore window this admin request recovers (gate()); [] when it is not one.
+     * @return list<array{reason: string, restore_scope?: string}>
+     */
+    public static function recovery(): array
+    {
+        return self::$recovery;
+    }
+
     /** The answer to a web request during maintenance. */
     public static function respond(): never
     {

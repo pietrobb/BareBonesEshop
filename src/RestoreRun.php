@@ -9,8 +9,9 @@ declare(strict_types=1);
 final class RestoreRun
 {
     /**
-     * @param array{skip_snapshot?: bool, files?: bool, files_only?: bool, force?: bool, writers_stopped?: bool, migrate?: bool} $opts
-     *        migrate: apply the pending migrations of an older backup in the same window (the admin: no cli/migrate.php)
+     * @param array{skip_snapshot?: bool, files?: bool, files_only?: bool, force?: bool, writers_stopped?: bool, migrate?: bool, admin?: bool} $opts
+     *        migrate: apply the pending migrations of an older backup in the same window (the admin: no cli/migrate.php);
+     *        admin: run from Admin → Backups (a failed window names that action as well)
      * @param Closure(string): void $emit progress (stdout of the CLI; without a trailing newline)
      * @param Closure(string): void $warn warnings and errors (stderr of the CLI; with a trailing newline)
      * @return int the CLI's exit code: 0 done, 1 refused, 4 database restore failed, 5 files restore failed
@@ -47,6 +48,10 @@ final class RestoreRun
         // files it had half-written, without --i-stopped-writers a MySQL restore was refused.
         $restoreCommand = 'php cli/restore.php ' . escapeshellarg($remotePath) . ($filesOnly ? ' --files-only' : ($withFiles ? ' --files' : ''))
             . ($withFiles && $force ? ' --force' : '') . (!$filesOnly && $writersStopped ? ' --i-stopped-writers' : '');
+        // R70 (capability review run 770): a run from Admin → Backups names that too (the admin reaches it in this window).
+        if ((bool)($opts['admin'] ?? false)) {
+            $restoreCommand .= " (or, without a command line: Admin → Backups, restore {$remotePath}" . ($withFiles ? ' with its files' : '') . ')';
+        }
         // R24: a failed window that an interrupted or half-done restore left records what it was replacing (restore_scope: db,
         // files or both). A restore of any backup that replaces at least that completes it: it puts back the whole database
         // (and files), also from another backup or the pre-restore-snapshot. Less (the database after files) or another step's

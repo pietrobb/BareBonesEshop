@@ -495,6 +495,7 @@ return [
     'admin.backups.database' => 'Database',
     'admin.backups.files' => 'Files',
     'admin.backups.download' => 'Download',
+    'admin.backups.recovery' => 'The shop is closed (503): a restore was interrupted or left the database or files half-replaced. Restore a backup again below — the same one, or the pre-restore snapshot to go back to the state before it. Once a restore completes, the shop and the administration open again. Until then the storefront and the other administration pages stay closed.',
     'admin.backups.restore_hint' => 'The live database (with the files option also the shop\'s files) is replaced by the backup: orders and changes made since are lost. The shop is closed (503) meanwhile, and a backup of the current database is taken first. An older backup is migrated to this version. Afterwards you may have to sign in again. From the command line: php cli/restore.php. The saved SMTP password, API keys (alerts, Packeta) and admins\' two-factor secrets are encrypted with admin_identity_key from config.php: on a new server put the old server\'s key into its config.php, otherwise they cannot be decrypted (an admin with two-factor sign-in cannot sign in).',
     'admin.backups.limited' => 'Too many attempts, try again in an hour.',
     'admin.backups.created' => 'The backup is made: {path}',

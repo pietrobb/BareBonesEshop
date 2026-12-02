@@ -493,6 +493,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.backups.database' => 'Databáze',
     'admin.backups.files' => 'Soubory',
     'admin.backups.download' => 'Stáhnout',
+    'admin.backups.recovery' => 'Obchod je zavřený (503): obnova ze zálohy se přerušila nebo nechala databázi či soubory napůl nahrazené. Níže obnovte zálohu znovu — tutéž, nebo zálohu před obnovou (pre-restore snapshot) a vrátíte stav před ní. Jakmile se obnova dokončí, obchod i administrace se znovu otevřou. Do té doby zůstává obchod i ostatní stránky administrace zavřené.',
     'admin.backups.restore_hint' => 'Živá databáze (při volbě souborů i soubory obchodu) se nahradí zálohou: objednávky a změny od jejího vytvoření se ztratí. Během obnovy je obchod zavřený (503) a nejprve se zálohuje současná databáze. Starší záloha se převede na tuto verzi. Poté se možná budete muset znovu přihlásit. Z příkazové řádky: php cli/restore.php. Uložené heslo SMTP, klíče API (upozornění, Packeta) a dvoufázové klíče adminů jsou zašifrované klíčem admin_identity_key z config.php: na novém serveru do něj zapište klíč původního serveru, jinak je nelze dešifrovat (admin s dvoufázovým přihlášením se nepřihlásí).',
     'admin.backups.limited' => 'Příliš mnoho pokusů, zkuste to znovu za hodinu.',
     'admin.backups.created' => 'Záloha je vytvořena: {path}',

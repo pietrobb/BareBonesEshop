@@ -43,8 +43,14 @@ function pageBackups(): void {
     $refusal = BackupAdmin::unavailable();
     $points = BackupService::isEnabled() ? BackupAdmin::restorePoints() : [];
     $csrf = '<input type="hidden" name="csrf_token" value="' . Security::csrfToken() . '">';
-    ?>
+    // R70 (capability review run 770): a restore was killed or left half-done; only running a restore again is offered.
+    $recovery = MaintenanceMode::recovery();
+    if ($recovery !== []): ?>
+    <div class="flash flash-err" role="alert" data-backups-recovery><p><?= $t('recovery') ?></p>
+        <?php foreach ($recovery as $failure): ?><p><code><?= esc($failure['reason']) ?></code></p><?php endforeach; ?></div>
+    <?php else: ?>
     <p class="muted"><?= $t('intro') ?></p>
+    <?php endif; if ($recovery === []): ?>
     <div class="card" data-backups="create">
         <h3><?= $t('create') ?></h3>
         <?php if ($refusal !== null): ?><div class="flash flash-err" role="alert" data-backups-unavailable><?= esc($refusal) ?></div>
@@ -52,6 +58,7 @@ function pageBackups(): void {
             <p class="muted"><?= $t('create_hint') ?></p><?= integrationsPasswordField() ?>
             <button class="btn btn-primary" type="submit"><?= $t('create_run') ?></button></form><?php endif; ?>
     </div>
+    <?php endif; ?>
     <div class="card" data-backups="list">
         <h3><?= $t('list') ?></h3>
         <?php if ($points === []): ?><p class="muted" data-backups-none><?= $t('none') ?></p>
@@ -63,7 +70,7 @@ function pageBackups(): void {
             <td><label for="backup-<?= $i ?>"><?= esc(I18n::dateTime(gmdate('Y-m-d H:i:s', $point['time']))) ?></label></td><td><?= esc(adminCodeLabel('admin.backups.label_', $point['label'])) ?></td>
             <td><?= esc(backupsSize($point['size'])) ?></td><td><?= $point['files'] !== '' ? esc(backupsSize($point['files_size'])) : '—' ?></td></tr>
         <?php endforeach; ?></table></div>
-        <?= integrationsPasswordField() ?><button class="btn" type="submit"><?= $t('download') ?></button>
+        <?= integrationsPasswordField() ?><?php if ($recovery === []): ?><button class="btn" type="submit"><?= $t('download') ?></button><?php endif; ?>
         <fieldset class="card" data-backups="restore"><legend><?= $t('restore') ?></legend>
             <p class="muted"><?= $t('restore_hint') ?></p>
             <label><input type="checkbox" name="files" value="1" checked> <?= $t('restore_files') ?></label><br>
@@ -71,6 +78,7 @@ function pageBackups(): void {
             <button class="btn btn-danger" type="submit" formaction="admin.php?p=backups&amp;action=restore"><?= $t('restore_run') ?></button>
         </fieldset></form><?php endif; ?>
     </div>
+    <?php if ($recovery !== []) return; ?>
     <div class="card" data-backups="upload">
         <h3><?= $t('upload') ?></h3>
         <form method="post" action="admin.php?p=backups&amp;action=upload" enctype="multipart/form-data"><?= $csrf ?>

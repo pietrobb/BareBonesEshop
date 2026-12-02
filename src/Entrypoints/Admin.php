@@ -1,7 +1,8 @@
 <?php
 /** BareBones Shop admin panel: session/MFA auth (Security::adminAuth), permission map, POST dispatch and page layout. */
+if (!defined('BBE_ADMIN_ENTRY')) define('BBE_ADMIN_ENTRY', true); // R70: the gate may let a restore's failed window through (below)
 require_once dirname(__DIR__, 2) . '/src/autoload.php';
-WebWorker::afterResponse();
+if (MaintenanceMode::recovery() === []) WebWorker::afterResponse();
 
 // Shared helpers, POST dispatch and store scope load on every request; page modules load per route below.
 require_once __DIR__ . '/Admin/Shared.php';
@@ -10,6 +11,13 @@ require_once __DIR__ . '/Admin/Request.php';
 require_once __DIR__ . '/Admin/StoreScope.php';
 // Auth
 Security::adminAuth();
+// R70 (capability review run 770): a window a killed or half-done restore left serves the signed-in admin Admin → Backups
+// and its restore only (sign-in and sign-out above; admin.php itself leads there); every other page and action stays closed (503).
+if (MaintenanceMode::recovery() !== []) {
+    $recoveryPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
+    if (!$recoveryPost && !isset($_GET['p'])) { header('Location: admin.php?p=backups'); exit; }
+    if (($_GET['p'] ?? null) !== 'backups' || ($recoveryPost ? ($_GET['action'] ?? null) !== 'restore' : isset($_GET['action']))) MaintenanceMode::respond();
+}
 
 // Security headers — admin inherits the nonce-based CSP from Security::headers()
 // (script-src 'self' 'nonce-…'); all admin inline <script> carry the request

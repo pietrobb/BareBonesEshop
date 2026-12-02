@@ -493,6 +493,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.backups.database' => 'Baza danych',
     'admin.backups.files' => 'Pliki',
     'admin.backups.download' => 'Pobierz',
+    'admin.backups.recovery' => 'Sklep jest zamknięty (503): przywracanie kopii zostało przerwane lub zostawiło bazę danych albo pliki częściowo zastąpione. Poniżej przywróć kopię ponownie — tę samą albo kopię sprzed przywracania (pre-restore snapshot), aby wrócić do stanu sprzed niego. Gdy przywracanie się zakończy, sklep i panel administracyjny znów się otworzą. Do tego czasu sklep i pozostałe strony panelu pozostają zamknięte.',
     'admin.backups.restore_hint' => 'Bieżąca baza danych (z opcją plików także pliki sklepu) zostanie zastąpiona kopią: zamówienia i zmiany od jej utworzenia zostaną utracone. W tym czasie sklep jest zamknięty (503), a najpierw powstaje kopia obecnej bazy. Starsza kopia zostanie zmigrowana do tej wersji. Potem może być konieczne ponowne zalogowanie. Z wiersza poleceń: php cli/restore.php. Zapisane hasło SMTP, klucze API (alerty, Packeta) i klucze dwuskładnikowe adminów są zaszyfrowane kluczem admin_identity_key z config.php: na nowym serwerze wpisz do niego klucz starego serwera, inaczej nie da się ich odszyfrować (admin z logowaniem dwuskładnikowym się nie zaloguje).',
     'admin.backups.limited' => 'Zbyt wiele prób, spróbuj ponownie za godzinę.',
     'admin.backups.created' => 'Kopia zapasowa została utworzona: {path}',

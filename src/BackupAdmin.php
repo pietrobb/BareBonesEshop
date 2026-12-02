@@ -173,7 +173,7 @@ final class BackupAdmin
         // The maintenance window keeps out web traffic and the worker, which a MySQL restore needs stopped.
         self::releaseSession();
         try {
-            $code = RestoreRun::run(self::root(), $remotePath, ['files' => $withFiles, 'writers_stopped' => true, 'migrate' => true], $collect, $collect);
+            $code = RestoreRun::run(self::root(), $remotePath, self::restoreOptions($withFiles), $collect, $collect);
         } finally {
             self::resumeSession();
         }
@@ -185,6 +185,12 @@ final class BackupAdmin
         }
         BackupService::log("ADMIN RESTORE path={$remotePath} files=" . ($withFiles ? 'yes' : 'no') . " exit={$code} by={$actor}");
         return ['code' => $code, 'lines' => $lines];
+    }
+
+    /** RestoreRun's options of an admin restore (tests: the same run, killed half-way). */
+    private static function restoreOptions(bool $withFiles): array
+    {
+        return ['files' => $withFiles, 'writers_stopped' => true, 'migrate' => true, 'admin' => true];
     }
 
     /** Stores the backup of the uploaded bundle $tarPath (BackupBundle::import()); returns its storage path. */
