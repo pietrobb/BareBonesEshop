@@ -261,26 +261,33 @@ class MailService {
      * Expand {{#each}} / {{#if}}…{{else}}…{{/if}} (nestable) / {{var}}. Every placeholder
      * is replaced in one pass over the template, so a value that itself contains "{{other}}"
      * (a customer name, an item name) is output literally, never expanded.
+     * R70 (review round 29, low): a pass PCRE gives up on (backtrack or JIT limit) throws a RuntimeException, so the
+     * mail job fails and is retried. Was: the {{#if}} pass stopped and the {{var}} pass blanked its tags, so both
+     * branches went out; a failed pass cast to '' sent an empty message.
      */
     public static function renderString(string $tpl, array $vars, bool $html = true): string {
         $value = static fn($v): string => $html ? htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8') : (string)$v;
+        $checked = static function (?string $result): string {
+            if ($result === null) throw new RuntimeException('E-mail template could not be rendered: ' . preg_last_error_msg());
+            return $result;
+        };
         // Per-call seal marker: a value (e.g. a guest's name) cannot forge a sealed row value it cannot predict.
         $seal = "\x00" . bin2hex(random_bytes(16));
         // {{#each key}}...{{/each}}
-        $tpl = (string)preg_replace_callback('/\{\{#each\s+(\w+)\}\}(.*?)\{\{\/each\}\}/s', function ($m) use ($vars, $value, $seal) {
+        $tpl = $checked(preg_replace_callback('/\{\{#each\s+(\w+)\}\}(.*?)\{\{\/each\}\}/s', function ($m) use ($vars, $value, $seal, $checked) {
             $items = $vars[$m[1]] ?? [];
             if (!is_array($items)) return '';
             $out = '';
             foreach ($items as $item) {
                 $values = is_array($item) ? $item : ['this' => $item];
                 // Row placeholders without a value stay for the outer pass ({{currency}} inside a row).
-                $out .= (string)preg_replace_callback('/\{\{([A-Za-z0-9_.-]+)\}\}/', static function (array $r) use ($values, $value, $seal): string {
+                $out .= $checked(preg_replace_callback('/\{\{([A-Za-z0-9_.-]+)\}\}/', static function (array $r) use ($values, $value, $seal): string {
                     if (!array_key_exists($r[1], $values)) return $r[0];
                     return is_scalar($values[$r[1]]) ? $seal . base64_encode($value($values[$r[1]])) . "\x01" : '';
-                }, $m[2]);
+                }, $m[2]));
             }
             return $out;
-        }, $tpl);
+        }, $tpl));
 
         // {{#if key}}...{{else}}...{{/if}}, innermost block first so a nested block pairs with its own {{/if}} (R69: the
         // R68 templates use {{else}}, the order confirmation nests {{#if bank_account}} in {{#if bank_transfer}}).
@@ -290,17 +297,16 @@ class MailService {
                 $branches = explode('{{else}}', $m[2], 2);
                 return !empty($vars[$m[1]]) ? $branches[0] : ($branches[1] ?? '');
             }, $tpl, -1, $count);
-            if ($expanded === null) break;
-            $tpl = $expanded;
+            $tpl = $checked($expanded);
         } while ($count > 0);
 
         // {{var}} — one pass over the template: values are never rescanned, unknown or non-scalar
         // placeholders become empty. Row values from {{#each}} were sealed above and are unsealed last.
-        $tpl = (string)preg_replace_callback('/\{\{([^}]+)\}\}/', static function (array $m) use ($vars, $value): string {
+        $tpl = $checked(preg_replace_callback('/\{\{([^}]+)\}\}/', static function (array $m) use ($vars, $value): string {
             $v = $vars[$m[1]] ?? null;
             return is_scalar($v) ? $value($v) : '';
-        }, $tpl);
-        return (string)preg_replace_callback('/' . preg_quote($seal, '/') . '([A-Za-z0-9+\/=]*)\x01/', static fn(array $m): string => (string)base64_decode($m[1]), $tpl);
+        }, $tpl));
+        return $checked(preg_replace_callback('/' . preg_quote($seal, '/') . '([A-Za-z0-9+\/=]*)\x01/', static fn(array $m): string => (string)base64_decode($m[1]), $tpl));
     }
 
     /**
