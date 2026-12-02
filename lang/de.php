@@ -2074,6 +2074,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'account.refund_iban_hint' => 'Wir überweisen das Geld für die zurückgesandte Ware auf dieses Konto, sobald sie bei uns eingetroffen ist.',
     'account.return_iban_required' => 'Geben Sie die IBAN des Kontos für die Erstattung an',
     'account.return_iban_invalid' => 'Die IBAN ist ungültig — bitte prüfen Sie sie',
+    'account.return_iban_converted' => 'Die Kontonummer {account} entspricht der IBAN {iban}. Prüfen Sie Land und Bank, bestätigen Sie die IBAN und senden Sie erneut.',
     'account.addresses'           => 'Adressen',
     'account.profile'             => 'Profil',
     'account.change_password'     => 'Passwort ändern',

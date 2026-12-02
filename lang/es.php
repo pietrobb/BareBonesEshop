@@ -2195,6 +2195,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'account.refund_iban_hint' => 'Transferiremos el dinero de los productos devueltos a esta cuenta cuando los recibamos.',
     'account.return_iban_required' => 'Indique el IBAN de la cuenta para el reembolso',
     'account.return_iban_invalid' => 'El IBAN no es válido; revíselo, por favor',
+    'account.return_iban_converted' => 'El número de cuenta {account} es el IBAN {iban}. Compruebe el país y el banco, confirme el IBAN y envíe de nuevo.',
     'account.email' => 'Correo electrónico',
     'account.phone' => 'Teléfono',
     'account.default' => 'predeterminada',

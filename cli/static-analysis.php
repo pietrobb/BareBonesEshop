@@ -342,7 +342,7 @@ $architectureBudgets = [
     // +1 coupling: Str::normalizeEmail is the one e-mail normalisation shared with Customers and Pricing.
     // +2 coupling: DigitalDelivery issues the downloads page's links; StoreContext limits the profile languages to the store's.
     // +8 lines, +1 coupling R10 UX3: the order detail's "Pay" button starts a payment for the unpaid order (PaymentLink).
-    /* R14 #1: the verification link verifies only with the account's sign-in (+6); R17: registering a taken address reads like a new account (+7); R18: no sign-in before the e-mail is verified, even timing (+10, +1 coupling); R54: a verification mail only logged says so (+1); R64: StorefrontCrashGuard (+1); R65: the return form's IBAN (+1) */ 'src/Entrypoints/Storefront/Account.php' => ['lines' => 484, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 18],
+    /* R14 #1: the verification link verifies only with the account's sign-in (+6); R17: registering a taken address reads like a new account (+7); R18: no sign-in before the e-mail is verified, even timing (+10, +1 coupling); R54: a verification mail only logged says so (+1); R64: StorefrontCrashGuard (+1); R65: the return form's IBAN (+1); R70 (M3): a domestic account shown as its IBAN to confirm (+3, +1 coupling) */ 'src/Entrypoints/Storefront/Account.php' => ['lines' => 487, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 19],
     // +2 lines: round-4 merge (canonical category links + trailing-slash/past-last-page 404).
     'src/Entrypoints/Storefront/CatalogPages.php' => ['lines' => 137, 'functions' => 10, 'max_function_lines' => 60, /* category page: bounded spec/subcat filter parsing; +1 coupling R8: legal pages render through ConsumerNotice, shared with the confirmation attachment */ 'coupling' => 9],
     // +2 functions: pending-payment page and the gateway cancel page (P0 2026-10-13 checkout redirect).
@@ -369,8 +369,8 @@ $architectureBudgets = [
     'src/Entrypoints/Storefront/GuestPages.php' => ['lines' => 138, 'functions' => 7, 'max_function_lines' => 32, 'coupling' => 10],
     'src/Entrypoints/Storefront/ProductStatusPages.php' => ['lines' => 20, 'functions' => 1, 'max_function_lines' => 18, 'coupling' => 3],
     // R8 withdrawal function: identify → review → confirm; the rules live in Withdrawal.
-    /* R66: the refund IBAN of an offline-paid order; R68 (M7b): a missing required IBAN, the hint (+3) */ 'src/Entrypoints/Storefront/WithdrawalPages.php' => ['lines' => 74, 'functions' => 1, 'max_function_lines' => 72, 'coupling' => 5],
-    /* R68 (M7b + L6): the e-mailed link to give or confirm the refund's IBAN; R69: the IBAN on file retyped in full (+1) */ 'src/Entrypoints/Storefront/RefundAccountPages.php' => ['lines' => 46, 'functions' => 1, 'max_function_lines' => 39, 'coupling' => 4],
+    /* R66: the refund IBAN of an offline-paid order; R68 (M7b): a missing required IBAN, the hint (+3); R70 (M3): a domestic account shown as its IBAN to confirm (+5, +1 coupling) */ 'src/Entrypoints/Storefront/WithdrawalPages.php' => ['lines' => 79, 'functions' => 1, 'max_function_lines' => 77, 'coupling' => 6],
+    /* R68 (M7b + L6): the e-mailed link to give or confirm the refund's IBAN; R69: the IBAN on file retyped in full (+1); R70 (M3): a domestic account shown as its IBAN to confirm (+5) */ 'src/Entrypoints/Storefront/RefundAccountPages.php' => ['lines' => 51, 'functions' => 1, 'max_function_lines' => 43, 'coupling' => 4],
     // R8 complaint form: identify → line, defect, remedy; the rules live in Complaints (order lookup shared with Withdrawal).
     'src/Entrypoints/Storefront/ComplaintPages.php' => ['lines' => 66, 'functions' => 1, 'max_function_lines' => 64, 'coupling' => 8],
 ];

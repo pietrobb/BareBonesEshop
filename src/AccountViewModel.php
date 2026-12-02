@@ -333,6 +333,8 @@ final class AccountViewModel
                     'return_window_closed' => I18n::t('account.return_window_closed'),
                     'iban_required' => I18n::t('account.return_iban_required'),
                     'iban_invalid' => I18n::t('account.return_iban_invalid'),
+                    // R70 (review round 29, medium 3): the IBAN of the domestic account number typed, for the customer to check.
+                    'iban_converted' => (string)($_SESSION['account_iban_check'] ?? I18n::t('account.return_iban_invalid')),
                     default => I18n::t('account.return_error') . ': ' . $message,
                 },
             ],

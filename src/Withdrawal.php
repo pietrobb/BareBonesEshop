@@ -403,7 +403,7 @@ class Withdrawal {
         $iban = '';
         if (self::asksIban($order)) {
             // R69 (review round 28, low): a Czech or Slovak account in its domestic form too (ManualRefundPayout::ibanFromInput()).
-            $iban = ManualRefundPayout::ibanFromInput((string)$refundIban, ManualRefundPayout::orderCountry($order));
+            $iban = ManualRefundPayout::ibanFromInput((string)$refundIban);
             if ($iban !== '' && !BankTransferInstructions::validIban($iban)) return ['ok' => false, 'error' => 'iban_invalid', 'id' => 0, 'received_at' => '', 'confirmation' => '', 'rma_id' => 0];
         }
         $db = Db::get();

@@ -2074,6 +2074,7 @@ return [
     'account.refund_iban_hint' => 'We send the money for the returned goods to this account once they arrive.',
     'account.return_iban_required' => 'Enter the IBAN of the account for the refund',
     'account.return_iban_invalid' => 'The IBAN is not valid — please check it',
+    'account.return_iban_converted' => 'The account number {account} is the IBAN {iban}. Check its country and bank, confirm the IBAN and send again.',
     'account.addresses'           => 'Addresses',
     'account.profile'             => 'Profile',
     'account.change_password'     => 'Change password',

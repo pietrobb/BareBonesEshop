@@ -2074,6 +2074,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'account.refund_iban_hint' => 'Peníze za vrácené zboží pošleme na tento účet, jakmile k nám zboží dorazí.',
     'account.return_iban_required' => 'Zadejte IBAN účtu, na který vám vrátíme peníze',
     'account.return_iban_invalid' => 'IBAN není platný — zkontrolujte ho, prosím',
+    'account.return_iban_converted' => 'Číslo účtu {account} je IBAN {iban}. Zkontrolujte zemi a banku, potvrďte IBAN a odešlete znovu.',
     'account.addresses'           => 'Adresy',
     'account.profile'             => 'Profil',
     'account.change_password'     => 'Změnit heslo',

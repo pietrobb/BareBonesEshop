@@ -2083,6 +2083,7 @@ return [
     'account.refund_iban_hint' => 'Peniaze za vrátený tovar pošleme na tento účet, keď k nám tovar dorazí.',
     'account.return_iban_required' => 'Zadajte IBAN účtu, na ktorý vám vrátime peniaze',
     'account.return_iban_invalid' => 'IBAN nie je platný — skontrolujte ho, prosím',
+    'account.return_iban_converted' => 'Číslo účtu {account} je IBAN {iban}. Skontrolujte krajinu a banku, potvrďte IBAN a odošlite znova.',
     'account.addresses'           => 'Adresy',
     'account.profile'             => 'Profil',
     'account.change_password'     => 'Zmeniť heslo',

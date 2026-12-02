@@ -364,7 +364,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
         // R65 (review round 25, medium 8): the IBAN the form asks for an order paid back by hand (absent: an older theme copy).
-        [$ok, $rmaId, $err] = Rma::create($orderId, $cid, $reason, $items, isset($_POST['refund_iban']) ? Security::str($_POST['refund_iban']) : null);
+        $typedIban = isset($_POST['refund_iban']) ? mb_substr(Security::str($_POST['refund_iban']), 0, 64) : null;
+        // R70 (review round 29, medium 3): a domestic account is shown as its IBAN to check and enter, not saved as typed.
+        $_SESSION['account_iban_check'] = ManualRefundPayout::confirmationPrompt($typedIban)['text'] ?? null;
+        [$ok, $rmaId, $err] = $_SESSION['account_iban_check'] !== null ? [false, null, 'iban_converted'] : Rma::create($orderId, $cid, $reason, $items, $typedIban);
         header('Location: ' . Template::storeUrl('/account.php?p=returns&msg=' . urlencode($ok ? 'ok' : (string)$err)));
         exit;
     }

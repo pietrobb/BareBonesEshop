@@ -22,7 +22,7 @@
       {{#each items}}<label class="withdrawal-item"><input type="checkbox" name="items[]" value="{{id}}" checked> {{name}} × {{quantity}}</label>{{/each}}
     </fieldset>
     {{#if asks_iban}}<label for="withdrawal-iban">{{iban_label}}</label>
-    <input id="withdrawal-iban" name="refund_iban" maxlength="42" autocomplete="off" spellcheck="false" aria-describedby="withdrawal-iban-hint">
+    <input id="withdrawal-iban" name="refund_iban" value="{{values.refund_iban}}" maxlength="42" autocomplete="off" spellcheck="false" aria-describedby="withdrawal-iban-hint">
     <p class="muted" id="withdrawal-iban-hint">{{iban_hint}}</p>{{/if}}
     <button type="submit" class="btn btn--primary">{{confirm_label}}</button>
   </form>

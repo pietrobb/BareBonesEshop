@@ -7,6 +7,7 @@ function renderWithdrawal(): string {
         'email' => mb_substr(Security::str($_POST['email'] ?? ''), 0, 191),
         'name' => mb_substr(Security::str($_POST['name'] ?? ''), 0, 191),
         'reason' => mb_substr(Security::str($_POST['reason'] ?? ''), 0, 2000),
+        'refund_iban' => mb_substr(Security::str($_POST['refund_iban'] ?? ''), 0, 64),
     ];
     $view = ['error' => '', 'done' => '', 'review' => false, 'show_form' => true, 'items' => [], 'asks_iban' => false];
     $step = $_SERVER['REQUEST_METHOD'] === 'POST' ? Security::str($_POST['withdrawal_step'] ?? '') : '';
@@ -21,9 +22,13 @@ function renderWithdrawal(): string {
             $order = Withdrawal::findOrder($values['order_number'], $values['email']);
             $refusal = $order === null ? 'not_found' : Withdrawal::refusal($order);
             $ibanError = null;
-            if ($refusal === null && $step === 'confirm') {
+            // R70 (review round 29, medium 3): a domestic account is shown as its IBAN to check and send again, not saved as typed.
+            $prompt = $refusal === null && $step === 'confirm' && Withdrawal::asksIban($order) ? ManualRefundPayout::confirmationPrompt($values['refund_iban']) : null;
+            if ($prompt !== null) {
+                [$ibanError, $values['refund_iban']] = [$prompt['text'], $prompt['iban']];
+            } elseif ($refusal === null && $step === 'confirm') {
                 $itemIds = array_map('intval', array_filter((array)($_POST['items'] ?? []), 'is_scalar'));
-                $result = Withdrawal::submit($order, $values['name'], $itemIds, $values['reason'], isset($_POST['refund_iban']) ? mb_substr(Security::str($_POST['refund_iban']), 0, 64) : null);
+                $result = Withdrawal::submit($order, $values['name'], $itemIds, $values['reason'], isset($_POST['refund_iban']) ? $values['refund_iban'] : null);
                 $refusal = $result['error'];
                 if ($result['ok']) {
                     $view['done'] = $t(match ($result['confirmation']) { 'sent' => 'withdrawal.done', 'logged' => 'withdrawal.done_logged', default => 'withdrawal.done_no_mail' },

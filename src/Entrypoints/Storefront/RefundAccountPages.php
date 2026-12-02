@@ -9,7 +9,7 @@
 function renderRefundAccount(): string {
     $t = static fn(string $key, array $vars = []): string => I18n::format($key, $vars);
     $token = mb_substr(Security::str($_POST['t'] ?? $_GET['t'] ?? ''), 0, 64);
-    $view = ['error' => '', 'done' => '', 'show_form' => false, 'has_iban' => false, 'iban_masked' => '', 'rma_number' => '', 'token' => $token];
+    $view = ['error' => '', 'done' => '', 'show_form' => false, 'has_iban' => false, 'iban_masked' => '', 'rma_number' => '', 'token' => $token, 'iban_value' => ''];
     $rma = ManualRefundPayout::returnByIbanToken($token);
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!Security::csrfValidate()) {
@@ -19,8 +19,13 @@ function renderRefundAccount(): string {
             http_response_code(429);
             $view['error'] = $t('withdrawal.throttled');
         } else {
-            $result = ManualRefundPayout::confirmIbanByToken($token, mb_substr(Security::str($_POST['refund_iban'] ?? ''), 0, 64));
-            if ($result['ok']) {
+            $typed = mb_substr(Security::str($_POST['refund_iban'] ?? ''), 0, 64);
+            // R70 (review round 29, medium 3): a domestic account is shown as its IBAN to check and send again (link kept).
+            $prompt = $rma !== null ? ManualRefundPayout::confirmationPrompt($typed) : null;
+            $result = $prompt === null ? ManualRefundPayout::confirmIbanByToken($token, $typed) : ['ok' => false, 'error' => ''];
+            if ($prompt !== null) {
+                [$view['error'], $view['iban_value']] = [$prompt['text'], $prompt['iban']];
+            } elseif ($result['ok']) {
                 $view['done'] = $t('refund_account.done');
                 $rma = null;
             } else {

@@ -6,7 +6,7 @@
   <form method="post" class="withdrawal-form">
     <input type="hidden" name="csrf_token" value="{{csrf_token}}"><input type="hidden" name="t" value="{{token}}">
     <label for="ra-iban">{{iban_label}}</label>
-    <input id="ra-iban" name="refund_iban" maxlength="42" autocomplete="off" aria-describedby="ra-hint" required>
+    <input id="ra-iban" name="refund_iban" value="{{iban_value}}" maxlength="42" autocomplete="off" aria-describedby="ra-hint" required>
     <p class="muted" id="ra-hint">{{iban_hint}}</p>
     <button type="submit" class="btn btn--primary">{{submit_label}}</button>
   </form>{{/if}}

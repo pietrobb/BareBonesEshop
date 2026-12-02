@@ -2074,6 +2074,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'account.refund_iban_hint' => 'A visszaküldött áru árát erre a számlára utaljuk, amint az áru megérkezett hozzánk.',
     'account.return_iban_required' => 'Adja meg annak a számlának az IBAN-ját, ahová a pénzt visszautaljuk',
     'account.return_iban_invalid' => 'Az IBAN érvénytelen — kérjük, ellenőrizze',
+    'account.return_iban_converted' => 'A(z) {account} számlaszám IBAN-ja {iban}. Ellenőrizze az országot és a bankot, erősítse meg az IBAN-t, és küldje el újra.',
     'account.addresses'           => 'Címek',
     'account.profile'             => 'Profil',
     'account.change_password'     => 'Jelszó módosítása',
