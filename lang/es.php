@@ -696,6 +696,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.backups.label_pre-retention-gc' => 'Antes de borrar datos',
     'admin.backups.label_vat-backfill' => 'Antes del ajuste de IVA',
     'incident.hint.backup_scheduled_time_limit' => 'La copia no terminó dentro del límite de tiempo del worker web. Créela en la administración (Ajustes → Copias de seguridad → Crear copia), o ejecute php cli/backup.php desde un cron o el programador del hosting, o pida al hosting un max_execution_time más largo.',
+    'incident.hint.shipping_packeta_parcel_unknown' => 'Packeta no conoce este paquete (o su número no es un número de paquete de Packeta), por lo que no se puede seguir. Compare el número del paquete del pedido con la sección de clientes de Packeta; si el paquete se canceló o nunca se entregó, cree una nueva etiqueta para el pedido.',
     'incident.hint.backup_scheduled_interrupted' => 'El proceso que hacía la copia se detuvo. Cree una copia en la administración (Ajustes → Copias de seguridad → Crear copia) o ejecute php cli/backup.php.',
     'admin.integrations.staging_copy' => 'Copia {url} en {target}: datos personales conservados hasta {expires}, último mantenimiento {maintained}',
     'admin.integrations.staging_exposed' => 'La copia de staging {url} puede servir sus archivos de programa (vendor/, cli/, src/) a cualquiera: en nginx incluya {file} como primera línea del bloque server de la tienda en vivo y recargue nginx. Este aviso permanece hasta que una petición a {url}/vendor/… sea rechazada (el worker lo comprueba a diario).',

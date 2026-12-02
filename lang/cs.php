@@ -525,6 +525,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.backups.label_pre-retention-gc' => 'Před mazáním údajů',
     'admin.backups.label_vat-backfill' => 'Před doplněním DPH',
     'incident.hint.backup_scheduled_time_limit' => 'Záloha nestihla doběhnout v časovém limitu webového workeru. Vytvořte ji v administraci (Nastavení → Zálohy → Vytvořit zálohu) nebo nastavte cron či plánovač hostingu na php cli/backup.php, případně požádejte hosting o delší max_execution_time.',
+    'incident.hint.shipping_packeta_parcel_unknown' => 'Zásilkovna tuto zásilku nezná (nebo její číslo není číslo zásilky Zásilkovny), takže ji nelze sledovat. Porovnejte číslo zásilky na objednávce s klientskou sekcí Zásilkovny; pokud byla zásilka stornována nebo nebyla předána, vytvořte pro objednávku nový štítek.',
     'incident.hint.backup_scheduled_interrupted' => 'Proces, který prováděl zálohu, byl zastaven. Vytvořte zálohu v administraci (Nastavení → Zálohy → Vytvořit zálohu) nebo spusťte php cli/backup.php.',
     'admin.integrations.staging_copy' => 'Kopie {url} v {target}: osobní údaje uchovány do {expires}, naposledy udržována {maintained}',
     'admin.integrations.staging_exposed' => 'Testovací kopie {url} může komukoli vydávat své programové soubory (vendor/, cli/, src/): na nginx vložte {file} jako první řádek bloku server živého obchodu a načtěte nginx znovu. Upozornění zůstane, dokud požadavek na {url}/vendor/… nebude odmítnut (worker to kontroluje denně).',

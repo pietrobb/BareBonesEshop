@@ -525,6 +525,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.backups.label_pre-retention-gc' => 'Przed usunięciem danych',
     'admin.backups.label_vat-backfill' => 'Przed uzupełnieniem VAT',
     'incident.hint.backup_scheduled_time_limit' => 'Kopia zapasowa nie zdążyła się wykonać w limicie czasu web workera. Utwórz ją w panelu (Ustawienia → Kopie zapasowe → Utwórz kopię) albo uruchamiaj php cli/backup.php z crona lub harmonogramu hostingu, ewentualnie poproś hosting o dłuższy max_execution_time.',
+    'incident.hint.shipping_packeta_parcel_unknown' => 'Packeta nie zna tej przesyłki (albo jej numer nie jest numerem przesyłki Packeta), więc nie można jej śledzić. Porównaj numer przesyłki w zamówieniu z panelem klienta Packeta; jeśli przesyłka została anulowana lub nie została nadana, utwórz dla zamówienia nową etykietę.',
     'incident.hint.backup_scheduled_interrupted' => 'Proces tworzący kopię zapasową został zatrzymany. Utwórz kopię w panelu (Ustawienia → Kopie zapasowe → Utwórz kopię) lub uruchom php cli/backup.php.',
     'admin.integrations.staging_copy' => 'Kopia {url} w {target}: dane osobowe przechowywane do {expires}, ostatnia konserwacja {maintained}',
     'admin.integrations.staging_exposed' => 'Kopia testowa {url} może udostępniać każdemu swoje pliki programu (vendor/, cli/, src/): w nginx dołącz {file} jako pierwszą linię bloku server sklepu produkcyjnego i przeładuj nginx. To ostrzeżenie pozostanie, dopóki żądanie {url}/vendor/… nie zostanie odrzucone (worker sprawdza codziennie).',

@@ -525,6 +525,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.backups.label_pre-retention-gc' => 'Adattörlés előtt',
     'admin.backups.label_vat-backfill' => 'ÁFA-pótlás előtt',
     'incident.hint.backup_scheduled_time_limit' => 'A mentés nem fejeződött be a webes worker időkorlátján belül. Készítse el az adminban (Beállítások → Biztonsági mentések → Mentés készítése), vagy futtassa a php cli/backup.php parancsot cronból vagy a tárhely ütemezőjéből, illetve kérjen hosszabb max_execution_time értéket a tárhelytől.',
+    'incident.hint.shipping_packeta_parcel_unknown' => 'A Packeta nem ismeri ezt a csomagot (vagy a száma nem Packeta-csomagszám), ezért nem követhető. Vesse össze a rendelésen lévő csomagszámot a Packeta ügyfélfelületével; ha a csomagot törölték vagy nem adták fel, készítsen új címkét a rendeléshez.',
     'incident.hint.backup_scheduled_interrupted' => 'A mentést készítő folyamat leállt. Készítsen mentést az adminban (Beállítások → Biztonsági mentések → Mentés készítése), vagy futtassa a php cli/backup.php parancsot.',
     'admin.integrations.staging_copy' => 'Másolat: {url} itt: {target}; személyes adatok megőrzése eddig: {expires}, utolsó karbantartás: {maintained}',
     'admin.integrations.staging_exposed' => 'A(z) {url} tesztmásolat bárkinek kiszolgálhatja a programfájljait (vendor/, cli/, src/): nginx alatt illessze be a(z) {file} fájlt az éles üzlet server blokkjának első soraként, és töltse újra az nginxet. A figyelmeztetés addig marad, amíg a(z) {url}/vendor/… kérést el nem utasítja (a worker naponta ellenőrzi).',

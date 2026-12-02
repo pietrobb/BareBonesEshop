@@ -527,6 +527,7 @@ return [
     'admin.backups.label_pre-retention-gc' => 'Before data deletion',
     'admin.backups.label_vat-backfill' => 'Before the VAT backfill',
     'incident.hint.backup_scheduled_time_limit' => 'The backup did not finish within the web worker\'s time limit. Make it in the admin (Settings → Backups → Make backup), or run php cli/backup.php from a cron job or the hosting panel\'s scheduler, or ask the host for a longer max_execution_time.',
+    'incident.hint.shipping_packeta_parcel_unknown' => 'Packeta does not know this parcel (or its number is not a Packeta packet number), so it cannot be tracked. Check the parcel number on the order against the Packeta client section; if the packet was cancelled or never handed over, create a new label for the order.',
     'incident.hint.backup_scheduled_interrupted' => 'The process making the backup was stopped. Make a backup in the admin (Settings → Backups → Make backup) or run php cli/backup.php.',
     'admin.integrations.staging_copy' => 'Copy {url} in {target}: personal data kept until {expires}, last maintained {maintained}',
     'admin.integrations.staging_exposed' => 'The staging copy {url} may serve its program files (vendor/, cli/, src/) to anyone: on nginx include {file} as the first line of the live shop\'s server block and reload nginx. This warning stays until a request to {url}/vendor/… is refused (the worker checks daily).',
