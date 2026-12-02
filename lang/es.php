@@ -1273,6 +1273,8 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.user.status.disabled' => 'Desactivado',
     'admin.invoice.status.issued' => 'Emitida',
     'admin.invoice.status.cancelled' => 'Anulada',
+    'admin.invoice.status.credited' => 'Abonada',
+    'admin.invoice.status.partly_credited' => 'Abonada en parte',
     'admin.email.status.pending' => 'En espera',
     'admin.email.status.sent' => 'Enviado',
     'admin.email.status.failed' => 'Fallido',

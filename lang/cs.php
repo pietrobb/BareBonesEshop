@@ -1126,6 +1126,8 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.user.status.disabled' => 'Vypnutý',
     'admin.invoice.status.issued' => 'Vystavená',
     'admin.invoice.status.cancelled' => 'Stornovaná',
+    'admin.invoice.status.credited' => 'Dobropisovaná',
+    'admin.invoice.status.partly_credited' => 'Částečně dobropisovaná',
     'admin.email.status.pending' => 'Čeká',
     'admin.email.status.sent' => 'Odeslaný',
     'admin.email.status.failed' => 'Selhal',

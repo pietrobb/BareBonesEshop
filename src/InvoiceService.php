@@ -2441,6 +2441,20 @@ final class InvoiceService
         return $stmt->fetchAll();
     }
 
+    /**
+     * R70 (review round 29, low): the status the admin shows for $invoice (a row with id, type, status, total_gross and
+     * vat_breakdown). An issued invoice stays issued (its credit notes cancel it in the VAT and OSS reports), but one
+     * its credit notes cover in full is 'credited' and one covered in part 'partly_credited'. Was: a refused unpaid
+     * cash-on-delivery invoice, fully credited by its cancellation credit note, still read "Issued", as if due.
+     */
+    public static function adminStatus(array $invoice): string
+    {
+        $status = (string)($invoice['status'] ?? '');
+        if ($status !== self::STATUS_ISSUED || (string)($invoice['type'] ?? 'invoice') !== 'invoice' || (int)($invoice['total_gross'] ?? 0) <= 0) return $status;
+        $left = self::uncredited(Db::get(), $invoice)['gross'];
+        return $left <= 0 ? 'credited' : ($left < (int)$invoice['total_gross'] ? 'partly_credited' : $status);
+    }
+
     /** Admin paginated list. */
     public static function adminList(?int $year = null, int $offset = 0, int $limit = 50): array
     {

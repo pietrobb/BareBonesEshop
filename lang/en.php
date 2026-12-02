@@ -1128,6 +1128,8 @@ return [
     'admin.user.status.disabled' => 'Disabled',
     'admin.invoice.status.issued' => 'Issued',
     'admin.invoice.status.cancelled' => 'Cancelled',
+    'admin.invoice.status.credited' => 'Credited',
+    'admin.invoice.status.partly_credited' => 'Partly credited',
     'admin.email.status.pending' => 'Waiting',
     'admin.email.status.sent' => 'Sent',
     'admin.email.status.failed' => 'Failed',

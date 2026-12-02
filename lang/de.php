@@ -1126,6 +1126,8 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.user.status.disabled' => 'Deaktiviert',
     'admin.invoice.status.issued' => 'Ausgestellt',
     'admin.invoice.status.cancelled' => 'Storniert',
+    'admin.invoice.status.credited' => 'Gutgeschrieben',
+    'admin.invoice.status.partly_credited' => 'Teilweise gutgeschrieben',
     'admin.email.status.pending' => 'Wartet',
     'admin.email.status.sent' => 'Gesendet',
     'admin.email.status.failed' => 'Fehlgeschlagen',

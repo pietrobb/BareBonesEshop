@@ -486,7 +486,7 @@ function pageOrder(): void {
     <?php endif; ?>
 
     <?php
-    $invStmt = Db::get()->prepare("SELECT id, number, issued_at, due_date, total_gross, currency, status, pdf_path, download_token, locale, vat_scenario, reverse_charge_note_key, type, created_at
+    $invStmt = Db::get()->prepare("SELECT id, number, issued_at, due_date, total_gross, currency, status, pdf_path, download_token, locale, vat_scenario, reverse_charge_note_key, type, created_at, vat_breakdown
                                     FROM invoices WHERE order_id = :oid ORDER BY id DESC");
     $invStmt->execute([':oid' => $id]);
     $invoices = $invStmt->fetchAll();
@@ -504,7 +504,7 @@ function pageOrder(): void {
                 <td><?= esc(I18n::date((string)$inv['issued_at'])) ?></td>
                 <td><?= esc(I18n::date((string)$inv['due_date'])) ?></td>
                 <td><?= I18n::price((int)$inv['total_gross'], $inv['currency']) ?></td>
-                <td><span class="badge badge-<?= esc($inv['status']) ?>"><?= esc(adminCodeLabel('admin.invoice.status.', (string)$inv['status'])) ?></span></td>
+                <td><span class="badge badge-<?= esc($invStatus = InvoiceService::adminStatus($inv)) ?>"><?= esc(adminCodeLabel('admin.invoice.status.', $invStatus)) ?></span></td>
                 <td>
                     <a class="btn btn-sm" href="admin.php?p=invoice_pdf&id=<?= (int)$inv['id'] ?>" target="_blank">PDF</a>
                     <form method="post" action="admin.php?p=order&id=<?= $id ?>&action=invoice_resend" style="display:inline">

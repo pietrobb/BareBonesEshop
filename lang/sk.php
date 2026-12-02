@@ -1133,6 +1133,8 @@ return [
     'admin.user.status.disabled' => 'Vypnutý',
     'admin.invoice.status.issued' => 'Vystavená',
     'admin.invoice.status.cancelled' => 'Stornovaná',
+    'admin.invoice.status.credited' => 'Dobropisovaná',
+    'admin.invoice.status.partly_credited' => 'Čiastočne dobropisovaná',
     'admin.email.status.pending' => 'Čaká',
     'admin.email.status.sent' => 'Odoslaný',
     'admin.email.status.failed' => 'Zlyhal',
