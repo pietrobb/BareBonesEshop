@@ -207,7 +207,7 @@ $architectureBudgets = [
     // current password for a staging copy and the Telegram/Packeta secrets, every recorded staging copy and its nginx warning.
     // +19 lines, +1 function, +3 function lines, +1 coupling R68 (review round 27, low L5): "Send test alert" (IncidentMonitor::sendTest()).
     // R69 (review round 28, low): Admin → Backups, make and download a backup without a command line (BackupAdmin).
-    /* R70 (M1): restore a listed backup and upload one in the admin (+57 lines, +3 functions) */ 'src/Entrypoints/Admin/Backups.php' => ['lines' => 144, 'functions' => 8, 'max_function_lines' => 47, 'coupling' => 5],
+    /* R70 (M1): restore a listed backup and upload one in the admin (+57 lines, +3 functions); R70 lows: sizes in B and GB (+4) */ 'src/Entrypoints/Admin/Backups.php' => ['lines' => 148, 'functions' => 8, 'max_function_lines' => 47, 'coupling' => 5],
     'src/Entrypoints/Admin/Integrations.php' => ['lines' => 226, 'functions' => 9, 'max_function_lines' => 116, 'coupling' => 14],
     'src/Entrypoints/Admin/MailDelivery.php' => ['lines' => 138, 'functions' => 3, 'max_function_lines' => 69, 'coupling' => 6],
     // Data files: route => page modules, side menu and page permissions.

@@ -13,9 +13,13 @@ function backupsDone(?string $error = null): never {
     exit;
 }
 
+/** R70 (review round 29, low): B, kB, MB and GB (was: kB and MB only — 3 GB read "3072,0 MB", 512 B "1 kB"). */
 function backupsSize(int $bytes): string {
-    return $bytes >= 1048576 ? I18n::format('admin.backups.size_mb', ['size' => number_format($bytes / 1048576, 1, I18n::locale() === 'en' ? '.' : ',', '')])
-        : I18n::format('admin.backups.size_kb', ['size' => (string)(int)ceil($bytes / 1024)]);
+    $decimal = I18n::locale() === 'en' ? '.' : ',';
+    if ($bytes >= 1073741824) return I18n::format('admin.backups.size_gb', ['size' => number_format($bytes / 1073741824, 1, $decimal, '')]);
+    if ($bytes >= 1048576) return I18n::format('admin.backups.size_mb', ['size' => number_format($bytes / 1048576, 1, $decimal, '')]);
+    if ($bytes >= 1024) return I18n::format('admin.backups.size_kb', ['size' => (string)(int)ceil($bytes / 1024)]);
+    return I18n::format('admin.backups.size_b', ['size' => (string)$bytes]);
 }
 
 /** The largest upload PHP accepts here, in bytes (upload_max_filesize and post_max_size). */

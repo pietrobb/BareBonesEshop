@@ -11,7 +11,7 @@
  *   BackupService::storage(): BackupStorage
  *
  * Config (loaded from config/backup.json):
- *   enabled, storage, compression, retention { daily, weekly, monthly, minimum_kept, pre_migration, manual_max_age_days },
+ *   enabled, storage, compression, retention { daily, weekly, monthly, minimum_kept, pre_migration, manual, manual_max_age_days },
  *   auto_pre_migration, auto_gc_on_backup, wal_checkpoint, log_file, log_max_bytes, log_max_files
  */
 class BackupService
@@ -152,6 +152,47 @@ class BackupService
         self::$fileSources = [];
     }
 
+    /** Tests: callable(string $dir): float|false in place of disk_free_space(). */
+    private static ?Closure $freeSpace = null;
+
+    public static function useFreeSpace(?Closure $probe): void
+    {
+        self::$freeSpace = $probe;
+    }
+
+    /**
+     * R70 (review round 29, low): null when a backup fits the free disk space, else why not. The estimate is the live
+     * SQLite database (else the newest backup's dump) and the newest files archive, needed in the staging directory and
+     * again in a local backup storage (twice when both are on one disk). Was: started on a full disk and failed half-way.
+     */
+    public static function spaceProblem(): ?string
+    {
+        $newest = null;
+        foreach (self::list() as $row) {
+            if (!self::isCompressedCopy($row)) { $newest = $row; break; }
+        }
+        $database = self::$livePath !== null && is_file(self::$livePath) ? (int)filesize(self::$livePath) + (int)@filesize(self::$livePath . '-wal')
+            : (int)($newest['meta']['size_bytes'] ?? 0);
+        $needed = $database + (self::$fileSources !== [] ? (int)($newest['files_size'] ?? 0) : 0);
+        if ($needed <= 0) return null;
+        $dirs = [sys_get_temp_dir()];
+        if (self::$storage instanceof LocalBackupStorage) $dirs[] = self::$storage->root();
+        $perDisk = [];
+        foreach ($dirs as $dir) {
+            $stat = @stat($dir);
+            $disk = is_array($stat) ? (string)$stat['dev'] : $dir;
+            $perDisk[$disk] = ['dir' => $perDisk[$disk]['dir'] ?? $dir, 'needed' => ($perDisk[$disk]['needed'] ?? 0) + $needed];
+        }
+        foreach ($perDisk as ['dir' => $dir, 'needed' => $bytes]) {
+            $free = self::$freeSpace !== null ? (self::$freeSpace)($dir) : (function_exists('disk_free_space') ? @disk_free_space($dir) : false);
+            if ($free === false) continue;
+            if ($free < $bytes * 1.1) {
+                return sprintf('Not enough free disk space for a backup: about %.1f MB needed in %s, %.1f MB free.', $bytes * 1.1 / 1048576, $dir, $free / 1048576);
+            }
+        }
+        return null;
+    }
+
     /** Override the MySQL dump step (tests, custom dump tooling). */
     public static function useMysqlDumper(?Closure $dumper): void
     {
@@ -247,7 +288,7 @@ class BackupService
             'enabled'             => true,
             'storage'             => 'local',
             'compression'         => false,
-            'retention'           => ['daily' => 7, 'weekly' => 4, 'monthly' => 6, 'minimum_kept' => 3, 'pre_migration' => 5, 'manual_max_age_days' => 180],
+            'retention'           => ['daily' => 7, 'weekly' => 4, 'monthly' => 6, 'minimum_kept' => 3, 'pre_migration' => 5, 'manual' => 10, 'manual_max_age_days' => 180],
             'auto_pre_migration'  => true,
             'auto_gc_on_backup'   => true,
             'wal_checkpoint'      => true,
@@ -828,6 +869,11 @@ class BackupService
         $dumpInfo = null;
         $lockHandle = self::acquireLock();
         try {
+            $space = self::spaceProblem();
+            if ($space !== null) {
+                self::log("CREATE REFUSED label={$label} {$space}");
+                throw new RuntimeException($space);
+            }
             // 1. WAL checkpoint (best-effort). R40 (low): not as root: it wrote, before any check, to whatever database the
             // shop's connection had open (a link swapped in). Root's VACUUM INTO of the verified file includes the WAL anyway.
             if ($driver !== 'mysql' && !empty(self::$cfg['wal_checkpoint']) && !self::runsAsRoot()) {
@@ -2531,7 +2577,8 @@ class BackupService
      *  - Keep last `weekly` Sunday backups (one per ISO week).
      *  - Keep last `monthly` 1st-of-month backups (one per month).
      *  - Always keep at least `minimum_kept` backups (newest first).
-     *  - Manual / pre-restore-snapshot / pre-migration backups are preserved unconditionally.
+     *  - Pre-restore snapshots are kept (restore prunes them); the newest `pre_migration` pre-migration backups and the
+     *    newest `manual` manual backups younger than `manual_max_age_days` are kept outside the rotation.
      *
      * Returns ['kept' => int, 'deleted' => string[] (remote paths)].
      */
@@ -2610,12 +2657,16 @@ class BackupService
         $preMigrationKeep = max(0, (int)($cfg['pre_migration'] ?? 5));
         $manualMaxAge = max(0, (int)($cfg['manual_max_age_days'] ?? 180)); // 0 = keep manual backups forever
         $manualCutoff = $manualMaxAge > 0 ? new \DateTimeImmutable("-{$manualMaxAge} days") : null;
+        // R70 (review round 29, low): and only the newest `manual` of them (0 = no limit). Was: every one of 180 days —
+        // Admin → Backups makes up to six an hour.
+        $manualKeep = max(0, (int)($cfg['manual'] ?? 10));
         $preMigrationSeen = 0;
+        $manualSeen = 0;
         foreach ($all as $row) { // newest first
             $label = (string)($row['meta']['label'] ?? '');
             if ($label === self::SNAPSHOT_LABEL
                 || ($label === 'pre-migration' && $preMigrationSeen++ < $preMigrationKeep)
-                || ($label === 'manual' && ($manualCutoff === null || self::rowWhen($row) >= $manualCutoff))) {
+                || ($label === 'manual' && ($manualCutoff === null || self::rowWhen($row) >= $manualCutoff) && ($manualKeep === 0 || $manualSeen++ < $manualKeep))) {
                 $keep[$row['path']] = true;
             }
         }
