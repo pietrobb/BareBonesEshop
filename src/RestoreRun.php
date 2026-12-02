@@ -43,6 +43,8 @@ final class RestoreRun
                 . "); wait until that update or migration ends, then retry.\n");
             return 1;
         }
+        // R70 (capability review run 772): the window of a command-line restore is no admin's to finish from Admin → Backups.
+        if (!(bool)($opts['admin'] ?? false)) AdminRecoveryLogin::clear($root);
         $priorMarker = MaintenanceMode::failed($root) ? MaintenanceMode::marker($root) : null;
         // R25: the command a failed window names is run again as it was: without --force a killed files restore refused the
         // files it had half-written, without --i-stopped-writers a MySQL restore was refused.

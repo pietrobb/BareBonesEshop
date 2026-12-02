@@ -208,7 +208,8 @@ $architectureBudgets = [
     // +19 lines, +1 function, +3 function lines, +1 coupling R68 (review round 27, low L5): "Send test alert" (IncidentMonitor::sendTest()).
     // R69 (review round 28, low): Admin → Backups, make and download a backup without a command line (BackupAdmin).
     /* R70 (M1): restore a listed backup and upload one in the admin (+57 lines, +3 functions); R70 lows: sizes in B and GB (+4); R70 (capability review run 770): a restore's failed window — its reason, the restore only (+8, +1 coupling) */ 'src/Entrypoints/Admin/Backups.php' => ['lines' => 156, 'functions' => 8, 'max_function_lines' => 55, 'coupling' => 6],
-    /* +6 lines, +1 function R70 (review round 29, low): the Packeta refresh flash names the carriers in the admin's language (integrationsPacketaResult()) */ 'src/Entrypoints/Admin/Integrations.php' => ['lines' => 232, 'functions' => 10, 'max_function_lines' => 116, 'coupling' => 14],
+    /* +6 lines, +1 function R70 (review round 29, low): the Packeta refresh flash names the carriers in the admin's language (integrationsPacketaResult()) */
+    /* +6 lines, +1 coupling R70 (capability review run 772): the restore's password check of an admin signed in with AdminRecoveryLogin */ 'src/Entrypoints/Admin/Integrations.php' => ['lines' => 238, 'functions' => 10, 'max_function_lines' => 116, 'coupling' => 15],
     'src/Entrypoints/Admin/MailDelivery.php' => ['lines' => 138, 'functions' => 3, 'max_function_lines' => 69, 'coupling' => 6],
     // Data files: route => page modules, side menu and page permissions.
     'src/Entrypoints/Admin/Modules.php' => ['lines' => 65, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 0],

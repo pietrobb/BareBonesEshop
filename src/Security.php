@@ -890,11 +890,15 @@ class Security {
         // Session fast-path: DB identities use revocable server-side sessions;
         // legacy config/JSON identities retain the existing idle timeout.
         self::sessionStart();
+        // R70 (capability review run 772): an admin restore left its window failed, maybe with the database it replaced empty
+        // or partial: the admin who ran it signs in with the record kept outside that database (AdminRecoveryLogin).
+        $recovery = MaintenanceMode::recovery() !== [] && AdminRecoveryLogin::present(dirname(__DIR__), $cfg);
         if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['admin_logout']) && self::csrfValidate()) {
-            if (!empty($_SESSION['admin_session_id'])) AdminIdentity::revokeSession((string)$_SESSION['admin_session_id']);
+            if (!$recovery && !empty($_SESSION['admin_session_id'])) AdminIdentity::revokeSession((string)$_SESSION['admin_session_id']);
             self::clearAdminSession();
             session_regenerate_id(true);
         }
+        if ($recovery) return self::recoveryAuth($cfg);
         if (!empty($_SESSION['admin_identity_token'])) {
             $identity = AdminIdentity::session((string)$_SESSION['admin_identity_token']);
             if ($identity !== null) {
@@ -1013,6 +1017,47 @@ class Security {
         exit('Unauthorized');
     }
 
+    /** R70 (capability review run 772): adminAuth() in a restore's failed window with an admin restore's record; no database. */
+    private static function recoveryAuth(array $cfg): bool {
+        $root = dirname(__DIR__);
+        $identity = AdminRecoveryLogin::session($root, $cfg);
+        $isFormLogin = false;
+        if ($identity === null) {
+            self::clearAdminSession();
+            $isFormLogin = $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['admin_login']);
+            if ($isFormLogin && !self::csrfValidate()) self::renderAdminLogin('admin.login.error_form_expired');
+            $user = (string)($isFormLogin ? ($_POST['admin_username'] ?? '') : '');
+            $pass = (string)($isFormLogin ? ($_POST['admin_password'] ?? '') : '');
+            if ($user !== '' && $pass !== '') {
+                $ip = self::clientIp();
+                [$throttle, $retryAfter] = self::reserveAdminLogin($user, self::rateLimitSubject($ip));
+                if ($retryAfter > 0 || $throttle === null) {
+                    header('Retry-After: ' . $retryAfter);
+                    self::renderAdminLogin('admin.login.error_throttled', 429);
+                }
+                $identity = AdminRecoveryLogin::signIn($root, $user, $pass, (string)($_POST['admin_mfa'] ?? ''), $cfg);
+                if ($identity !== null) {
+                    $throttle->recordSuccess($user, self::rateLimitSubject($ip));
+                    session_regenerate_id(true);
+                    self::rotateCsrfToken();
+                }
+            }
+            if ($identity === null) self::renderAdminLogin($isFormLogin ? 'admin.login.error_invalid' : null);
+        }
+        $_SESSION['admin_authenticated'] = true;
+        $_SESSION['admin_recovery'] = $identity['nonce'];
+        if ($identity['account_id'] > 0) $_SESSION['admin_identity_id'] = $identity['account_id'];
+        $_SESSION['admin_user'] = $identity['username'];
+        $_SESSION['admin_role'] = $identity['role'];
+        $_SESSION['admin_store_permissions'] = $identity['store_permissions'];
+        $_SESSION['admin_last_seen'] = time();
+        if ($isFormLogin) {
+            header('Location: ' . self::safeLocalPath((string)($_POST['return_to'] ?? '/admin.php'), '/admin.php'));
+            exit;
+        }
+        return true;
+    }
+
     /**
      * Legacy sign-in (config admin_password, admin-roles.json) applies only while the database verifiably
      * holds no admin account. A database error fails closed (503): reading it as "no account" would let
@@ -1040,7 +1085,7 @@ class Security {
             $_SESSION['admin_authenticated'], $_SESSION['admin_identity_token'],
             $_SESSION['admin_identity_id'], $_SESSION['admin_session_id'],
             $_SESSION['admin_store_permissions'], $_SESSION['admin_user'],
-            $_SESSION['admin_role'], $_SESSION['admin_last_seen'], $_SESSION['admin_store']
+            $_SESSION['admin_role'], $_SESSION['admin_last_seen'], $_SESSION['admin_store'], $_SESSION['admin_recovery']
         );
     }
 

@@ -178,3 +178,140 @@ PHP, [$r70rPath]);
     if ($r70rServer !== null) test_stop_server($r70rServer, $r70rPipes);
     if (getenv('R70R_KEEP') === false) $r70rRm($r70rBase);
 }
+
+// R70 (capability review run 772): on MySQL/MariaDB a restore drops live and imports into it. An admin restore whose import
+// and automatic rollback both fail leaves live empty (admin_accounts too): the sign-in read the accounts from that database,
+// answered 503 'Service unavailable.', and Admin → Backups, which the window names, could not be reached. The admin who ran
+// the restore signs in without the database now and runs it again; the shop opens.
+$r70mDsn = (string)(getenv('TEST_MYSQL_DSN') ?: '');
+if ($r70mDsn === '' || DIRECTORY_SEPARATOR === '\\') {
+    echo "  [SKIP] R70 restore recovery on MySQL/MariaDB (set TEST_MYSQL_DSN; the failing client is a POSIX shell script)\n";
+} else {
+    echo "\n--- R70 restore recovery (MySQL/MariaDB): an admin restore that left live empty is finished from Admin → Backups ---\n";
+    $r70mBase = sys_get_temp_dir() . '/bbe-r70m-' . getmypid() . '-' . bin2hex(random_bytes(4));
+    $r70mShop = $r70mBase . '/shop';
+    $r70mServer = null;
+    $r70mPipes = [];
+    $r70mDb = 'barebones_r70m_' . bin2hex(random_bytes(4));
+    preg_match('/host=([^;]+)/', $r70mDsn, $r70mHost);
+    preg_match('/port=(\d+)/', $r70mDsn, $r70mPortMatch);
+    [$r70mHost, $r70mDbPort] = [$r70mHost[1] ?? '127.0.0.1', (int)($r70mPortMatch[1] ?? 3306)];
+    [$r70mUser, $r70mPass] = [(string)(getenv('TEST_MYSQL_USER') ?: 'root'), (string)(getenv('TEST_MYSQL_PASS') ?: '')];
+    $r70mMysql = new PDO("mysql:host={$r70mHost};port={$r70mDbPort};charset=utf8mb4", $r70mUser, $r70mPass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $r70mTables = static function () use ($r70mMysql, $r70mDb): array {
+        $stmt = $r70mMysql->prepare('SELECT table_name FROM information_schema.tables WHERE table_schema = ?');
+        $stmt->execute([$r70mDb]);
+        return array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+    };
+    try {
+        $r70mMysql->exec("CREATE DATABASE `{$r70mDb}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+        $r70mApp = dirname(TEST_CLI_DIR);
+        mkdir($r70mShop, 0755, true);
+        foreach (scandir($r70mApp) ?: [] as $r70mEntry) {
+            $r70mFrom = $r70mApp . '/' . $r70mEntry;
+            if (is_file($r70mFrom) && !in_array($r70mEntry, ['config.php', 'stores.json', 'admin-roles.json', '.env'], true)) copy($r70mFrom, $r70mShop . '/' . $r70mEntry);
+        }
+        foreach (['src', 'adapters', 'lang', 'migrations', 'config', 'themes', 'templates', 'vendor', 'assets', 'blocks', 'forms', 'api'] as $r70mDir) {
+            if (is_dir($r70mApp . '/' . $r70mDir)) $r70rCopy($r70mApp . '/' . $r70mDir, $r70mShop . '/' . $r70mDir);
+        }
+        mkdir($r70mBase . '/bareboneseshop-private/db', 0700, true);
+        // The MySQL client the shop runs: the real one, except that while the flag file exists every import into the live
+        // database fails (the restore's import, then its automatic rollback): live is left dropped and recreated empty.
+        $r70mFlag = $r70mBase . '/live-import-fails';
+        $r70mClient = (string)(getenv('TEST_MYSQL_CLIENT_BINARY') ?: (getenv('TEST_MARIADB_CLIENT_BINARY') ?: 'mysql'));
+        file_put_contents($r70mBase . '/client', "#!/bin/sh\nfor a in \"\$@\"; do if [ \"\$a\" = '--database={$r70mDb}' ] && [ -e " . escapeshellarg($r70mFlag)
+            . " ]; then echo 'R70M: the import into live failed' >&2; exit 1; fi; done\nexec " . escapeshellarg($r70mClient) . " \"\$@\"\n");
+        chmod($r70mBase . '/client', 0755);
+        $r70mProbe = stream_socket_server('tcp://127.0.0.1:0');
+        $r70mPort = (int)substr(strrchr((string)stream_socket_get_name($r70mProbe, false), ':'), 1);
+        fclose($r70mProbe);
+        file_put_contents($r70mShop . '/config.php', "<?php\nreturn array_replace(require __DIR__ . '/config.example.php', " . var_export([
+            'admin_identity_key' => base64_encode(random_bytes(32)), 'app_url' => "http://127.0.0.1:{$r70mPort}", 'web_worker' => false,
+            'db_driver' => 'mysql', 'db_host' => $r70mHost, 'db_port' => $r70mDbPort, 'db_name' => $r70mDb, 'db_user' => $r70mUser, 'db_password' => $r70mPass,
+            'update_mysql_dump_binary' => (string)(getenv('TEST_MYSQL_DUMP_BINARY') ?: (getenv('TEST_MARIADB_DUMP_BINARY') ?: 'mysqldump')),
+            'update_mysql_client_binary' => $r70mBase . '/client',
+        ], true) . ");\n");
+        $r70mEnv = array_filter(getenv(), static fn(string $name): bool => !str_starts_with($name, 'TEST_') && !str_starts_with($name, 'BBE_'), ARRAY_FILTER_USE_KEY);
+        file_put_contents($r70mBase . '/setup.php', "<?php\nrequire " . var_export($r70mShop . '/src/autoload.php', true) . ";\n" . <<<'PHP'
+(new Migrator())->apply();
+$id = AdminIdentity::create('r70m-recovery', 'R70m-recovery-admin-2026', 'owner', false);
+foreach (array_keys((array)(Bootstrap::stores()['stores'] ?? [])) as $store) AdminIdentity::grantStore($id, (string)$store, ['*']);
+AdminIdentity::setStatus($id, 'active');
+BackupService::init(Db::get());
+echo (string)BackupService::create(['label' => 'manual', 'trigger' => 'manual'])['remote_path'];
+PHP);
+        $r70mProc = proc_open([PHP_BINARY, $r70mBase . '/setup.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $r70mSetupPipes, $r70mShop, $r70mEnv);
+        fclose($r70mSetupPipes[0]);
+        $r70mPath = trim((string)stream_get_contents($r70mSetupPipes[1]));
+        $r70mSetupErr = (string)stream_get_contents($r70mSetupPipes[2]);
+        fclose($r70mSetupPipes[1]);
+        fclose($r70mSetupPipes[2]);
+        if (proc_close($r70mProc) !== 0 || $r70mPath === '') throw new RuntimeException("MySQL setup failed: {$r70mPath} {$r70mSetupErr}");
+
+        $r70mServer = test_spawn_server([PHP_BINARY, '-S', "127.0.0.1:{$r70mPort}", 'router.php'],
+            [0 => ['pipe', 'r'], 1 => ['file', $r70mBase . '/server.log', 'a'], 2 => ['file', $r70mBase . '/server.log', 'a']], $r70mPipes, $r70mShop, $r70mEnv);
+        $r70mHttp = static function (array &$cookies, string $path, ?array $post = null) use ($r70mPort): array {
+            $cookie = implode('; ', array_map(static fn(string $k, string $v): string => "{$k}={$v}", array_keys($cookies), $cookies));
+            $headers = ($cookie !== '' ? "Cookie: {$cookie}\r\n" : '') . ($post !== null ? "Content-Type: application/x-www-form-urlencoded\r\n" : '');
+            $context = stream_context_create(['http' => ['method' => $post === null ? 'GET' : 'POST', 'header' => $headers, 'content' => $post === null ? '' : http_build_query($post),
+                'follow_location' => 0, 'ignore_errors' => true, 'timeout' => 300]]);
+            $body = @file_get_contents("http://127.0.0.1:{$r70mPort}{$path}", false, $context);
+            $response = HttpResponseHeaders::last($http_response_header ?? null);
+            foreach ($response as $line) {
+                if (preg_match('/^Set-Cookie:\s*([^=;\s]+)=([^;]*)/i', $line, $m)) $cookies[$m[1]] = $m[2];
+            }
+            return ['status' => (int)(explode(' ', (string)($response[0] ?? ''))[1] ?? 0), 'body' => (string)$body];
+        };
+        for ($i = 0; $i < 100; $i++) {
+            $r70mUp = @stream_socket_client("tcp://127.0.0.1:{$r70mPort}", $r70mErrno, $r70mErrstr, .1);
+            if ($r70mUp) { fclose($r70mUp); break; }
+            usleep(50000);
+        }
+        $r70mToken = static fn(string $html): string => preg_match('/name="csrf_token" value="([^"]+)"/', $html, $m) === 1 ? html_entity_decode($m[1]) : '';
+        $r70mSignIn = static function (array &$cookies) use ($r70mHttp, $r70mToken): array {
+            $login = $r70mHttp($cookies, '/admin.php?p=backups');
+            $signed = $r70mHttp($cookies, '/admin.php', ['admin_login' => '1', 'csrf_token' => $r70mToken($login['body']), 'return_to' => '/admin.php?p=backups',
+                'admin_username' => 'r70m-recovery', 'admin_password' => 'R70m-recovery-admin-2026', 'admin_mfa' => '']);
+            return [$login, $signed, $r70mHttp($cookies, '/admin.php?p=backups')];
+        };
+
+        // The admin restores the backup; the import into live fails and so does the automatic rollback: live is empty.
+        $r70mJar = [];
+        [, , $r70mPage] = $r70mSignIn($r70mJar);
+        touch($r70mFlag);
+        $r70mFailed = $r70mHttp($r70mJar, '/admin.php?p=backups&action=restore', ['csrf_token' => $r70mToken($r70mPage['body']), 'path' => $r70mPath,
+            'confirm_restore' => '1', 'current_password' => 'R70m-recovery-admin-2026']);
+        $r70mMarker = MaintenanceMode::marker($r70mShop);
+        assert_equals([302, true, 'db', false], [$r70mFailed['status'], $r70mMarker['failed'] ?? null, $r70mMarker['restore_scope'] ?? null, in_array('admin_accounts', $r70mTables(), true)],
+            'R70 restore recovery (MySQL): the admin restore whose import and rollback failed leaves its failed window and live without admin_accounts — '
+            . json_encode($r70mMarker) . ' tables: ' . implode(',', $r70mTables()));
+
+        // A fresh browser (the session gone too): the sign-in, Admin → Backups and the restore must not need that database.
+        $r70mFresh = [];
+        [$r70mLogin, $r70mSignedIn, $r70mRecovery] = $r70mSignIn($r70mFresh);
+        assert_equals([401, 302, 200, true, true], [$r70mLogin['status'], $r70mSignedIn['status'], $r70mRecovery['status'],
+            str_contains($r70mRecovery['body'], 'data-backups-recovery'), str_contains($r70mRecovery['body'], 'data-backup="' . $r70mPath . '"')],
+            'R70 restore recovery (MySQL): with live empty the admin who ran the restore still signs in and reaches Admin → Backups (was: 503 "Service unavailable." from the sign-in) — '
+            . substr(strip_tags($r70mLogin['body']), 0, 200));
+        $r70mOther = $r70mHttp($r70mFresh, '/admin.php?p=orders')['status'];
+        assert_equals(503, $r70mOther, 'R70 restore recovery (MySQL): the other admin pages stay closed');
+        // Running it again with the client working restores live and opens the shop.
+        unlink($r70mFlag);
+        $r70mAgain = $r70mHttp($r70mFresh, '/admin.php?p=backups&action=restore', ['csrf_token' => $r70mToken($r70mRecovery['body']), 'path' => $r70mPath,
+            'confirm_restore' => '1', 'current_password' => 'R70m-recovery-admin-2026']);
+        clearstatcache();
+        assert_equals([302, false, true, true], [$r70mAgain['status'], is_file(MaintenanceMode::path($r70mShop)), in_array('admin_accounts', $r70mTables(), true),
+            $r70mHttp($r70mFresh, '/')['status'] !== 503],
+            'R70 restore recovery (MySQL): the restore run again from Admin → Backups re-imports live, lifts the window and opens the shop — '
+            . json_encode(MaintenanceMode::marker($r70mShop)) . ' ' . substr((string)@file_get_contents($r70mBase . '/server.log'), -600));
+    } catch (Throwable $e) {
+        $r70rFail('MySQL HTTP', $e);
+    } finally {
+        if ($r70mServer !== null) test_stop_server($r70mServer, $r70mPipes);
+        foreach ([$r70mDb, $r70mDb . '_restore_scratch'] as $r70mDrop) {
+            try { $r70mMysql->exec("DROP DATABASE IF EXISTS `{$r70mDrop}`"); } catch (Throwable $e) {}
+        }
+        $r70mMysql = null;
+        if (getenv('R70R_KEEP') === false) $r70rRm($r70mBase);
+    }
+}

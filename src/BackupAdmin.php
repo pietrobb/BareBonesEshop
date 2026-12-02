@@ -170,12 +170,17 @@ final class BackupAdmin
         $collect = static function (string $line) use (&$lines): void {
             foreach (preg_split('/\R/', rtrim($line)) ?: [] as $part) if ($part !== '') $lines[] = $part;
         };
+        // R70 (capability review run 772): the admin's sign-in, kept outside the database the restore replaces: a restore that
+        // leaves it empty or partial (MySQL: import and rollback failed, or killed mid-import) is still run again from here.
+        $appCfg = self::$override === null ? Security::config() : null;
+        AdminRecoveryLogin::arm(self::root(), $appCfg);
         // The maintenance window keeps out web traffic and the worker, which a MySQL restore needs stopped.
         self::releaseSession();
         try {
             $code = RestoreRun::run(self::root(), $remotePath, self::restoreOptions($withFiles), $collect, $collect);
         } finally {
             self::resumeSession();
+            if (!MaintenanceMode::failed(self::root())) AdminRecoveryLogin::clear(self::root(), $appCfg);
         }
         try {
             AuditLog::log('backup', 0, null, ['remote_path' => $remotePath, 'files' => $withFiles, 'exit_code' => $code],
