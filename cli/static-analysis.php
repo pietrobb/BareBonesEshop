@@ -207,7 +207,7 @@ $architectureBudgets = [
     // current password for a staging copy and the Telegram/Packeta secrets, every recorded staging copy and its nginx warning.
     // +19 lines, +1 function, +3 function lines, +1 coupling R68 (review round 27, low L5): "Send test alert" (IncidentMonitor::sendTest()).
     // R69 (review round 28, low): Admin → Backups, make and download a backup without a command line (BackupAdmin).
-    'src/Entrypoints/Admin/Backups.php' => ['lines' => 87, 'functions' => 5, 'max_function_lines' => 34, 'coupling' => 5],
+    /* R70 (M1): restore a listed backup and upload one in the admin (+57 lines, +3 functions) */ 'src/Entrypoints/Admin/Backups.php' => ['lines' => 144, 'functions' => 8, 'max_function_lines' => 47, 'coupling' => 5],
     'src/Entrypoints/Admin/Integrations.php' => ['lines' => 226, 'functions' => 9, 'max_function_lines' => 116, 'coupling' => 14],
     'src/Entrypoints/Admin/MailDelivery.php' => ['lines' => 138, 'functions' => 3, 'max_function_lines' => 69, 'coupling' => 6],
     // Data files: route => page modules, side menu and page permissions.
@@ -279,7 +279,7 @@ $architectureBudgets = [
     'src/Entrypoints/Admin/Complaints.php' => ['lines' => 70, 'functions' => 2, 'max_function_lines' => 55, 'coupling' => 4],
     // +1 line R58: shipping:file_method_save.
     // +1 line R65: warehouse:stock_transfer.
-    /* +2 lines R66: integrations actions; +1 R69: backups actions */ 'src/Entrypoints/Admin/Request.php' => ['lines' => 95, 'functions' => 1, 'max_function_lines' => 9, 'coupling' => 2],
+    /* +2 lines R66: integrations actions; +1 R69: backups actions; +1 R70: restore and upload */ 'src/Entrypoints/Admin/Request.php' => ['lines' => 96, 'functions' => 1, 'max_function_lines' => 9, 'coupling' => 2],
     // +1 function, +1 coupling: adminCodeLabel shows stored codes (product/page status, attribute type) in the admin language (A15.5).
     // +lines: windowed pagination (first, last and a window around the current page) instead of one link per page.
     // +5 lines R21: a flash message lists its details (the rows an import or feed sync refused, and why).

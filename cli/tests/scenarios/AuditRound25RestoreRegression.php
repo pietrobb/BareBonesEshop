@@ -118,11 +118,13 @@ try {
     MaintenanceMode::leave($r25rApp);
 
     // 4. The command the window names keeps --force and --i-stopped-writers. The real cli/restore.php is killed after arm().
-    $r25rCli = (string)file_get_contents($r25rApp . '/cli/restore.php');
+    // R70: the window is RestoreRun's; the killed copy defines it before the autoloader would load the real one.
+    $r25rCli = (string)file_get_contents($r25rApp . '/src/RestoreRun.php');
     $r25rArmAt = strpos($r25rCli, 'MaintenanceMode::arm($root,');
     $r25rArmEnd = $r25rArmAt === false ? false : strpos($r25rCli, ");\n", $r25rArmAt);
     assert_true($r25rArmEnd !== false, 'R25 restore: the arm() call of cli/restore.php is found for the kill probe');
-    file_put_contents($r25rApp . '/cli/restore-killed.php', substr($r25rCli, 0, (int)$r25rArmEnd + 3) . "exit(9);\n" . substr($r25rCli, (int)$r25rArmEnd + 3));
+    file_put_contents($r25rApp . '/cli/RestoreRunKilled.php', substr($r25rCli, 0, (int)$r25rArmEnd + 3) . "exit(9);\n" . substr($r25rCli, (int)$r25rArmEnd + 3));
+    file_put_contents($r25rApp . '/cli/restore-killed.php', str_replace("require_once __DIR__ . '/../src/autoload.php';", "require_once __DIR__ . '/../src/autoload.php';\nrequire_once __DIR__ . '/RestoreRunKilled.php';", (string)file_get_contents($r25rApp . '/cli/restore.php')));
     $r25rRun = $r25rPhp([$r25rApp . '/cli/restore-killed.php', $r25rGood, '--files', '--force', '--i-stopped-writers', '--yes']);
     assert_equals([9, [true, $r25rReason($r25rGood, ' --files --force --i-stopped-writers')]], [$r25rRun['exit'], $r25rState()],
         'R25 restore: the command an interrupted restore names is the one that ran, with --force and --i-stopped-writers — ' . trim(substr($r25rRun['output'], -160)));

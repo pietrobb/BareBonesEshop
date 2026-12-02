@@ -100,7 +100,7 @@ echo $m->invoke(null, $argv[1]) ? "claimed" : "refused";
         $r26lSource = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/MaintenanceMode.php');
         assert_true(!str_contains($r26lSource, 'FileOwnership::handOver') && str_contains($r26lSource, "@fopen(\$path, 'x+')"),
             'R26 step lock: no hand-over and no link-following open of the lock');
-        $r26lRestore = (string)file_get_contents(TEST_CLI_DIR . '/restore.php');
+        $r26lRestore = (string)file_get_contents(TEST_CLI_DIR . '/restore.php') . (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/RestoreRun.php');
         assert_true(preg_match('/try \{\s*\$claimed = MaintenanceMode::claim\(\$root\);/', $r26lRestore) === 1,
             'R26 step lock: cli/restore.php refuses with the lock\'s reason instead of dying on an uncaught exception');
     }

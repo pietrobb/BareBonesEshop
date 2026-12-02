@@ -122,11 +122,13 @@ try {
     // 7. Capability review run 375: a restore killed ON TOP of a failed update or migration. Its own window (restore_scope)
     //    replaced the marker and dropped the earlier failure, so the next restore that covered it reopened the shop on
     //    half-replaced code or a half-migrated schema. The real cli/restore.php is killed right after its arm().
-    $r24rCliCopy = (string)file_get_contents($r24rApp . '/cli/restore.php');
+    // R70: the window is RestoreRun's; the killed copy defines it before the autoloader would load the real one.
+    $r24rCliCopy = (string)file_get_contents($r24rApp . '/src/RestoreRun.php');
     $r24rArmAt = strpos($r24rCliCopy, 'MaintenanceMode::arm($root,');
     $r24rArmEnd = $r24rArmAt === false ? false : strpos($r24rCliCopy, ");\n", $r24rArmAt);
     assert_true($r24rArmEnd !== false, 'R24 restore: the arm() call of cli/restore.php is found for the kill probe');
-    file_put_contents($r24rApp . '/cli/restore-killed.php', substr($r24rCliCopy, 0, (int)$r24rArmEnd + 3) . "exit(9);\n" . substr($r24rCliCopy, (int)$r24rArmEnd + 3));
+    file_put_contents($r24rApp . '/cli/RestoreRunKilled.php', substr($r24rCliCopy, 0, (int)$r24rArmEnd + 3) . "exit(9);\n" . substr($r24rCliCopy, (int)$r24rArmEnd + 3));
+    file_put_contents($r24rApp . '/cli/restore-killed.php', str_replace("require_once __DIR__ . '/../src/autoload.php';", "require_once __DIR__ . '/../src/autoload.php';\nrequire_once __DIR__ . '/RestoreRunKilled.php';", (string)file_get_contents($r24rApp . '/cli/restore.php')));
     $r24rUpdate = 'update 24.0.1 failed half-way (r24 probe); run php cli/update.php rollback --snapshot=r24-probe --force';
     foreach ([[$r24rUpdate, '', 'an update'], [$r24rMigrate, '', 'a migration'], [$r24rUpdate, '--files', 'an update (database + files restore)']] as [$r24rOther, $r24rFlag, $r24rWhat]) {
         MaintenanceMode::fail($r24rApp, $r24rOther);
@@ -145,7 +147,7 @@ try {
     }
 
     // The reason the test kills with is the one cli/restore.php arms with.
-    $r24rCli = (string)file_get_contents($r24rRepo . '/cli/restore.php');
+    $r24rCli = (string)file_get_contents($r24rRepo . '/cli/restore.php') . (string)file_get_contents($r24rRepo . '/src/RestoreRun.php');
     assert_true(str_contains($r24rCli, 'MaintenanceMode::arm($root, "cli/restore.php {$remotePath} was interrupted before it finished; check the database and files, then run {$restoreCommand} again"')
         && str_contains($r24rCli, "\$failAbout = MaintenanceMode::about(['restore_scope' => \$failScope]"), // R25: + the carried failures
         'R24 restore: cli/restore.php arms its window with the reason and restore_scope this test simulates');

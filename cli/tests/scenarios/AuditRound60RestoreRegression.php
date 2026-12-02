@@ -103,5 +103,5 @@ $r60rRm($r60rRoot);
 $r60rWorker = (string)file_get_contents(TEST_CLI_DIR . '/worker.php');
 assert_true(!str_contains($r60rWorker, "'import_process'") && !method_exists(WorkerJobs::class, 'handleImportProcess'),
     'R60 worker: no import_process handler (nothing creates the job; a forged one imported any CSV)');
-assert_true(str_contains((string)file_get_contents(TEST_CLI_DIR . '/restore.php'), 'mail.json'),
+assert_true(str_contains((string)file_get_contents(TEST_CLI_DIR . '/restore.php') . (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/RestoreRun.php'), 'mail.json'),
     'R60 restore: cli/restore.php names mail.json among the files set aside');

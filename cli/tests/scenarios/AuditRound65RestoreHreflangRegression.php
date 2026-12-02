@@ -69,7 +69,7 @@ try {
     gc_collect_cycles();
 }
 $r65rRm($r65rRoot);
-$r65rCli = (string)file_get_contents(TEST_CLI_DIR . '/restore.php');
+$r65rCli = (string)file_get_contents(TEST_CLI_DIR . '/restore.php') . (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/RestoreRun.php');
 assert_true(str_contains($r65rCli, "\$files['kept_live']") && str_contains($r65rCli, 'kept live:'),
     'R65 medium 7: cli/restore.php names the kept invoice PDFs and downloads and where the backup\'s copies are');
 

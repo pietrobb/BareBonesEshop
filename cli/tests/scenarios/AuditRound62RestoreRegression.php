@@ -131,7 +131,7 @@ foreach (['sk', 'cs', 'en', 'de', 'pl', 'hu', 'es'] as $r62rLang) {
     $r62rStrings = require dirname(TEST_CLI_DIR) . '/lang/' . $r62rLang . '.php';
     assert_true(trim((string)($r62rStrings['admin.doctor.backup_set_aside'] ?? '')) !== '', "R62 i18n {$r62rLang}: the dashboard names the set-aside check");
 }
-$r62rCli = (string)file_get_contents(TEST_CLI_DIR . '/restore.php');
+$r62rCli = (string)file_get_contents(TEST_CLI_DIR . '/restore.php') . (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/RestoreRun.php');
 $r62rRunbook = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/docs/OPERATIONS_RUNBOOK.md');
 assert_true(str_contains($r62rCli, DataOverrides::SHIPPING_METHODS) && !str_contains($r62rCli, 'shipping.json')
     && str_contains($r62rRunbook, '`shipping-methods.json`') && !str_contains($r62rRunbook, '`shipping.json`, the GDPR salt'),

@@ -544,6 +544,58 @@ class BackupService
         return $rp;
     }
 
+    /** R70 (review round 29, medium 1): the stored object $remotePath as storage lists it (meta, size), or null. */
+    public static function stored(string $remotePath): ?array
+    {
+        return self::storedRow($remotePath);
+    }
+
+    /** R70: a private staged file (its directory is swept once this process is gone) and its removal, for BackupBundle. */
+    public static function stagedFile(string $suffix): string
+    {
+        return self::stagingPath($suffix);
+    }
+
+    public static function discardStaged(?string $path): void
+    {
+        self::removeStagedFile($path);
+    }
+
+    /** R70: $fn under the backup lock (no backup, restore or rotation meanwhile). */
+    public static function locked(Closure $fn): mixed
+    {
+        $lock = self::acquireLock();
+        try {
+            return $fn();
+        } finally {
+            self::releaseLock($lock);
+        }
+    }
+
+    /**
+     * R70 (review round 29, medium 2): a read handle on the stored object. Local storage is read in place; another
+     * adapter's copy is staged privately ($staged, swept if this process dies) for the caller to discard.
+     * @return resource
+     */
+    public static function openStored(string $remotePath, ?string &$staged)
+    {
+        $staged = null;
+        if (self::$storage instanceof LocalBackupStorage) {
+            $abs = self::$storage->localPath($remotePath);
+            $handle = is_link($abs) ? false : @fopen($abs, 'rb');
+        } else {
+            $staged = self::stagingPath('.download');
+            self::$storage->get($remotePath, $staged);
+            $handle = @fopen($staged, 'rb');
+        }
+        if ($handle === false) {
+            self::removeStagedFile($staged);
+            $staged = null;
+            throw new RuntimeException("Backup object cannot be read: {$remotePath}");
+        }
+        return $handle;
+    }
+
     private static function storedRow(string $remotePath): ?array
     {
         $prefix = dirname($remotePath);
@@ -656,9 +708,27 @@ class BackupService
         return self::$processUid;
     }
 
+    /**
+     * R70 (review round 29, medium 2): R69's admin download copied the whole backup (config.php, the customers) to
+     * tempnam(sys_get_temp_dir(), 'bbe-backup-'), and an interrupted download left that plain copy for good. Removes such a
+     * file of this user's once it is an hour old (a download still running during the upgrade keeps its copy).
+     */
+    public static function sweepDownloadCopies(): void
+    {
+        $uid = PHP_OS_FAMILY === 'Windows' ? null : self::processUid();
+        foreach (glob(PathPattern::quote(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . 'bbe-backup-*') ?: [] as $path) {
+            if (!preg_match('/^bbe-backup-[A-Za-z0-9]{6}$/D', basename($path))) continue;
+            $stat = @lstat($path);
+            if (!is_array($stat) || ($stat['mode'] & 0170000) !== 0100000 || (int)$stat['mtime'] > time() - 3600) continue;
+            if (PHP_OS_FAMILY !== 'Windows' && ($uid === null || (int)$stat['uid'] !== $uid)) continue;
+            if (@unlink($path)) self::log("Staging: removed {$path}, a backup copy an interrupted admin download left");
+        }
+    }
+
     /** Removes the staging directories whose process is gone (their .owner lock is free). */
     private static function sweepStaging(): void
     {
+        self::sweepDownloadCopies();
         foreach (glob(PathPattern::quote(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . 'bbe-backup-*', GLOB_ONLYDIR) ?: [] as $dir) {
             // A minute old at least: a directory just made may not hold its lock yet.
             if (isset(self::$stagingLocks[$dir]) || is_link($dir) || !preg_match('/^bbe-backup-[0-9a-f]{32}$/', basename($dir))

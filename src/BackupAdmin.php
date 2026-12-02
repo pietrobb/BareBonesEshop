@@ -4,18 +4,23 @@ declare(strict_types=1);
 /**
  * R69 (review round 28, low): Admin → Backups. A merchant without a command line could neither make a backup nor take
  * one off the server (only cli/backup.php could). The admin makes one at once, in the request itself (not the worker's
- * time-limited pass), and downloads the database and files archive of any listed backup. Restore stays on the command
- * line (cli/restore.php): it swaps the live database.
+ * time-limited pass).
+ *
+ * R70 (review round 29, mediums 1 and 2): a download is the whole backup in one file (BackupBundle: database, files
+ * archive and their metadata), streamed from the storage; it was the database or the files archive alone, which
+ * cli/restore.php refused, copied in full to the temporary directory first, where an interrupted download left it. The
+ * admin also restores a listed backup (RestoreRun, as cli/restore.php) and stores an uploaded bundle (a new server).
  */
 final class BackupAdmin
 {
     /** Backups listed on the page (newest first). */
     public const LISTED = 20;
 
-    /** @var array{0: PDO, 1: array, 2: string}|null tests: another database, backup config and shop root */
+    /** @var array{0: PDO|string, 1: array, 2: string}|null tests: another database (or its SQLite file), backup config and shop root */
     private static ?array $override = null;
 
-    public static function useBackups(?PDO $db, array $config = [], string $root = ''): void
+    /** Tests: $db a connection, or a SQLite file opened afresh at each use (a restore must be able to close it). */
+    public static function useBackups(PDO|string|null $db, array $config = [], string $root = ''): void
     {
         self::$override = $db === null ? null : [$db, $config, $root];
     }
@@ -23,7 +28,13 @@ final class BackupAdmin
     private static function init(): void
     {
         [$db, $config, $root] = self::$override ?? [Db::get(), null, dirname(__DIR__)];
+        if (is_string($db)) $db = new PDO('sqlite:' . $db, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
         BackupService::init($db, $config, $root);
+    }
+
+    private static function root(): string
+    {
+        return self::$override[2] ?? dirname(__DIR__);
     }
 
     /** Null when a backup can be made, else why not (in English, as the doctor says it). */
@@ -65,30 +76,86 @@ final class BackupAdmin
         return $meta;
     }
 
-    /** $requested when it is a listed backup or its files archive (exactly as listed), else null. */
+    /** $requested when it is a listed backup (exactly as listed), else null. */
     public static function downloadable(string $requested): ?string
     {
         if ($requested === '') return null;
         foreach (self::restorePoints() as $point) {
-            if ($requested === $point['path'] || $requested === $point['files']) return $requested;
+            if ($requested === $point['path']) return $requested;
         }
         return null;
     }
 
-    /** A private local copy of the stored object $remotePath (downloadable()); the caller sends and deletes it. */
-    public static function fetch(string $remotePath, string $actor): string
+    /**
+     * Sends the bundle of the listed backup $remotePath to $out (default: the response, with its headers). Nothing is
+     * copied to the temporary directory for local storage; another adapter's staged copy is removed also when the
+     * download is cut off (a shutdown function; its private directory is swept if the process is killed).
+     * @param resource|null $out
+     */
+    public static function sendBundle(string $remotePath, string $actor, $out = null): bool
     {
         self::init();
-        $local = tempnam(sys_get_temp_dir(), 'bbe-backup-');
-        if ($local === false) throw new RuntimeException('No temporary file for the download');
-        @chmod($local, 0600);
+        BackupService::sweepDownloadCopies();
+        $members = BackupBundle::open($remotePath);
+        $closed = false;
+        $close = static function () use (&$closed, $members): void {
+            if ($closed) return;
+            $closed = true;
+            BackupBundle::close($members);
+        };
+        register_shutdown_function($close);
         try {
-            BackupService::storage()->get($remotePath, $local);
-        } catch (Throwable $e) {
-            @unlink($local);
-            throw $e;
+            AuditLog::log('backup', 0, null, ['remote_path' => $remotePath], 'Backup downloaded in the admin by ' . $actor);
+            if ($out === null) {
+                while (ob_get_level() > 0) ob_end_clean();
+                header('Content-Type: application/x-tar');
+                header('Content-Disposition: attachment; filename="' . BackupBundle::filename($remotePath) . '"');
+                header('Content-Length: ' . BackupBundle::length($members));
+                header('Cache-Control: no-store, private');
+                $out = fopen('php://output', 'wb');
+            }
+            return BackupBundle::write($members, $out);
+        } finally {
+            $close();
         }
-        AuditLog::log('backup', 0, null, ['remote_path' => $remotePath], 'Backup downloaded in the admin by ' . $actor);
-        return $local;
+    }
+
+    /**
+     * Restores the listed backup $remotePath (with its files archive when $withFiles) as cli/restore.php does, in this
+     * request: the shop is closed (503) meanwhile, a pre-restore snapshot is taken first, and an older backup's schema
+     * is migrated to the code's. Returns the exit code (RestoreRun::run()) and what the run reported.
+     * @return array{code: int, lines: list<string>}
+     */
+    public static function restore(string $remotePath, bool $withFiles, string $actor): array
+    {
+        self::init();
+        if (!BackupService::isEnabled()) throw new RuntimeException('Backups are switched off (backup.enabled in config.php).');
+        if (BackupService::busy()) throw new RuntimeException('Another backup or restore is running; try again in a few minutes.');
+        if (function_exists('set_time_limit')) @set_time_limit(0);
+        ignore_user_abort(true);
+        $lines = [];
+        $collect = static function (string $line) use (&$lines): void {
+            foreach (preg_split('/\R/', rtrim($line)) ?: [] as $part) if ($part !== '') $lines[] = $part;
+        };
+        // The maintenance window keeps out web traffic and the worker, which a MySQL restore needs stopped.
+        $code = RestoreRun::run(self::root(), $remotePath, ['files' => $withFiles, 'writers_stopped' => true, 'migrate' => true], $collect, $collect);
+        try {
+            AuditLog::log('backup', 0, null, ['remote_path' => $remotePath, 'files' => $withFiles, 'exit_code' => $code],
+                ($code === 0 ? 'Backup restored in the admin by ' : 'Backup restore failed in the admin, by ') . $actor);
+        } catch (Throwable $e) {
+            $lines[] = 'Audit log not written: ' . $e->getMessage();
+        }
+        BackupService::log("ADMIN RESTORE path={$remotePath} files=" . ($withFiles ? 'yes' : 'no') . " exit={$code} by={$actor}");
+        return ['code' => $code, 'lines' => $lines];
+    }
+
+    /** Stores the backup of the uploaded bundle $tarPath (BackupBundle::import()); returns its storage path. */
+    public static function import(string $tarPath, string $actor): string
+    {
+        self::init();
+        if (!BackupService::isEnabled()) throw new RuntimeException('Backups are switched off (backup.enabled in config.php).');
+        $path = BackupBundle::import($tarPath);
+        AuditLog::log('backup', 0, null, ['remote_path' => $path], 'Backup uploaded in the admin by ' . $actor);
+        return $path;
     }
 }
