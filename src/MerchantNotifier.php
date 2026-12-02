@@ -100,7 +100,16 @@ class MerchantNotifier {
         $stmt = Db::get()->prepare('SELECT items FROM withdrawal_requests WHERE id = ? AND order_id = ?');
         $stmt->execute([$statementId, $orderId]);
         $withdrawn = (array)(json_decode((string)$stmt->fetchColumn(), true) ?: []);
-        return array_values(array_filter($items, static fn(array $item): bool => array_key_exists((string)$item['id'], $withdrawn)));
+        $out = [];
+        foreach ($items as $item) {
+            if (!array_key_exists((string)$item['id'], $withdrawn)) continue;
+            // R70 (review round 29, low): a statement may withdraw part of a line — its units, not the line's.
+            $units = max(1, min((int)$withdrawn[(string)$item['id']], (int)$item['quantity']));
+            $item['total'] = intdiv((int)$item['total'] * $units, max(1, (int)$item['quantity']));
+            $item['quantity'] = $units;
+            $out[] = $item;
+        }
+        return $out;
     }
 
     /** The order lines of a return request with the quantity asked to be returned. */

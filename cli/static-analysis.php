@@ -370,7 +370,7 @@ $architectureBudgets = [
     'src/Entrypoints/Storefront/GuestPages.php' => ['lines' => 138, 'functions' => 7, 'max_function_lines' => 32, 'coupling' => 10],
     'src/Entrypoints/Storefront/ProductStatusPages.php' => ['lines' => 20, 'functions' => 1, 'max_function_lines' => 18, 'coupling' => 3],
     // R8 withdrawal function: identify → review → confirm; the rules live in Withdrawal.
-    /* R66: the refund IBAN of an offline-paid order; R68 (M7b): a missing required IBAN, the hint (+3); R70 (M3): a domestic account shown as its IBAN to confirm (+5, +1 coupling) */ 'src/Entrypoints/Storefront/WithdrawalPages.php' => ['lines' => 79, 'functions' => 1, 'max_function_lines' => 77, 'coupling' => 6],
+    /* R66: the refund IBAN of an offline-paid order; R68 (M7b): a missing required IBAN, the hint (+3); R70 (M3): a domestic account shown as its IBAN to confirm (+5, +1 coupling); R70 (low): units per line (+4) */ 'src/Entrypoints/Storefront/WithdrawalPages.php' => ['lines' => 83, 'functions' => 1, 'max_function_lines' => 81, 'coupling' => 6],
     /* R68 (M7b + L6): the e-mailed link to give or confirm the refund's IBAN; R69: the IBAN on file retyped in full (+1); R70 (M3): a domestic account shown as its IBAN to confirm (+5) */ 'src/Entrypoints/Storefront/RefundAccountPages.php' => ['lines' => 51, 'functions' => 1, 'max_function_lines' => 43, 'coupling' => 4],
     // R8 complaint form: identify → line, defect, remedy; the rules live in Complaints (order lookup shared with Withdrawal).
     'src/Entrypoints/Storefront/ComplaintPages.php' => ['lines' => 66, 'functions' => 1, 'max_function_lines' => 64, 'coupling' => 8],

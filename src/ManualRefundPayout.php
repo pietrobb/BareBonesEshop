@@ -165,9 +165,22 @@ final class ManualRefundPayout {
         // R69 (review round 28, low): the issue time rides in the token (its hash covers it, so it cannot be changed):
         // returnByIbanToken() refuses it after IBAN_LINK_DAYS. Was: valid until used.
         $token = bin2hex(random_bytes(24)) . sprintf('%08x', $now ?? time());
-        Db::get()->prepare('UPDATE rma_requests SET iban_token = ? WHERE id = ? AND store_id = ?')
-            ->execute([hash('sha256', $token), $rmaId, StoreContext::current()->id()]);
-        return $token;
+        // R70 (review round 29, low): only while the IBAN may not be paid to yet (ibanUsable(), checked in the same
+        // statement) — one confirmed after the caller read the return gets no new link that could replace it.
+        $unconfirmed = Db::hasColumn('rma_requests', 'iban_source')
+            ? " AND (refund_iban IS NULL OR refund_iban = '' OR (iban_source = ? AND (iban_confirmed_at IS NULL OR iban_confirmed_at = '')))" : '';
+        $stmt = Db::get()->prepare('UPDATE rma_requests SET iban_token = ? WHERE id = ? AND store_id = ?' . $unconfirmed);
+        $stmt->execute(array_merge([hash('sha256', $token), $rmaId, StoreContext::current()->id()], $unconfirmed !== '' ? [self::SOURCE_WITHDRAWAL_FORM] : []));
+        return $stmt->rowCount() === 1 ? $token : '';
+    }
+
+    /**
+     * R70 (review round 29, low): the link $token replaced ($previousHash: the stored hash before it) is put back — its
+     * e-mail did not go out, so the customer still has only the old link. Nothing when the token was used or replaced since.
+     */
+    public static function restoreIbanToken(int $rmaId, string $token, string $previousHash): void {
+        Db::get()->prepare('UPDATE rma_requests SET iban_token = ? WHERE id = ? AND store_id = ? AND iban_token = ?')
+            ->execute([$previousHash !== '' ? $previousHash : null, $rmaId, StoreContext::current()->id(), hash('sha256', $token)]);
     }
 
     /**

@@ -28,7 +28,10 @@ function renderWithdrawal(): string {
                 [$ibanError, $values['refund_iban']] = [$prompt['text'], $prompt['iban']];
             } elseif ($refusal === null && $step === 'confirm') {
                 $itemIds = array_map('intval', array_filter((array)($_POST['items'] ?? []), 'is_scalar'));
-                $result = Withdrawal::submit($order, $values['name'], $itemIds, $values['reason'], isset($_POST['refund_iban']) ? $values['refund_iban'] : null);
+                // R70 (review round 29, low): how many units of each line (order_item id => units; the rest stays open).
+                $quantities = [];
+                foreach ((array)($_POST['qty'] ?? []) as $itemId => $qty) if (is_scalar($qty)) $quantities[(int)$itemId] = Security::int($qty);
+                $result = Withdrawal::submit($order, $values['name'], $itemIds, $values['reason'], isset($_POST['refund_iban']) ? $values['refund_iban'] : null, $quantities);
                 $refusal = $result['error'];
                 if ($result['ok']) {
                     $view['done'] = $t(match ($result['confirmation']) { 'sent' => 'withdrawal.done', 'logged' => 'withdrawal.done_logged', default => 'withdrawal.done_no_mail' },
@@ -72,6 +75,7 @@ function renderWithdrawal(): string {
         'continue_label' => $t('withdrawal.continue'),
         'review_hint' => $t('withdrawal.review_hint'),
         'items_label' => $t('withdrawal.items'),
+        'qty_label' => $t('quantity'),
         'confirm_label' => $t('withdrawal.confirm'),
         'iban_label' => $t('account.refund_iban'),
         'iban_hint' => $t('account.refund_iban_hint'),
