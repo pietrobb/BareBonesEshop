@@ -34,9 +34,12 @@ class Withdrawal {
         return $order;
     }
 
-    /** null when the consumer may still withdraw, else 'not_applicable' or 'period_over'. */
+    /** null when the consumer may still withdraw, else 'not_applicable', 'business' or 'period_over'. */
     public static function refusal(array $order, ?int $now = null): ?string {
         if (in_array((string)($order['status'] ?? ''), self::CLOSED_STATUSES, true)) return 'not_applicable';
+        // R70 (review round 29, medium 6): a business purchase has no consumer right of withdrawal. Was: the statement was
+        // taken and its confirmation promised the delivery refund.
+        if (self::businessPurchase($order)) return 'business';
         if (!self::withinPeriod($order, $now)) return 'period_over';
         if (self::openItems($order) !== []) return null;
         // R68 (review round 27, medium M7d): nothing left to withdraw from because the rest is digital content supplied with
@@ -152,12 +155,27 @@ class Withdrawal {
      * from (art. 16(m)); without that consent it stays withdrawable.
      */
     public static function openItems(array $order): array {
-        $withdrawn = [];
-        foreach (self::forOrder((int)$order['id']) as $statement) {
-            foreach ((array)(json_decode((string)$statement['items'], true) ?: []) as $itemId => $qty) $withdrawn[(int)$itemId] = true;
+        // R70 (review round 29, low): a statement may withdraw part of a line; the rest of it stays open ('quantity': the
+        // units not withdrawn from yet).
+        $withdrawn = self::withdrawnUnits((int)$order['id']);
+        $waived = self::waivedItemIds((int)$order['id']);
+        $open = [];
+        foreach (Orders::items((int)$order['id']) as $item) {
+            $left = (int)$item['quantity'] - ($withdrawn[(int)$item['id']] ?? 0);
+            if (isset($waived[(int)$item['id']]) || $left <= 0) continue;
+            $item['quantity'] = $left;
+            $open[] = $item;
         }
-        $withdrawn += self::waivedItemIds((int)$order['id']);
-        return array_values(array_filter(Orders::items((int)$order['id']), static fn(array $item): bool => !isset($withdrawn[(int)$item['id']])));
+        return $open;
+    }
+
+    /** Units of each order line (order_item id => units) the order's withdrawal statements withdrew from. @return array<int, int> */
+    private static function withdrawnUnits(int $orderId): array {
+        $units = [];
+        foreach (self::forOrder($orderId) as $statement) {
+            foreach ((array)(json_decode((string)$statement['items'], true) ?: []) as $itemId => $qty) $units[(int)$itemId] = ($units[(int)$itemId] ?? 0) + max(0, (int)$qty);
+        }
+        return $units;
     }
 
     /**
@@ -189,11 +207,8 @@ class Withdrawal {
      * through the account withdrew without a separate statement (was: no statement, no delivery refund).
      */
     public static function withdrewAllGoods(array $order, array $physical): bool {
-        $statements = self::forOrder((int)$order['id']);
-        $covered = [];
-        foreach ($statements as $statement) {
-            foreach ((array)(json_decode((string)$statement['items'], true) ?: []) as $itemId => $qty) $covered[(int)$itemId] = true;
-        }
+        // R70 (review round 29, low): all units of a line, not any of them (a statement may withdraw part of it).
+        $covered = self::withdrawnUnits((int)$order['id']);
         $timely = [];
         foreach (Rma::forOrder((int)$order['id']) as $rma) {
             if ((string)$rma['status'] === 'rejected') continue;
@@ -202,7 +217,7 @@ class Withdrawal {
             foreach (Rma::items((int)$rma['id']) as $item) $timely[(int)$item['order_item_id']] = ($timely[(int)$item['order_item_id']] ?? 0) + (int)$item['quantity'];
         }
         foreach ($physical as $item) {
-            if (!isset($covered[(int)$item['id']]) && ($timely[(int)$item['id']] ?? 0) < (int)$item['quantity']) return false;
+            if (max($covered[(int)$item['id']] ?? 0, $timely[(int)$item['id']] ?? 0) < (int)$item['quantity']) return false;
         }
         return true;
     }
@@ -334,9 +349,19 @@ class Withdrawal {
         foreach ((array)(json_decode((string)$statement['items'], true) ?: []) as $itemId => $qty) $items[(int)$itemId] = (int)$qty;
         $iban = (string)($statement['refund_iban'] ?? '');
         $iban = BankTransferInstructions::validIban($iban) ? $iban : '';
-        $reason = trim((string)$statement['reason']) !== '' ? (string)$statement['reason'] : 'Withdrawal from the contract, ' . ShopTime::stamp((string)$statement['received_at'], 'en');
-        [$created, $rmaId, $error] = $items === [] ? [false, null, 'no_items']
-            : Rma::create((int)$order['id'], null, $reason, $items, $iban !== '' ? $iban : null, (int)($order['customer_id'] ?? 0) ?: null, ManualRefundPayout::SOURCE_WITHDRAWAL_FORM);
+        // R70 (review round 29, low): in the order's language (was: English whatever the order's).
+        $locale = (string)($order['locale'] ?? '') ?: StoreContext::current()->defaultLocale();
+        $reason = trim((string)$statement['reason']) !== '' ? (string)$statement['reason']
+            : I18n::tIn('withdrawal.title', $locale) . ', ' . ShopTime::stamp((string)$statement['received_at'], $locale, (string)($order['store_id'] ?? '') ?: null);
+        try {
+            [$created, $rmaId, $error] = $items === [] ? [false, null, 'no_items']
+                : Rma::create((int)$order['id'], null, $reason, $items, $iban !== '' ? $iban : null, (int)($order['customer_id'] ?? 0) ?: null, ManualRefundPayout::SOURCE_WITHDRAWAL_FORM);
+        } catch (Throwable $e) {
+            // R70 (review round 29, low open from round 28): a failing Rma::create released no claim, so no later run
+            // opened the statement's return. Released, the next run (the delivery job's retry) tries again.
+            if ($linked) $db->prepare('UPDATE withdrawal_requests SET rma_id = NULL WHERE id = ? AND store_id = ? AND rma_id = 0')->execute([(int)$statement['id'], StoreContext::current()->id()]);
+            throw $e;
+        }
         if (!$created) {
             Logger::warning('withdrawal.return_not_opened', ['order_id' => (int)$order['id'], 'statement_id' => (int)$statement['id'], 'error' => $error]);
             // Another return claimed these lines (the statement is done); else the next run tries again.
@@ -364,11 +389,25 @@ class Withdrawal {
     public static function refundAccountMail(array $order, int $rmaId): string {
         $rma = Rma::byId($rmaId);
         if ($rma === null || ManualRefundPayout::ibanUsable($rma)) return 'skipped';
+        $previous = (string)($rma['iban_token'] ?? '');
         $token = ManualRefundPayout::issueIbanToken($rmaId);
         if ($token === '') return 'skipped';
         $seller = InvoiceService::sellerIdentity($order);
         $iban = (string)($rma['refund_iban'] ?? '');
-        $result = MailService::send('refund_account', (string)$order['customer_email'], (string)($order['locale'] ?? ''), [
+        // R70 (review round 29, low): the new link replaces the old one only once its e-mail went out (was: the old one
+        // stopped working even when the new one was never sent).
+        $sent = false;
+        try {
+            $result = self::sendRefundAccountMail($order, $rma, $token, $iban, $seller);
+            $sent = in_array(MailService::shownStatus($result), ['sent', 'logged'], true);
+            return MailService::shownStatus($result);
+        } finally {
+            if (!$sent) ManualRefundPayout::restoreIbanToken($rmaId, $token, $previous);
+        }
+    }
+
+    private static function sendRefundAccountMail(array $order, array $rma, string $token, string $iban, array $seller): array {
+        return MailService::send('refund_account', (string)$order['customer_email'], (string)($order['locale'] ?? ''), [
             'customer_name' => (string)$order['customer_name'],
             'order_number' => (string)$order['order_number'],
             'rma_number' => (string)$rma['rma_number'],
@@ -378,7 +417,6 @@ class Withdrawal {
             'seller_name' => (string)($seller['name'] ?? ''),
             'seller_email' => (string)($seller['email'] ?? ''),
         ], (int)$order['id']);
-        return MailService::shownStatus($result);
     }
 
     /** $path of the active store as an absolute URL (the configured app_url, else the store-relative path). */
@@ -397,13 +435,13 @@ class Withdrawal {
      * the refused parcel comes back as returned (openWithdrawnReturn()), or a return is opened before that.
      * @return array{ok: bool, error: ?string, id: int, received_at: string, confirmation: string, rma_id: int}
      */
-    public static function submit(array $order, string $name, array $itemIds, string $reason = '', ?string $refundIban = null): array {
+    public static function submit(array $order, string $name, array $itemIds, string $reason = '', ?string $refundIban = null, array $quantities = []): array {
         $name = mb_substr(trim($name), 0, 191);
         $reason = mb_substr(trim($reason), 0, 2000);
         $iban = '';
         if (self::asksIban($order)) {
             // R69 (review round 28, low): a Czech or Slovak account in its domestic form too (ManualRefundPayout::ibanFromInput()).
-            $iban = ManualRefundPayout::ibanFromInput((string)$refundIban, ManualRefundPayout::orderCountry($order));
+            $iban = ManualRefundPayout::ibanFromInput((string)$refundIban);
             if ($iban !== '' && !BankTransferInstructions::validIban($iban)) return ['ok' => false, 'error' => 'iban_invalid', 'id' => 0, 'received_at' => '', 'confirmation' => '', 'rma_id' => 0];
         }
         $db = Db::get();
@@ -417,8 +455,13 @@ class Withdrawal {
             }
             $wanted = array_flip(array_map('intval', $itemIds));
             $lines = [];
+            // R70 (review round 29, low): $quantities (order_item id => units) withdraws part of a line, at most what is
+            // still open of it; a line without one withdraws all of that.
             foreach (self::openItems($order) as $item) {
-                if (isset($wanted[(int)$item['id']])) $lines[(int)$item['id']] = $item;
+                if (!isset($wanted[(int)$item['id']])) continue;
+                $asked = (int)($quantities[(int)$item['id']] ?? 0);
+                if ($asked > 0) $item['quantity'] = min($asked, (int)$item['quantity']);
+                $lines[(int)$item['id']] = $item;
             }
             if ($lines === []) {
                 $db->rollBack();
@@ -448,9 +491,21 @@ class Withdrawal {
             $statement = Db::get()->prepare('SELECT * FROM withdrawal_requests WHERE id = ?');
             $statement->execute([$id]);
             $row = $statement->fetch(PDO::FETCH_ASSOC);
-            if ($row) $rmaId = self::openStatementReturn($order, $row);
+            // R70 (review round 29, low): the statement is recorded and acknowledged; a return that failed to open (its
+            // claim released) does not turn that into an error page.
+            try {
+                if ($row) $rmaId = self::openStatementReturn($order, $row);
+            } catch (Throwable $e) {
+                Logger::warning('withdrawal.return_not_opened', ['order_id' => (int)$order['id'], 'statement_id' => $id, 'exception_type' => get_class($e)]);
+            }
         }
         return ['ok' => true, 'error' => null, 'id' => $id, 'received_at' => $receivedAt, 'confirmation' => $confirmation, 'rma_id' => $rmaId];
+    }
+
+    /** Whether the order's physical goods are not all withdrawn from yet (digital-only orders have no delivery: false). */
+    private static function partialWithdrawal(array $order): bool {
+        $physical = array_values(array_filter(Orders::items((int)$order['id']), static fn(array $item): bool => !Inventory::isDigitalLine($item)));
+        return $physical !== [] && !self::withdrewAllGoods($order, $physical);
     }
 
     /** Acknowledgement of receipt on a durable medium: the statement as received and when. */
@@ -464,6 +519,9 @@ class Withdrawal {
             'reason' => $reason,
             // R69 (review round 28, low): cash on delivery is refunded by bank transfer, not "the same way you paid".
             'cash_on_delivery' => OrderWorkflow::isCashOnDelivery($order),
+            // R70 (review round 29, low): the delivery is refunded only when all goods are withdrawn from
+            // (InvoiceService::withdrawnDeliveryLine()); a partial withdrawal is not promised it.
+            'partial_withdrawal' => self::partialWithdrawal($order),
             'seller_name' => (string)($seller['name'] ?? ''),
             'seller_email' => (string)($seller['email'] ?? ''),
         ], (int)$order['id']);

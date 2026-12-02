@@ -253,7 +253,7 @@ try {
         [$r23mUnderFailed['exit'], MaintenanceMode::failed($r23mApp), $r23mReason($r23mApp)],
         'R23 restore: a failed window found before stays after the restore (the restore does not fix what it names) — ' . trim(substr($r23mUnderFailed['output'], -160)));
     MaintenanceMode::leave($r23mApp);
-    $r23mRestoreCli = (string)file_get_contents($r23mRepo . '/cli/restore.php');
+    $r23mRestoreCli = (string)file_get_contents($r23mRepo . '/cli/restore.php') . (string)file_get_contents($r23mRepo . '/src/RestoreRun.php');
     assert_true(preg_match('/MaintenanceMode::enter\(\$root.*MaintenanceMode::arm\(\$root.*BackupService::restore\(/s', $r23mRestoreCli) === 1,
         'R23 restore: cli/restore.php marks its window failed before it replaces anything (a killed restore keeps the shop closed)');
 } catch (Throwable $e) {

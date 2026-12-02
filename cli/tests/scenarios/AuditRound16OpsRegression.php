@@ -51,7 +51,7 @@ try {
         assert_true(str_contains($r16oError, 'not a backup in the backup storage') && str_contains($r16oError, '--list'),
             "R16 ops restore: {$r16oWhat} is refused with what restore.php takes ({$r16oError})");
     }
-    $r16oCli = (string)file_get_contents($r16oApp . '/cli/restore.php');
+    $r16oCli = (string)file_get_contents($r16oApp . '/cli/restore.php') . (string)file_get_contents($r16oApp . '/src/RestoreRun.php');
     assert_true(str_contains($r16oCli, 'BackupService::storagePath($remotePath)'), 'R16 ops restore: cli/restore.php resolves the given path through storagePath');
     assert_true(str_contains((string)file_get_contents($r16oApp . '/README.md'), 'relative to the backup storage'), 'R16 ops restore: README says which path restore.php takes');
 } catch (Throwable $e) {

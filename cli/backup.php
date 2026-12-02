@@ -6,7 +6,7 @@ require_once __DIR__ . '/cli-only.php';
  *
  * Usage:
  *   php cli/backup.php                       Default (cron) backup, label=scheduled — subject to retention GC
- *   php cli/backup.php --label=manual        Keep forever: manual/pre-migration/pre-restore-snapshot are never GC'd
+ *   php cli/backup.php --label=manual        Kept by GC outside the rotation (the newest retention.manual, within manual_max_age_days)
  *   php cli/backup.php --label=before-import Custom label (subject to retention GC)
  *   php cli/backup.php --gz                  Also produce gzipped copy
  *   php cli/backup.php --gc                  Also run retention GC

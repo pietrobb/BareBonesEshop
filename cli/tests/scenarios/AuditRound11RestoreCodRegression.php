@@ -61,7 +61,7 @@ try {
     assert_true(in_array($r11rSnapshot, $r11rPaths(), true), 'R11 H3: GC keeps the snapshot by its own rule');
     $r11rLatest = method_exists('BackupService', 'latestRestorePoint') ? BackupService::latestRestorePoint() : null;
     assert_equals($r11rSecond, (string)($r11rLatest['path'] ?? ''), 'R11 H3: --latest picks the newest real backup, never the newer snapshot of live');
-    $r11rCli = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/cli/restore.php');
+    $r11rCli = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/cli/restore.php') . (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/RestoreRun.php');
     assert_true(str_contains($r11rCli, 'BackupService::latestRestorePoint()'), 'R11 H3: cli/restore.php --latest uses that restore point');
 
     // Restoring an old snapshot while five newer ones exist: the prune of this restore does not delete its source.

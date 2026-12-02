@@ -118,7 +118,7 @@ try {
     $r54rSecond = BackupService::restoreFiles($r54rPath);
     assert_true(($r54rSecond['aside_dir'] ?? '') !== $r54rAside && is_file((string)($r54rSecond['aside_dir'] ?? '') . '/config.php') && is_file($r54rAside . '/config.php'),
         'R54 restore: a second restore gets a directory of its own and leaves the first one as it was');
-    $r54rCli = (string)file_get_contents(TEST_CLI_DIR . '/restore.php');
+    $r54rCli = (string)file_get_contents(TEST_CLI_DIR . '/restore.php') . (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/RestoreRun.php');
     assert_true(str_contains($r54rCli, "\$files['aside_dir']") && !str_contains($r54rCli, 'BackupService::asideDirectory()'),
         'R54 restore: cli/restore.php prints the directory this restore wrote to');
 } catch (Throwable $e) {

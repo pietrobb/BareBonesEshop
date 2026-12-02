@@ -24,6 +24,8 @@ final class PacketaTracking
     public const FLAGGED = [9 => 'returning', 10 => 'returned', 11 => 'cancelled', 17 => 'rejected', 18 => 'rejected', 20 => 'expired'];
     /** R68 (review round 27, low): Packeta codes after which a parcel changes no more: delivered, returned, cancelled. */
     public const FINAL_CODES = [7, 10, 11];
+    /** R70: the stored code of a parcel Packeta does not know (PacketIdFault) or whose AWB is no packet id (reported once). */
+    public const UNKNOWN_CODE = -1;
     /** R68: consecutive failed calls (Packeta unreachable, a wrong password) that end a run. */
     public const FAILURE_LIMIT = 5;
     /** R68: seconds one run may poll (all stores together); the rest waits for the next run. */
@@ -140,7 +142,18 @@ final class PacketaTracking
                 // R69 (review round 28, low): a fault of this one parcel (an AWB that is no packet id, a packet Packeta
                 // does not know) says nothing of Packeta: it neither counts towards the limit nor resets it. Was: five
                 // such parcels in a row ended the run with a false "Packeta unavailable" incident.
-                if (self::parcelFault($e)) continue;
+                if (self::parcelFault($e)) {
+                    // R70 (review round 29, low): reported for its order, once (UNKNOWN_CODE kept as its code). Was: only
+                    // logged and asked about again every run; nobody learnt the parcel cannot be tracked.
+                    $previous = $codes && $label['carrier_status_code'] !== null ? (int)$label['carrier_status_code'] : null;
+                    if ($previous === self::UNKNOWN_CODE) continue;
+                    if ($codes) $db->prepare('UPDATE shipping_labels SET carrier_status_code = ? WHERE id = ?')->execute([self::UNKNOWN_CODE, (int)$label['id']]);
+                    $counts['flagged']++;
+                    IncidentMonitor::report('shipping.packeta_parcel_unknown', 'shipping', 'warning', [
+                        'order_id' => (int)$label['order_id'], 'awb' => (string)$label['awb'], 'fault' => $e instanceof PacketaApiException ? $e->fault : 'invalid_awb',
+                    ]);
+                    continue;
+                }
                 if (++$run['failures'] >= self::FAILURE_LIMIT) {
                     IncidentMonitor::report('shipping.packeta_tracking_unavailable', 'shipping', 'warning', ['count' => $run['failures']]);
                     $run['stopped'] = true;

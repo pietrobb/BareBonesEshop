@@ -117,6 +117,6 @@ foreach (['sk', 'cs', 'en', 'de', 'pl', 'hu', 'es'] as $r61rLang) {
     $r61rStrings = require dirname(TEST_CLI_DIR) . '/lang/' . $r61rLang . '.php';
     assert_true(trim((string)($r61rStrings['admin.doctor.backup_restore_leftovers'] ?? '')) !== '', "R61 i18n {$r61rLang}: the dashboard names the restore-leftovers check");
 }
-$r61rCli = (string)file_get_contents(TEST_CLI_DIR . '/restore.php');
+$r61rCli = (string)file_get_contents(TEST_CLI_DIR . '/restore.php') . (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/RestoreRun.php');
 assert_true(str_contains($r61rCli, "\$files['destinations']") && str_contains($r61rCli, 'stores.json') && str_contains($r61rCli, 'set aside:'),
     'R61 restore: cli/restore.php lists each copy with its destination and counts the copies set aside');

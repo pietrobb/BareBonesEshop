@@ -71,7 +71,7 @@ try {
     sort($r53rSetAside);
     assert_equals(['themes/default/assets/shop.css', 'themes/default/assets/shop.js'], $r53rSetAside,
         'R53/R54 restore: only the missing theme files are reported as set aside');
-    assert_true(str_contains((string)file_get_contents(dirname(TEST_CLI_DIR) . '/cli/restore.php'), "\$files['quarantined']"),
+    assert_true(str_contains((string)file_get_contents(dirname(TEST_CLI_DIR) . '/cli/restore.php') . (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/RestoreRun.php'), "\$files['quarantined']"),
         'R53 restore: cli/restore.php warns about the files kept out of the web root');
 } catch (Throwable $e) {
     assert_true(false, 'R53 restore (' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine() . ')');

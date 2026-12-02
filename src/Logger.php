@@ -57,9 +57,11 @@ class Logger
         $append = static function () use ($path, $line, $cfg): bool {
             $dir = dirname($path);
             if (!is_dir($dir) && !@mkdir($dir, 0750, true) && !is_dir($dir)) return false;
-            if (is_link($dir)) return false;
-            self::rotate($path, (int)($cfg['structured_log_max_bytes'] ?? 10485760), (int)($cfg['structured_log_max_files'] ?? 5));
-            return self::appendNoFollow($path, $line);
+            $found = self::logDirectory($dir);
+            if ($found === null) return false;
+            $file = $found['path'] . DIRECTORY_SEPARATOR . basename($path);
+            self::rotate($found, $file, (int)($cfg['structured_log_max_bytes'] ?? 10485760), (int)($cfg['structured_log_max_files'] ?? 5));
+            return self::appendNoFollow($found, $file, $line);
         };
         if (!(class_exists('PrivateOwner', false) ? PrivateOwner::run($append) : $append())) {
             error_log(rtrim($line));
@@ -80,25 +82,75 @@ class Logger
     }
 
     /**
-     * R69 (review round 28, medium 2): appends $line to the regular file at exactly $path, never through a link — live's
-     * staging maintenance logs into a copy's private directory, which the staging account owns and could plant a symlink
-     * in. A new file is created with 'x' (O_EXCL never follows a link), the file is opened without O_CREAT ('r+': a
-     * dangling link creates nothing) and written only when the open file is the one $path names and has no other name.
+     * R70 (review round 29, medium 5): the log directory as found now — a directory, not a link — by its resolved path
+     * and identity (device, inode). The files are named by that path and checked against that identity after they are
+     * opened (stillDirectory()): a directory swapped for a link between the check and the open is not written through.
+     * Was: is_link($dir) once (from PHP's stat cache, too), then the open resolved the path again: with the directory
+     * swapped meanwhile, 2.7% of the lines went to the live shop's directory.
+     * @return array{path: string, dev: int, ino: int}|null
      */
-    private static function appendNoFollow(string $path, string $line): bool
+    private static function logDirectory(string $dir): ?array
     {
-        clearstatcache(true, $path);
-        if (@lstat($path) === false && ($new = @fopen($path, 'x')) !== false) fclose($new);
-        clearstatcache(true, $path);
-        if (is_link($path) || !is_file($path)) return false;
+        clearstatcache(true);
+        $found = @lstat($dir);
+        if (!is_array($found) || ($found['mode'] & 0170000) !== 0040000) return null;
+        $real = realpath($dir);
+        $resolved = $real === false ? false : @lstat($real);
+        if (!is_array($resolved) || $resolved['dev'] !== $found['dev'] || $resolved['ino'] !== $found['ino']) return null;
+        return ['path' => $real, 'dev' => (int)$found['dev'], 'ino' => (int)$found['ino']];
+    }
+
+    /** R70: $dir's path still names that directory (not a link to another one). */
+    private static function stillDirectory(array $dir): bool
+    {
+        clearstatcache(true);
+        $now = @lstat($dir['path']);
+        return is_array($now) && ($now['mode'] & 0170000) === 0040000 && $now['dev'] === $dir['dev'] && $now['ino'] === $dir['ino'];
+    }
+
+    /**
+     * R69 (review round 28, medium 2): the regular file at exactly $path, opened for writing, never through a link — live's
+     * staging maintenance logs into a copy's private directory, which the staging account owns and could plant a symlink
+     * in. The file is opened without O_CREAT ('r+': a dangling link creates nothing) and kept only when the open file is
+     * the one $path names in the log directory $dir and has no other name.
+     * R70 (review round 29, medium 5): a missing file is created under a random name (tempnam()) and linked to $path:
+     * link() refuses a name that exists, a planted link too, and never follows one. Was: fopen('x'), which PHP opens by
+     * the link's resolved target, so a dangling link planted after the check created its target (any file).
+     * @return resource|null
+     */
+    private static function openNoFollow(array $dir, string $path)
+    {
+        clearstatcache(true);
+        if (@lstat($path) === false && self::stillDirectory($dir)) {
+            $new = @tempnam($dir['path'], '.log-');
+            if (is_string($new)) {
+                if (dirname($new) === $dir['path']) {
+                    @chmod($new, 0666 & ~umask());
+                    @link($new, $path);
+                }
+                @unlink($new);
+            }
+        }
+        clearstatcache(true);
+        if (is_link($path) || !is_file($path)) return null;
         $handle = @fopen($path, 'r+');
-        if ($handle === false) return false;
+        if ($handle === false) return null;
+        $opened = fstat($handle);
+        clearstatcache(true);
+        $named = @lstat($path);
+        if (is_array($opened) && is_array($named) && ($named['mode'] & 0170000) === 0100000 && $opened['ino'] === $named['ino']
+            && $opened['dev'] === $named['dev'] && $opened['dev'] === $dir['dev'] && $opened['nlink'] === 1 && self::stillDirectory($dir)) {
+            return $handle;
+        }
+        fclose($handle);
+        return null;
+    }
+
+    private static function appendNoFollow(array $dir, string $path, string $line): bool
+    {
+        $handle = self::openNoFollow($dir, $path);
+        if ($handle === null) return false;
         try {
-            $opened = fstat($handle);
-            clearstatcache(true, $path);
-            $named = @lstat($path);
-            if (!is_array($opened) || !is_array($named) || ($named['mode'] & 0170000) !== 0100000 || $opened['ino'] !== $named['ino']
-                || $opened['dev'] !== $named['dev'] || $opened['nlink'] > 1) return false;
             // R29: without file locks (NFS without lockd, CIFS nobrl) LOCK_EX fails; the line is appended without it.
             $locked = @flock($handle, LOCK_EX);
             try {
@@ -111,18 +163,25 @@ class Logger
         }
     }
 
-    /** Size-based rotation (file → file.1 → … → file.N); a lock file keeps concurrent writers from rotating twice. */
-    private static function rotate(string $path, int $maxBytes, int $maxFiles): void
+    /**
+     * Size-based rotation (file → file.1 → … → file.N) under an exclusive lock on the log file itself, so concurrent
+     * writers do not rotate twice (a writer appending meanwhile waits for the lock and lands in file.1).
+     * R70 (review round 29, medium 5): the lock is the log file (openNoFollow()). Was: a separate file.lock opened with
+     * O_CREAT after is_link(), so a link swapped in between created any file, e.g. index.html in the web root.
+     */
+    private static function rotate(array $dir, string $path, int $maxBytes, int $maxFiles): void
     {
         clearstatcache(true, $path);
-        if ($maxBytes <= 0 || !is_file($path) || (int)filesize($path) < $maxBytes) return;
-        if (is_link($path . '.lock')) return; // R69: a planted link would create its target
-        $lock = @fopen($path . '.lock', 'c');
-        if ($lock === false) return;
+        if ($maxBytes <= 0 || is_link($path) || !is_file($path) || (int)filesize($path) < $maxBytes) return;
+        $handle = self::openNoFollow($dir, $path);
+        if ($handle === null) return;
         try {
-            if (!flock($lock, LOCK_EX)) return;
-            clearstatcache(true, $path);
-            if (!is_file($path) || (int)filesize($path) < $maxBytes) return;
+            if (!@flock($handle, LOCK_EX)) return;
+            $stat = fstat($handle);
+            clearstatcache(true);
+            $named = @lstat($path);
+            // Another writer may have rotated it while this one waited for the lock: then $path is a new file.
+            if (!is_array($stat) || (int)$stat['size'] < $maxBytes || !is_array($named) || $named['ino'] !== $stat['ino'] || !self::stillDirectory($dir)) return;
             $maxFiles = max(1, $maxFiles);
             @unlink($path . '.' . $maxFiles);
             for ($i = $maxFiles - 1; $i >= 1; $i--) {
@@ -130,8 +189,8 @@ class Logger
             }
             @rename($path, $path . '.1');
         } finally {
-            flock($lock, LOCK_UN);
-            fclose($lock);
+            @flock($handle, LOCK_UN);
+            fclose($handle);
         }
     }
 

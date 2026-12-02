@@ -88,7 +88,7 @@ class Rma {
             return [false, null, 'reason_required'];
         }
         // R69 (review round 28, low): a Czech or Slovak account in its domestic form too (ManualRefundPayout::ibanFromInput()).
-        $iban = ManualRefundPayout::ibanFromInput((string)$refundIban, ManualRefundPayout::orderCountry($order));
+        $iban = ManualRefundPayout::ibanFromInput((string)$refundIban);
         if ($iban !== '' && !BankTransferInstructions::validIban($iban)) return [false, null, 'iban_invalid'];
         // R68 (review round 27, low L1): a return no longer takes over the IBAN of the order's withdrawal statements: each
         // statement opens the return of its own lines carrying its IBAN (Withdrawal::openWithdrawnReturn()). Was: the

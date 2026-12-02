@@ -447,25 +447,30 @@ final class StagingClone
     /**
      * What the staging copy must not carry over: queued jobs and undelivered events of live (they would run again),
      * live's admin sessions and alert state. Tables that are not there (an older schema) are skipped.
+     * R70 (review round 29, low): each item named in the admin's language (say()). Was: table names and "feeds disabled
+     * (3)", "(not on this schema: HY000)" in English inside the translated "cleared on staging" line.
      * @return list<string>
      */
     public static function detach(PDO $db): array
     {
         $cleared = [];
-        foreach (['queue_jobs', 'event_outbox', 'webhook_deliveries', 'admin_sessions', 'operational_alert_state', 'operational_incidents'] as $table) {
+        $names = ['queue_jobs' => 'queued jobs', 'event_outbox' => 'undelivered events', 'webhook_deliveries' => 'webhook deliveries',
+            'admin_sessions' => 'admin sign-ins', 'operational_alert_state' => 'alert state', 'operational_incidents' => 'incidents'];
+        $missing = static fn(string $what, PDOException $e): string => self::say('detach_missing', '{what} (not on this schema: {code})', ['what' => $what, 'code' => $e->getCode()]);
+        foreach ($names as $table => $english) {
+            $what = self::say('detach_' . $table, $english);
             try {
-                $count = $db->exec('DELETE FROM ' . $table);
-                $cleared[] = "{$table} ({$count})";
+                $cleared[] = $what . ' (' . $db->exec('DELETE FROM ' . $table) . ')';
             } catch (PDOException $e) {
-                $cleared[] = "{$table} (not on this schema: " . $e->getCode() . ')';
+                $cleared[] = $missing($what, $e);
             }
         }
         // Supplier feeds are not fetched from staging (their URLs may carry the supplier's credentials and rate limits).
+        $what = self::say('detach_feeds', 'supplier feeds disabled');
         try {
-            $count = $db->exec('UPDATE feeds SET enabled = 0 WHERE enabled <> 0');
-            $cleared[] = "feeds disabled ({$count})";
+            $cleared[] = $what . ' (' . $db->exec('UPDATE feeds SET enabled = 0 WHERE enabled <> 0') . ')';
         } catch (PDOException $e) {
-            $cleared[] = 'feeds (not on this schema: ' . $e->getCode() . ')';
+            $cleared[] = $missing($what, $e);
         }
         return $cleared;
     }

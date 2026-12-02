@@ -15,6 +15,12 @@ function integrationsEveryStore(): bool {
 
 /** R68 (review round 27, low L5): a secret or a staging copy changes only with the admin's current password (throttled). */
 function integrationsReauthenticated(): bool {
+    // R70 (capability review run 772): signed in with an admin restore's record (the database may be gone): its password.
+    if (AdminRecoveryLogin::signedIn()) {
+        if (AdminRecoveryLogin::confirm((string)($_POST['current_password'] ?? ''))) return true;
+        setFlash('err', I18n::t('admin.users.current_password_invalid'));
+        return false;
+    }
     if (empty($_SESSION['admin_identity_id'])) return true; // the config admin of a legacy install has no account password
     $result = AdminIdentity::reauthenticate((int)$_SESSION['admin_identity_id'], (string)($_POST['current_password'] ?? ''), (string)($_SESSION['admin_session_id'] ?? ''));
     if ($result !== 'ok') setFlash('err', I18n::t($result === 'locked' ? 'admin.users.reauth_locked' : 'admin.users.current_password_invalid'));
@@ -22,7 +28,7 @@ function integrationsReauthenticated(): bool {
 }
 
 function integrationsPasswordField(): string {
-    if (empty($_SESSION['admin_identity_id'])) return '';
+    if (empty($_SESSION['admin_identity_id']) && !AdminRecoveryLogin::signedIn()) return '';
     return '<div class="form-row"><label>' . esc(I18n::t('admin.users.current_password')) . ' <input type="password" name="current_password" required autocomplete="current-password"></label></div>';
 }
 
@@ -183,11 +189,17 @@ function handleIntegrationsPacketaRefresh(): void {
         } else {
             $failed = array_filter($result, static fn($value): bool => !is_int($value));
             setFlash($failed === [] ? 'ok' : 'err', I18n::format($failed === [] ? 'admin.integrations.packeta_done' : 'admin.integrations.packeta_some_failed',
-                ['result' => implode(', ', array_map(static fn($country, $value): string => $country . ': ' . $value, array_keys($result), $result))]));
+                ['result' => integrationsPacketaResult($result)]));
         }
     }
     header('Location: admin.php?p=integrations');
     exit;
+}
+
+/** R70 (review round 29, low): points per country and the home-delivery carriers, named in the admin's language (was: "carriers: 4"). */
+function integrationsPacketaResult(array $result): string {
+    return implode(', ', array_map(static fn($key, $value): string => ($key === 'carriers' ? I18n::t('admin.integrations.packeta_carriers') : $key) . ': ' . $value,
+        array_keys($result), $result));
 }
 
 /** R68 (review round 27, low L5): sends a test alert on every configured channel and says which delivered it. */

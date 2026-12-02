@@ -401,6 +401,13 @@ final class WebInstaller
                 $mailError = MailSettings::save($v['mail'], $config, 'install.php');
                 if ($mailError !== null) throw new RuntimeException("Cannot save the e-mail settings ({$mailError})");
             }
+            // R70 (review round 29, medium 7): the alerts (technical incidents, a parcel coming back) are on from the start,
+            // to the owner's e-mail: on hosting without a shell nobody edits config.php. Admin → Alerts & integrations turns
+            // them off. Was: off, so a returned cash-on-delivery parcel was told to nobody.
+            $operationsPath = OperationsSettings::path($config);
+            if ($operationsPath !== null && file_exists($operationsPath)) $operationsPath = null; // reused private data: kept on failure
+            $alertsError = OperationsSettings::save(['alerts_enabled' => true], $config, 'install.php');
+            if ($alertsError !== null) throw new RuntimeException("Cannot save the alert settings ({$alertsError})");
             $stores = self::configureStore($root, $config, $v);
             self::priceInStoreCurrency(Db::get(), $stores);
             if ($starter === null) self::localizeSampleMethods(Db::get(), $stores);
@@ -417,6 +424,7 @@ final class WebInstaller
             @unlink($root . '/config.php');
             // The SMTP password in it is encrypted with the key of the config.php just removed: nobody could open it.
             if (isset($mailPath)) @unlink($mailPath);
+            if (isset($operationsPath)) @unlink($operationsPath);
             if (isset($shippingPath)) @unlink($shippingPath);
             if ($seeded || (is_file($database) && $starter === null)) {
                 foreach (['', '-wal', '-shm', '-journal'] as $suffix) @unlink($database . $suffix);
@@ -848,6 +856,11 @@ final class WebInstaller
                 $description = strtr(I18n::tIn("install.zone.{$code}_desc", $locale), ['{country}' => $home]);
                 if ($name !== "install.zone.{$code}") $rename->execute([$name, $scope, $code, $seededName]);
                 if ($description !== "install.zone.{$code}_desc") $describe->execute([$description, $scope, $code, $seededDescription]);
+            }
+            // R70 (review round 29, low): so does the sample warehouse still named as seeded. Was: "Hlavný sklad" in a Czech shop.
+            $warehouse = I18n::tIn('install.warehouse.main', $locale);
+            if ($warehouse !== 'install.warehouse.main' && Db::tableExists('warehouses', $db)) {
+                $db->prepare("UPDATE warehouses SET name = ? WHERE code = 'main' AND name = 'Hlavný sklad'")->execute([$warehouse]);
             }
             $db->commit();
         } catch (Throwable $e) {

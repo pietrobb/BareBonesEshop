@@ -96,13 +96,14 @@ try {
     // Low. A Czech or Slovak account in its domestic form ("prefix-number/bank") becomes its IBAN; a number failing the
     // national check stays invalid. Given on the form of a Czech order, it is saved as the IBAN.
     $r69iConvert = method_exists(ManualRefundPayout::class, 'ibanFromInput')
-        ? [ManualRefundPayout::ibanFromInput('19-2000145399/0800', 'CZ'), ManualRefundPayout::ibanFromInput(' 2000145399 / 0800', 'CZ'),
-            ManualRefundPayout::ibanFromInput('19-2000145398/0800', 'CZ'), ManualRefundPayout::ibanFromInput('19-2000145399/0800', 'DE'),
-            ManualRefundPayout::ibanFromInput('sk31 1200 0000 1987 4263 7541', 'CZ')]
+        ? [ManualRefundPayout::ibanFromInput('19-2000145399/0800'), ManualRefundPayout::ibanFromInput(' 2000145399 / 0800'),
+            ManualRefundPayout::ibanFromInput('19-2000145398/0800'), ManualRefundPayout::ibanFromInput('19-2000145399/0100'),
+            ManualRefundPayout::ibanFromInput('sk31 1200 0000 1987 4263 7541')]
         : [];
-    assert_equals(['CZ6508000000192000145399', 'CZ7908000000002000145399', false, false, $r69iIban],
+    // R70 (review round 29, medium 3): the bank code, not the order, gives the country (AuditRound70IbanRegression).
+    assert_equals(['CZ6508000000192000145399', 'CZ7908000000002000145399', false, true, $r69iIban],
         $r69iConvert === [] ? [] : [$r69iConvert[0], $r69iConvert[1], BankTransferInstructions::validIban($r69iConvert[2]), BankTransferInstructions::validIban($r69iConvert[3]), $r69iConvert[4]],
-        'R69 low: a Czech account in its domestic form becomes its IBAN (a failing national check or another country does not)');
+        'R69 low: a Czech account in its domestic form becomes its IBAN (a failing national check does not)');
     [$r69iId, $r69iLine] = $r69iOrder('r69i-cz', 'bank', 'CZ');
     $r69iCz = Withdrawal::submit(Orders::byId($r69iId), 'R69I', [$r69iLine], '', '19-2000145399/0800');
     assert_equals([true, 'CZ6508000000192000145399'], [$r69iCz['ok'], (string)(Rma::byId((int)$r69iCz['rma_id'])['refund_iban'] ?? '')],

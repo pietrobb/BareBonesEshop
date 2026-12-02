@@ -4,7 +4,8 @@
  * Who changed what and when.
  */
 class AuditLog {
-    public static function log(string $entity, int $entityId, $old, $new, ?string $note = null): void {
+    /** $action: what happened when it is not a create, update or delete told by $old/$new (R70: 'download', 'restore'). */
+    public static function log(string $entity, int $entityId, $old, $new, ?string $note = null, ?string $action = null): void {
         $db = Db::get();
         $stmt = $db->prepare("
             INSERT INTO audit_log (entity, entity_id, action, old_value, new_value, note, actor, ip_address, store_id, correlation_id)
@@ -13,7 +14,7 @@ class AuditLog {
         $stmt->execute([
             ':entity' => $entity,
             ':eid'    => $entityId,
-            ':action' => self::detectAction($old, $new),
+            ':action' => $action ?? self::detectAction($old, $new),
             ':old'    => is_array($old) ? json_encode($old) : (string)$old,
             ':new'    => is_array($new) ? json_encode($new) : (string)$new,
             ':note'   => $note,

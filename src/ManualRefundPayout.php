@@ -34,15 +34,44 @@ final class ManualRefundPayout {
     }
 
     /**
-     * R69 (review round 28, low): the IBAN of an account typed by a customer of $country — an IBAN as normalizeIban(), or
-     * a Czech or Slovak account in its domestic form "[prefix-]number/bank code" ("19-2000145399/0800") turned into its
-     * IBAN when the prefix and number pass the national weighted check (mod 11). Anything else is returned normalized (an
-     * invalid IBAN the caller refuses).
+     * R70 (review round 29, medium 3): the bank codes of Slovak (NBS) and Czech (ČNB) domestic payments, current and of
+     * banks whose accounts still circulate. The two sets do not overlap: the bank code tells the account's country.
      */
-    public static function ibanFromInput(string $typed, string $country): string {
+    private const SK_BANK_CODES = ['0200', '0720', '0900', '1100', '1111', '3000', '3100', '5200', '5600', '5900', '6500', '7300', '7500', '7930',
+        '8020', '8050', '8100', '8120', '8130', '8160', '8170', '8180', '8191', '8300', '8320', '8330', '8350', '8360', '8370', '8380', '8390',
+        '8400', '8410', '8420', '8430', '8440', '9950', '9951', '9952'];
+    private const CZ_BANK_CODES = ['0100', '0300', '0600', '0710', '0800', '2010', '2020', '2060', '2070', '2100', '2200', '2220', '2240', '2250',
+        '2260', '2275', '2600', '2700', '3030', '3050', '3060', '3500', '4000', '4300', '5500', '5800', '6000', '6100', '6200', '6210', '6300',
+        '6363', '6600', '6700', '6800', '7101', '7910', '7950', '7960', '7970', '7990', '8030', '8040', '8060', '8090', '8150', '8190', '8198',
+        '8199', '8200', '8220', '8250', '8255', '8265', '8270', '8280', '8293', '8299', '8500', '8610', '8620', '8660'];
+
+    /** R70: 'SK' or 'CZ' for a domestic bank code of that country, null for one neither knows. */
+    public static function bankCountry(string $code): ?string {
+        if (in_array($code, self::SK_BANK_CODES, true)) return 'SK';
+        return in_array($code, self::CZ_BANK_CODES, true) ? 'CZ' : null;
+    }
+
+    /**
+     * R69 (review round 28, low): the IBAN of a typed account — an IBAN as normalizeIban(), or a Czech or Slovak account
+     * in its domestic form "[prefix-]number/bank code" ("19-2000145399/0800") turned into its IBAN when the prefix and
+     * number pass the national weighted check (mod 11). Anything else is returned normalized (an invalid IBAN the caller
+     * refuses).
+     * R70 (review round 29, medium 3): the country is the bank code's (bankCountry()); an unknown bank code is refused.
+     * Was: the order's country, so a Czech account given for a Slovak order became a valid but wrong SK IBAN and was paid to.
+     */
+    public static function ibanFromInput(string $typed): string {
+        return self::domesticIban($typed) ?? self::normalizeIban($typed);
+    }
+
+    /**
+     * R70 (review round 29, medium 3): the IBAN of $typed when it is a Czech or Slovak account in its domestic form, else
+     * null. The customer forms show it for confirmation before it is saved (the account number does not show the IBAN).
+     */
+    public static function domesticIban(string $typed): ?string {
         $compact = (string)preg_replace('/\s+/u', '', $typed);
-        $country = strtoupper(trim($country));
-        if (!in_array($country, ['CZ', 'SK'], true) || !preg_match('~^(?:(\d{1,6})-)?(\d{2,10})/(\d{4})$~', $compact, $m)) return self::normalizeIban($typed);
+        if (!preg_match('~^(?:(\d{1,6})-)?(\d{2,10})/(\d{4})$~', $compact, $m)) return null;
+        $country = self::bankCountry($m[3]);
+        if ($country === null) return null;
         $prefix = str_pad($m[1], 6, '0', STR_PAD_LEFT);
         $number = str_pad($m[2], 10, '0', STR_PAD_LEFT);
         $weighted = static function (string $digits, array $weights): bool {
@@ -50,17 +79,23 @@ final class ManualRefundPayout {
             foreach (str_split($digits) as $i => $digit) $sum += (int)$digit * $weights[$i];
             return $sum % 11 === 0;
         };
-        if (!$weighted($prefix, [10, 5, 8, 4, 2, 1]) || !$weighted($number, [6, 3, 7, 9, 10, 5, 8, 4, 2, 1]) || (int)$number === 0) return self::normalizeIban($typed);
+        if (!$weighted($prefix, [10, 5, 8, 4, 2, 1]) || !$weighted($number, [6, 3, 7, 9, 10, 5, 8, 4, 2, 1]) || (int)$number === 0) return null;
         $bban = $m[3] . $prefix . $number;
         $remainder = 0;
         foreach (str_split($bban . (ord($country[0]) - 55) . (ord($country[1]) - 55) . '00') as $digit) $remainder = ($remainder * 10 + (int)$digit) % 97;
         return $country . str_pad((string)(98 - $remainder), 2, '0', STR_PAD_LEFT) . $bban;
     }
 
-    /** R69: the country an order's refund account is read for (ibanFromInput()): billing, else delivery, else the store's. */
-    public static function orderCountry(array $order): string {
-        $country = (string)(OrderAddress::billing($order)['country'] ?? '') ?: (string)(OrderAddress::delivery($order)['country'] ?? '');
-        return strtoupper($country !== '' ? $country : (string)(StoreContext::current()->config()['country'] ?? ''));
+    /**
+     * R70 (review round 29, medium 3): for a typed domestic account, its IBAN (formatted) and the customer's prompt to
+     * check and confirm it (the forms show it instead of saving the account as typed); null for anything else.
+     * @return array{iban: string, text: string}|null
+     */
+    public static function confirmationPrompt(?string $typed): ?array {
+        $iban = $typed === null ? null : self::domesticIban($typed);
+        if ($iban === null) return null;
+        $shown = self::formatIban($iban);
+        return ['iban' => $shown, 'text' => I18n::format('account.return_iban_converted', ['account' => trim((string)$typed), 'iban' => $shown])];
     }
 
     /** Country, check digits and the last four characters only ("SK31 **** 1234"), for lists and the customer's account. */
@@ -130,9 +165,22 @@ final class ManualRefundPayout {
         // R69 (review round 28, low): the issue time rides in the token (its hash covers it, so it cannot be changed):
         // returnByIbanToken() refuses it after IBAN_LINK_DAYS. Was: valid until used.
         $token = bin2hex(random_bytes(24)) . sprintf('%08x', $now ?? time());
-        Db::get()->prepare('UPDATE rma_requests SET iban_token = ? WHERE id = ? AND store_id = ?')
-            ->execute([hash('sha256', $token), $rmaId, StoreContext::current()->id()]);
-        return $token;
+        // R70 (review round 29, low): only while the IBAN may not be paid to yet (ibanUsable(), checked in the same
+        // statement) — one confirmed after the caller read the return gets no new link that could replace it.
+        $unconfirmed = Db::hasColumn('rma_requests', 'iban_source')
+            ? " AND (refund_iban IS NULL OR refund_iban = '' OR (iban_source = ? AND (iban_confirmed_at IS NULL OR iban_confirmed_at = '')))" : '';
+        $stmt = Db::get()->prepare('UPDATE rma_requests SET iban_token = ? WHERE id = ? AND store_id = ?' . $unconfirmed);
+        $stmt->execute(array_merge([hash('sha256', $token), $rmaId, StoreContext::current()->id()], $unconfirmed !== '' ? [self::SOURCE_WITHDRAWAL_FORM] : []));
+        return $stmt->rowCount() === 1 ? $token : '';
+    }
+
+    /**
+     * R70 (review round 29, low): the link $token replaced ($previousHash: the stored hash before it) is put back — its
+     * e-mail did not go out, so the customer still has only the old link. Nothing when the token was used or replaced since.
+     */
+    public static function restoreIbanToken(int $rmaId, string $token, string $previousHash): void {
+        Db::get()->prepare('UPDATE rma_requests SET iban_token = ? WHERE id = ? AND store_id = ? AND iban_token = ?')
+            ->execute([$previousHash !== '' ? $previousHash : null, $rmaId, StoreContext::current()->id(), hash('sha256', $token)]);
     }
 
     /**
@@ -168,8 +216,7 @@ final class ManualRefundPayout {
     public static function confirmIbanByToken(string $token, string $iban): array {
         $rma = self::returnByIbanToken($token);
         if ($rma === null) return ['ok' => false, 'error' => 'invalid_link', 'rma_id' => 0];
-        $order = Orders::byId((int)$rma['order_id']) ?? [];
-        $iban = self::ibanFromInput($iban, self::orderCountry($order));
+        $iban = self::ibanFromInput($iban);
         if ($iban !== '' && !BankTransferInstructions::validIban($iban)) return ['ok' => false, 'error' => 'iban_invalid', 'rma_id' => (int)$rma['id']];
         $kept = self::normalizeIban((string)($rma['refund_iban'] ?? ''));
         // R69 (review round 28, low): the IBAN on file is confirmed by typing it again in full — whoever only knows the
@@ -191,7 +238,7 @@ final class ManualRefundPayout {
      */
     public static function setIbanByAdmin(int $orderId, int $rmaId, string $iban, string $actor): bool {
         $order = Orders::byId($orderId);
-        $iban = self::ibanFromInput($iban, $order ? self::orderCountry($order) : '');
+        $iban = self::ibanFromInput($iban);
         $rma = Rma::byId($rmaId);
         if ($iban === '' || !BankTransferInstructions::validIban($iban) || !$order || !self::paidBackByHand($order) || !$rma || (int)$rma['order_id'] !== $orderId) return false;
         $sourced = Db::hasColumn('rma_requests', 'iban_source');

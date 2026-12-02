@@ -251,6 +251,10 @@ final class AuditLogLabels {
         'Payment captured on a cancelled order: ' => 'captured_cancelled', 'API v1 client ' => 'api_client',
         'New payment session ' => 'payment_session', 'Payment link e-mailed by ' => 'payment_link_sent', 'Stripe dispute: ' => 'dispute',
         'E-book delivery started by hand by ' => 'digital_delivery_manual', // R65
+        // R70: Admin → Backups (BackupAdmin)
+        'Backup made in the admin by ' => 'backup_made', 'Backup downloaded in the admin by ' => 'backup_downloaded',
+        'Backup restored in the admin by ' => 'backup_restored', 'Backup restore failed in the admin, by ' => 'backup_restore_failed',
+        'Backup uploaded in the admin by ' => 'backup_uploaded',
         // R34
         'Stripe webhook: ' => 'stripe_webhook', 'Bank transfer received: ' => 'transfer_received_detail', 'Platba prevodom prijatá: ' => 'transfer_received_detail',
         'Payment refund completed: ' => 'payment_refund_completed', 'Refund declined by the provider: ' => 'item_refund_declined_detail',

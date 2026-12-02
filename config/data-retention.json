@@ -126,7 +126,25 @@
       "ttl_days": 1826,
       "field": "created_at",
       "action": "delete",
-      "rationale": "Accountability record (Art. 5(2) GDPR) of exports, erasures and consent changes; it holds salted hashes, not plain data, and proves the handling for the limitation period of a complaint or claim. Deleted 5 years after the event. LAWYER TO REVIEW the period."
+      "action_not_in": ["erase"],
+      "rationale": "Accountability record (Art. 5(2) GDPR) of exports and consent changes; it holds salted hashes, not plain data, and proves the handling for the limitation period of a complaint or claim. Deleted 5 years after the event. Erasures: gdpr_erasures. LAWYER TO REVIEW the period."
+    },
+    "gdpr_erasures": {
+      "table": "gdpr_events",
+      "ttl_days": 3650,
+      "ttl_days_by_country": {"SK": 4018, "CZ": 4018, "DE": 4018, "AT": 2922, "PL": 2192, "HU": 3288},
+      "field": "created_at",
+      "action": "delete",
+      "action_in": ["erase"],
+      "rationale": "The record of an erasure (salted hashes) is how the shop knows that the orders it kept for the accounting period belong to an erased customer: a label downloaded later is then printed but not stored (ShippingService::orderErased()). Kept as long as those orders (orders_pii; counted from the erasure, which is after the order), not 5 years (R70)."
+    },
+    "shipping_labels_pdf": {
+      "table": "shipping_labels",
+      "ttl_days": 180,
+      "field": "created_at",
+      "action": "scrub_pii",
+      "scrub_fields": ["label_data"],
+      "rationale": "The printed carrier label repeats the recipient's name, address and phone. A parcel is delivered or back within weeks; after 180 days the label is erased (not fetched and stored again), the parcel number, carrier and status stay for tracking and cash-on-delivery reconciliation (R70)."
     },
     "data_retention_runs": {
       "table": "data_retention_runs",

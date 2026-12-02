@@ -54,7 +54,7 @@ try {
     assert_true(count($r50bWarnings) === 2 && str_contains(implode("\n", $r50bWarnings), 'numbers 4–5') && str_contains(implode("\n", $r50bWarnings), 'continues at 6'),
         'R50 restore: the operator is warned which numbers were issued after the backup (' . implode(' | ', $r50bWarnings) . ')');
     $r50bAfter = null;
-    $r50bCli = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/cli/restore.php');
+    $r50bCli = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/cli/restore.php') . (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/RestoreRun.php');
     assert_true(str_contains($r50bCli, "numbering_warnings"), 'R50 restore: cli/restore.php prints the numbering warnings');
 } catch (Throwable $e) {
     $r50bFail('restore numbering', $e);

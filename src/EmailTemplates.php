@@ -48,6 +48,7 @@ class EmailTemplates {
         'confirm_url' => 'https://shop.example.com/?page=stock-notify&confirm=sample',
         'rma_number' => 'RMA-123-A1B2C3', 'has_iban' => true, 'iban_masked' => 'SK31 **** 7541', 'goods_back' => false, // R68
         'iban_url' => 'https://shop.example.com/?page=refund-account&t=sample', 'cash_on_delivery' => false, // R69
+        'business_purchase' => false, 'partial_withdrawal' => false, // R70
     ];
 
     /** Template names that have a default HTML file in any locale. */
@@ -592,15 +593,21 @@ class EmailTemplates {
         return strtolower((string)preg_replace('/\s+/', '', $css));
     }
 
-    /** Variables printed as {{name}} outside every {{#if}}/{{#each}} block (always rendered). @return array<string, true> */
+    /**
+     * Variables printed as {{name}} outside every {{#if}}/{{#each}} block (always rendered). @return array<string, true>
+     * R70 (review round 29, medium 6): the {{else}} branch of {{#if business_purchase}} counts as always rendered — it is
+     * left out only for a business purchase, which the consumer information does not concern. Its first branch does not.
+     */
     private static function printedNames(string $source): array {
         $names = [];
-        $depth = 0;
+        // One entry per open block: [is {{#if business_purchase}}, its current branch counts as rendered].
+        $open = [];
         foreach (self::tokens($source) as $token) {
             $token = trim($token);
-            if (preg_match('~^#(?:if|each) ~', $token)) $depth++;
-            elseif (preg_match('~^/(?:if|each)$~', $token)) $depth = max(0, $depth - 1);
-            elseif ($depth === 0 && $token !== 'else' && preg_match('~^\w+$~', $token)) $names[$token] = true;
+            if (preg_match('~^#(?:if|each) ~', $token)) $open[] = [$token === '#if business_purchase', false];
+            elseif (preg_match('~^/(?:if|each)$~', $token)) array_pop($open);
+            elseif ($token === 'else') { if ($open !== []) $open[count($open) - 1][1] = $open[count($open) - 1][0]; }
+            elseif (!in_array(false, array_column($open, 1), true) && preg_match('~^\w+$~', $token)) $names[$token] = true;
         }
         return $names;
     }

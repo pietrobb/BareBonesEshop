@@ -58,7 +58,7 @@ try {
     assert_true(is_array($r53gRow) && ($r53gRow['files_sha256'] ?? '') === hash_file('sha256', $r53gArchive) && ($r53gRow['files_size'] ?? 0) === filesize($r53gArchive)
         && ($r53gRow['meta']['sha256'] ?? '') === hash_file('sha256', $r53gRoot . '/backups/' . $r53gPath),
         'R53 backup list: each backup carries its files archive\'s SHA-256 and size, and both SHA-256 values are those sha256sum prints');
-    $r53gRestoreCli = (string)file_get_contents(TEST_CLI_DIR . '/restore.php');
+    $r53gRestoreCli = (string)file_get_contents(TEST_CLI_DIR . '/restore.php') . (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/RestoreRun.php');
     assert_true(str_contains($r53gRestoreCli, "\$r['files_sha256']") && !str_contains($r53gRestoreCli, "sha256'] ?? ''), 0, 12)"),
         'R53 backup list: cli/restore.php --list prints the full SHA-256 and the files archive\'s (was: 12 characters, files=yes)');
 

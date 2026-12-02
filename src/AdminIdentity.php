@@ -319,6 +319,16 @@ class AdminIdentity {
         return $locked;
     }
 
+    /** R70 (capability review run 772): the TOTP counter $code matches for an encrypted secret (AdminRecoveryLogin), or null. */
+    public static function totpCounter(string $encryptedSecret, string $code): ?int {
+        try {
+            return Totp::matchedCounter(self::decrypt($encryptedSecret), $code);
+        } catch (Throwable $e) {
+            Logger::exception('admin.recovery_mfa_unreadable', $e);
+            return null;
+        }
+    }
+
     public static function accountById(int $id): ?array {
         return self::available() ? self::account($id) : null;
     }

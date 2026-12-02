@@ -319,7 +319,7 @@ try {
 } finally {
     BackupService::reset();
 }
-$opsRestoreCli = (string)file_get_contents(dirname(__DIR__, 2) . '/restore.php');
+$opsRestoreCli = (string)file_get_contents(dirname(__DIR__, 2) . '/restore.php') . (string)file_get_contents(dirname(__DIR__, 3) . '/src/RestoreRun.php');
 assert_true(str_contains($opsRestoreCli, 'BackupService::latestRestorePoint()'), 'Ops restore --latest: the CLI picks BackupService::latestRestorePoint() (no .gz companion, no pre-restore snapshot)');
 
 // MySQL adapter construction is lazy: a configuration it cannot dump fails the backup, not init()

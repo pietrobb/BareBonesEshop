@@ -112,7 +112,12 @@ try {
     [$r69sId, $r69sSource, $r69sItems] = $r69sOrder('r69s-account', 399, 0, 250);
     [, $r69sAccountRma] = Rma::create($r69sId, null, 'Withdrawal', [$r69sItems['A'] => 1, $r69sItems['B'] => 1], $r69sIban);
     $r69sAccount = $r69sCredit($r69sSource, (int)$r69sAccountRma, 'r69s-account');
-    $r69sBusiness = $r69sWithdrawAll($r69sOrder('r69s-business', 399, 0, 250, ['name' => 'R69S Buyer', 'company' => 'R69S s.r.o.', 'ico' => '12345678', 'country' => 'SK']), 'r69s-business');
+    // R70 (review round 29, medium 6): a business purchase takes no withdrawal statement; its goods come back as a return.
+    [$r69sFirmId, $r69sFirmSource, $r69sFirmItems] = $r69sOrder('r69s-business', 399, 0, 250, ['name' => 'R69S Buyer', 'company' => 'R69S s.r.o.', 'ico' => '12345678', 'country' => 'SK']);
+    assert_equals([false, 0], [Withdrawal::submit(Orders::byId($r69sFirmId), 'R69S', [$r69sFirmItems['A'], $r69sFirmItems['B']], '', $r69sIban)['ok'], (int)$pdo->query("SELECT COUNT(*) FROM withdrawal_requests WHERE order_id = {$r69sFirmId}")->fetchColumn()],
+        'R70 medium 6: a withdrawal statement for a business purchase is refused and records nothing');
+    [, $r69sFirmRma] = Rma::create($r69sFirmId, null, 'Withdrawal', [$r69sFirmItems['A'] => 1, $r69sFirmItems['B'] => 1], $r69sIban);
+    $r69sBusiness = $r69sCredit($r69sFirmSource, (int)$r69sFirmRma, 'r69s-business');
     $r69sWorkplace = $r69sWithdrawAll($r69sOrder('r69s-workplace', 399, 0, 250, ['name' => 'R69S Buyer', 'country' => 'SK']), 'r69s-workplace');
     assert_equals([5500 + 250, 5500, 5500 + 250], [$r69sAccount, $r69sBusiness, $r69sWorkplace],
         'R69 lows: returns of all goods through the account refund the delivery without a statement; a business purchase does not refund it automatically');

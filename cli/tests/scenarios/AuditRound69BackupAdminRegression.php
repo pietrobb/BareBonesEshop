@@ -37,24 +37,20 @@ try {
         [BackupAdmin::unavailable(), $r69bNone, count($r69bPoints), $r69bPoint['path'] ?? null, $r69bPoint['label'] ?? null, ($r69bPoint['files'] ?? '') !== '', ($r69bPoint['size'] ?? 0) > 0],
         'R69 low: the admin makes a backup (labelled manual, with its files archive) and it is listed');
 
-    // Only a listed backup or its files archive is served, exactly as listed.
+    // Only a listed backup is served, exactly as listed. R70: as one bundle with its files archive and their metadata.
     $r69bPath = (string)($r69bPoint['path'] ?? '');
     $r69bFiles = (string)($r69bPoint['files'] ?? '');
-    assert_equals([$r69bPath, $r69bFiles, null, null, null, null],
+    assert_equals([$r69bPath, null, null, null, null, null],
         [BackupAdmin::downloadable($r69bPath), BackupAdmin::downloadable($r69bFiles), BackupAdmin::downloadable(''), BackupAdmin::downloadable('../' . $r69bPath),
             BackupAdmin::downloadable($r69bPath . '.meta.json'), BackupAdmin::downloadable('/etc/passwd')],
-        'R69 low: a download takes a listed backup or files archive only (not its metadata, another path or a traversal)');
-    $r69bLocal = BackupAdmin::fetch($r69bPath, 'r69-test@example.test');
-    $r69bCopy = new PDO('sqlite:' . $r69bLocal, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-    $r69bRow = (string)$r69bCopy->query('SELECT note FROM r69b')->fetchColumn();
-    $r69bCopy = null;
-    $r69bMode = DIRECTORY_SEPARATOR === '/' ? (fileperms($r69bLocal) & 0777) : 0600;
-    @unlink($r69bLocal);
-    $r69bArchive = BackupAdmin::fetch($r69bFiles, 'r69-test@example.test');
-    $r69bTar = (string)file_get_contents($r69bArchive);
-    @unlink($r69bArchive);
-    assert_equals(['r69b-row', 0600, true], [$r69bRow, $r69bMode, str_contains($r69bTar, 'config.php')],
-        'R69 low: the downloaded database is the backup (a private temporary copy), the files archive holds the shop\'s files');
+        'R69 low: a download takes a listed backup only (not a part or its metadata, another path or a traversal)');
+    $r69bOut = fopen('php://memory', 'w+b');
+    BackupAdmin::sendBundle($r69bPath, 'r69-test@example.test', $r69bOut);
+    rewind($r69bOut);
+    $r69bTar = (string)stream_get_contents($r69bOut);
+    fclose($r69bOut);
+    assert_equals([true, true, true], [str_contains($r69bTar, 'r69b-row'), str_contains($r69bTar, 'config.php'), str_contains($r69bTar, $r69bFiles . '.meta.json')],
+        'R69 low: the download holds the backup\'s database and the files archive with the shop\'s files');
 
     // The page: owner only (mail.manage, as the staging copy), the create form and the listed backup.
     foreach (['Shared', 'Integrations', 'Backups'] as $r69bModule) require_once dirname(TEST_CLI_DIR) . "/src/Entrypoints/Admin/{$r69bModule}.php";
@@ -65,7 +61,7 @@ try {
     $r69bPerm = require dirname(TEST_CLI_DIR) . '/src/Entrypoints/Admin/Permissions.php';
     $r69bModules = require dirname(TEST_CLI_DIR) . '/src/Entrypoints/Admin/Modules.php';
     assert_true(str_contains($r69bPage, 'data-backups="create"') && str_contains($r69bPage, 'action=create') && str_contains($r69bPage, 'data-backup="' . esc($r69bPath) . '"')
-        && str_contains($r69bPage, 'value="' . esc($r69bFiles) . '"') && ($r69bPerm['backups'] ?? '') === 'mail.manage'
+        && str_contains($r69bPage, 'value="' . esc($r69bPath) . '"') && ($r69bPerm['backups'] ?? '') === 'mail.manage'
         && in_array(['backups', 'mail.manage', 'admin.nav.backups', [], 'admin.nav.group.settings'], $r69bNav, true) && in_array('Backups', $r69bModules['backups'] ?? [], true),
         'R69 low: Admin → Backups (owner only) offers "Make backup" and lists the backup with its database and files archive');
 } catch (Throwable $e) {

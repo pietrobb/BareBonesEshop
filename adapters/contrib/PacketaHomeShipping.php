@@ -71,7 +71,7 @@ class PacketaHomeShipping extends PacketaShipping
      * "m. 4", "lok. 2", "3. em. 4", "Top 5", "vchod B", "3. poschodie", "apt 2").
      */
     private const UNIT_MARKERS = '(?:byt|č\.\s*b\.|čb\.|č\.\s*d(?:v)?\.|č\.\s*dverí|dvere|vchod|poschodie|posch\.|podlažie|podlaží|patro|apt\.?|apartment|flat|unit|suite'
-        . '|m\.|lok\.?|lokal|mieszkanie|em\.|emelet|ajtó|fsz\.?|top|stiege|stg\.|tür|whg\.?|wohnung)';
+        . '|m\.|m(?=\s?\d)|lok\.?|lokal|mieszkanie|em\.|emelet|ajtó|fszt\.?|fsz\.?|top|stiege|stg\.|tür|whg\.?|wohnung)';
 
     /**
      * Checkout refusal (i18n key) for this delivery: the recipient's phone where the carrier requires it (every
@@ -230,11 +230,18 @@ class PacketaHomeShipping extends PacketaShipping
     public static function parseStreet(string $line): array
     {
         $line = trim((string)preg_replace('/\s+/u', ' ', $line), " ,");
+        // R70 (review round 29, medium 4): a number typed onto the street name ("Hlavná12", "Fő u.12.") starts a word.
+        $line = (string)preg_replace('/(?<=\p{Ll}|\p{Ll}\.)(?=\d)/u', ' ', $line);
         $line = (string)preg_replace('~(\d\p{L}?)\s*/\s*(?=\d)~u', '$1/', $line);
+        // R70: a flat or stair after a slash ("5/Top 3", "9/Stiege 2") is not part of the house number (was: "5/Top 3" → 3).
+        $line = (string)preg_replace('~(?<=\d|\d\p{L})\.?\s*/\s*(?=' . self::UNIT_MARKERS . '(?!\p{L}))~iu', ', ', $line);
         // "č.p. 12", "čp. 12", "č. or. 5", "súp. č. 12", "č. 12": the word "number" before the house number.
         $line = trim((string)preg_replace('/(?<=[\s,]|^)(?:č\.\s*p\.|čp\.|č\.\s*or\.|súp\.\s*č\.|č\.)\s*(?=\d)/iu', '', $line));
         // R69 (review round 28, medium): a range or a lettered number joined by a hyphen ("12-14", "12-A") is one house number.
-        $pattern = '~(?<=^|[\s,])(\d+(?:\s?[A-Za-z](?![\p{L}.]))?(?:-(?:\d+\p{L}?|\p{L})(?![\p{L}\d]))?(?:/(?:\d+\p{L}?|\p{L}(?!\p{L})))*)\.?(?=$|[\s,;()\-–])~u';
+        // R70 (review round 29, medium 4): a letter joined to the number may end in a full stop ("12a."), one apart not
+        // before another number ("5 m 3": flat 3); after a slash a letter may carry digits ("100/A1") or stand apart ("12 B").
+        $letter = '(?:[A-Za-z](?!\p{L})|\s[A-Za-z](?![\p{L}.])(?!\s?\d))';
+        $pattern = '~(?<=^|[\s,])(\d+' . $letter . '?(?:-(?:\d+\p{L}?|\p{L})(?![\p{L}\d]))?(?:/(?:\d+' . $letter . '?|\p{L}\d*(?!\p{L})))*)\.?(?=$|[\s,;()\-–])~u';
         if (preg_match_all($pattern, $line, $matches, PREG_OFFSET_CAPTURE | PREG_SET_ORDER)) {
             foreach ($matches as $match) {
                 $offset = (int)$match[0][1];
@@ -242,7 +249,8 @@ class PacketaHomeShipping extends PacketaShipping
                 $rest = trim(substr($line, $offset + strlen($match[0][0])));
                 if (!preg_match('/\p{L}/u', $street)) continue; // "29. augusta 5": a number of the street's name
                 // R69: a Hungarian floor in Roman numerals ("12. II. 4.") follows the house number too.
-                if ($rest !== '' && !preg_match('/^(?:[,;(\-–]|\d|(?-i:[IVX]+\.)|' . self::UNIT_MARKERS . '(?![\p{L}]))/iu', $rest)) continue; // "17. listopadu 1234"
+                // R70: "II/4." (floor II, door 4) as well.
+                if ($rest !== '' && !preg_match('/^(?:[,;(\-–]|\d|(?-i:[IVX]+[.\/])|' . self::UNIT_MARKERS . '(?![\p{L}]))/iu', $rest)) continue; // "17. listopadu 1234"
                 return [$street, str_replace(' ', '', $match[1][0]), trim($rest, " ,;-–")];
             }
         }

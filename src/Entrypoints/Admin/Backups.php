@@ -1,8 +1,10 @@
 <?php
 /**
- * R69 (review round 28, low): Admin â†’ Backups (BackupAdmin). Make a backup now and download a backup's database or files
- * archive, without a command line. A copy of every store's customers: mail.manage in every store and the current
- * password, as Alerts & integrations (integrationsEveryStore(), integrationsReauthenticated()).
+ * R69 (review round 28, low): Admin → Backups (BackupAdmin). Make a backup now and download it, without a command line.
+ * A copy of every store's customers: mail.manage in every store and the current password, as Alerts & integrations
+ * (integrationsEveryStore(), integrationsReauthenticated()).
+ * R70 (review round 29, medium 1): the download is the whole backup in one file, and the admin restores a listed backup
+ * or stores an uploaded one (a new server) — a restore no longer needs the command line.
  */
 
 function backupsDone(?string $error = null): never {
@@ -11,8 +13,24 @@ function backupsDone(?string $error = null): never {
     exit;
 }
 
+/** R70 (review round 29, low): B, kB, MB and GB (was: kB and MB only — 3 GB read "3072,0 MB", 512 B "1 kB"). */
 function backupsSize(int $bytes): string {
-    return $bytes >= 1048576 ? sprintf('%.1f MB', $bytes / 1048576) : sprintf('%d kB', (int)ceil($bytes / 1024));
+    $decimal = I18n::locale() === 'en' ? '.' : ',';
+    if ($bytes >= 1073741824) return I18n::format('admin.backups.size_gb', ['size' => number_format($bytes / 1073741824, 1, $decimal, '')]);
+    if ($bytes >= 1048576) return I18n::format('admin.backups.size_mb', ['size' => number_format($bytes / 1048576, 1, $decimal, '')]);
+    if ($bytes >= 1024) return I18n::format('admin.backups.size_kb', ['size' => (string)(int)ceil($bytes / 1024)]);
+    return I18n::format('admin.backups.size_b', ['size' => (string)$bytes]);
+}
+
+/** The largest upload PHP accepts here, in bytes (upload_max_filesize and post_max_size). */
+function backupsUploadLimit(): int {
+    $bytes = static function (string $value): int {
+        $value = trim($value);
+        $number = (int)$value;
+        return match (strtolower(substr($value, -1))) { 'g' => $number << 30, 'm' => $number << 20, 'k' => $number << 10, default => $number };
+    };
+    $limits = array_filter([$bytes((string)ini_get('upload_max_filesize')), $bytes((string)ini_get('post_max_size'))], static fn(int $b): bool => $b > 0);
+    return $limits === [] ? 0 : min($limits);
 }
 
 function pageBackups(): void {
@@ -25,8 +43,14 @@ function pageBackups(): void {
     $refusal = BackupAdmin::unavailable();
     $points = BackupService::isEnabled() ? BackupAdmin::restorePoints() : [];
     $csrf = '<input type="hidden" name="csrf_token" value="' . Security::csrfToken() . '">';
-    ?>
+    // R70 (capability review run 770): a restore was killed or left half-done; only running a restore again is offered.
+    $recovery = MaintenanceMode::recovery();
+    if ($recovery !== []): ?>
+    <div class="flash flash-err" role="alert" data-backups-recovery><p><?= $t('recovery') ?></p>
+        <?php foreach ($recovery as $failure): ?><p><code><?= esc($failure['reason']) ?></code></p><?php endforeach; ?></div>
+    <?php else: ?>
     <p class="muted"><?= $t('intro') ?></p>
+    <?php endif; if ($recovery === []): ?>
     <div class="card" data-backups="create">
         <h3><?= $t('create') ?></h3>
         <?php if ($refusal !== null): ?><div class="flash flash-err" role="alert" data-backups-unavailable><?= esc($refusal) ?></div>
@@ -34,18 +58,33 @@ function pageBackups(): void {
             <p class="muted"><?= $t('create_hint') ?></p><?= integrationsPasswordField() ?>
             <button class="btn btn-primary" type="submit"><?= $t('create_run') ?></button></form><?php endif; ?>
     </div>
+    <?php endif; ?>
     <div class="card" data-backups="list">
         <h3><?= $t('list') ?></h3>
         <?php if ($points === []): ?><p class="muted" data-backups-none><?= $t('none') ?></p>
         <?php else: ?><form method="post" action="admin.php?p=backups&amp;action=download"><?= $csrf ?>
         <p class="muted"><?= $t('download_hint') ?></p>
-        <div class="table-scroll"><table><tr><th><?= $t('time') ?></th><th><?= $t('label') ?></th><th><?= $t('database') ?></th><th><?= $t('files') ?></th></tr>
-        <?php foreach ($points as $point): ?><tr data-backup="<?= esc($point['path']) ?>"><td><?= esc(I18n::dateTime(gmdate('Y-m-d H:i:s', $point['time']))) ?></td><td><?= esc($point['label']) ?></td>
-            <td><label><input type="radio" name="path" value="<?= esc($point['path']) ?>" required> <?= esc(backupsSize($point['size'])) ?></label></td>
-            <td><?php if ($point['files'] !== ''): ?><label><input type="radio" name="path" value="<?= esc($point['files']) ?>"> <?= esc(backupsSize($point['files_size'])) ?></label><?php endif; ?></td></tr>
+        <div class="table-scroll"><table><tr><th></th><th><?= $t('time') ?></th><th><?= $t('label') ?></th><th><?= $t('database') ?></th><th><?= $t('files') ?></th></tr>
+        <?php foreach ($points as $i => $point): ?><tr data-backup="<?= esc($point['path']) ?>">
+            <td><input type="radio" name="path" id="backup-<?= $i ?>" value="<?= esc($point['path']) ?>" required<?= $i === 0 ? ' checked' : '' ?>></td>
+            <td><label for="backup-<?= $i ?>"><?= esc(I18n::dateTime(gmdate('Y-m-d H:i:s', $point['time']))) ?></label></td><td><?= esc(adminCodeLabel('admin.backups.label_', $point['label'])) ?></td>
+            <td><?= esc(backupsSize($point['size'])) ?></td><td><?= $point['files'] !== '' ? esc(backupsSize($point['files_size'])) : '—' ?></td></tr>
         <?php endforeach; ?></table></div>
-        <?= integrationsPasswordField() ?><button class="btn" type="submit"><?= $t('download') ?></button></form><?php endif; ?>
-        <p class="muted"><?= $t('restore_hint') ?></p>
+        <?= integrationsPasswordField() ?><?php if ($recovery === []): ?><button class="btn" type="submit"><?= $t('download') ?></button><?php endif; ?>
+        <fieldset class="card" data-backups="restore"><legend><?= $t('restore') ?></legend>
+            <p class="muted"><?= $t('restore_hint') ?></p>
+            <label><input type="checkbox" name="files" value="1" checked> <?= $t('restore_files') ?></label><br>
+            <label><input type="checkbox" name="confirm_restore" value="1"> <?= $t('restore_confirm') ?></label><br>
+            <button class="btn btn-danger" type="submit" formaction="admin.php?p=backups&amp;action=restore"><?= $t('restore_run') ?></button>
+        </fieldset></form><?php endif; ?>
+    </div>
+    <?php if ($recovery !== []) return; ?>
+    <div class="card" data-backups="upload">
+        <h3><?= $t('upload') ?></h3>
+        <form method="post" action="admin.php?p=backups&amp;action=upload" enctype="multipart/form-data"><?= $csrf ?>
+            <p class="muted"><?= esc(I18n::format('admin.backups.upload_hint', ['limit' => backupsSize(backupsUploadLimit())])) ?></p>
+            <input type="file" name="bundle" accept=".tar,application/x-tar" required><?= integrationsPasswordField() ?>
+            <button class="btn" type="submit"><?= $t('upload_run') ?></button></form>
     </div>
     <?php
 }
@@ -71,17 +110,47 @@ function handleBackupsDownload(): void {
     if ($path === null) backupsDone(I18n::t('admin.backups.unknown'));
     if (!Security::rateLimit('admin_backup_download', 10, 3600)) backupsDone(I18n::t('admin.backups.limited'));
     try {
-        $local = BackupAdmin::fetch($path, Security::adminUser());
+        BackupAdmin::sendBundle($path, Security::adminUser());
     } catch (Throwable $e) {
         Logger::exception('backup.admin_download_failed', $e);
-        backupsDone(I18n::t('admin.backups.download_failed'));
+        if (!headers_sent()) backupsDone(I18n::t('admin.backups.download_failed'));
     }
-    while (ob_get_level() > 0) ob_end_clean();
-    header('Content-Type: application/octet-stream');
-    header('Content-Disposition: attachment; filename="' . preg_replace('/[^A-Za-z0-9._-]/', '_', basename($path)) . '"');
-    header('Content-Length: ' . (string)filesize($local));
-    header('Cache-Control: no-store, private');
-    readfile($local);
-    @unlink($local);
     exit;
+}
+
+function handleBackupsRestore(): void {
+    if (!integrationsEveryStore()) backupsDone(I18n::t('admin.backups.every_store'));
+    if (!integrationsReauthenticated()) backupsDone();
+    $path = BackupAdmin::downloadable(is_string($_POST['path'] ?? null) ? $_POST['path'] : '');
+    if ($path === null) backupsDone(I18n::t('admin.backups.unknown'));
+    if (($_POST['confirm_restore'] ?? '') !== '1') backupsDone(I18n::t('admin.backups.restore_unconfirmed'));
+    if (!Security::rateLimit('admin_backup_restore', 3, 3600)) backupsDone(I18n::t('admin.backups.limited'));
+    try {
+        $result = BackupAdmin::restore($path, ($_POST['files'] ?? '') === '1', Security::adminUser());
+    } catch (Throwable $e) {
+        Logger::exception('backup.admin_restore_failed', $e);
+        backupsDone(I18n::format('admin.backups.restore_failed', ['reason' => $e->getMessage()]));
+    }
+    setFlash($result['code'] === 0 ? 'ok' : 'err', I18n::format($result['code'] === 0 ? 'admin.backups.restored' : 'admin.backups.restore_failed',
+        ['path' => $path, 'reason' => (string)end($result['lines'])]), $result['lines']);
+    backupsDone();
+}
+
+function handleBackupsUpload(): void {
+    if (!integrationsEveryStore()) backupsDone(I18n::t('admin.backups.every_store'));
+    if (!integrationsReauthenticated()) backupsDone();
+    if (!Security::rateLimit('admin_backup_upload', 6, 3600)) backupsDone(I18n::t('admin.backups.limited'));
+    $file = $_FILES['bundle'] ?? null;
+    if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_string($file['tmp_name'] ?? null) || !is_uploaded_file($file['tmp_name'])) {
+        $tooLarge = is_array($file) && in_array($file['error'] ?? null, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true);
+        backupsDone($tooLarge ? I18n::format('admin.backups.upload_too_large', ['limit' => backupsSize(backupsUploadLimit())]) : I18n::t('admin.backups.upload_missing'));
+    }
+    try {
+        $path = BackupAdmin::import($file['tmp_name'], Security::adminUser());
+        setFlash('ok', I18n::format('admin.backups.uploaded', ['path' => $path]));
+    } catch (Throwable $e) {
+        Logger::exception('backup.admin_upload_failed', $e);
+        backupsDone(I18n::format('admin.backups.upload_failed', ['reason' => $e->getMessage()]));
+    }
+    backupsDone();
 }

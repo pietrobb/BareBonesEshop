@@ -222,6 +222,9 @@ try {
     $wiDb = null;
     $wiInstalledStores = json_decode((string)file_get_contents($wiPrivate . '/stores.json'), true);
     assert_equals('WI Books Ltd', $wiInstalledStores['stores'][$wiInstalledStores['default_store']]['legal']['name'] ?? null, 'Web installer: the seller lands in the install\'s own stores.json');
+    $wiOperations = json_decode((string)@file_get_contents($wiPrivate . '/' . OperationsSettings::FILE), true);
+    assert_equals(true, $wiOperations['alerts_enabled'] ?? null,
+        'R70 medium 7 web installer: the alerts (incidents, a parcel coming back) are on from the start (was: off, nobody told of a returned parcel)');
     assert_equals([404, 200], [$wiHttp('/install.php')['status'], $wiHttp('/')['status']], 'Web installer: once installed, install.php answers 404 and the shop opens');
     $wiAgain = $wiHttp('/install.php?lang=sk', $wiPost + ['token' => $wiToken[1] ?? '']);
     assert_true(!str_contains($wiAgain['body'], 'Váš obchod je pripravený') && str_contains($wiAgain['body'], 'Tento obchod je nainštalovaný.'), 'Web installer: a second install post changes nothing');

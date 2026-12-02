@@ -141,6 +141,9 @@ final class ConsumerNotice {
             'cash_on_delivery' => OrderWorkflow::isCashOnDelivery($order) ? '1' : '',
             'shipping_method' => self::shippingMethod($order),
             'digital_consent' => self::digitalConsent((int)($order['id'] ?? 0)),
+            // R70 (review round 29, medium 6): a business purchase gets no withdrawal function, model form or delivery refund.
+            // Set only for it, so a rendering without these variables still shows the consumer information.
+            'business_purchase' => Withdrawal::businessPurchase($order) ? '1' : '',
         ];
     }
 

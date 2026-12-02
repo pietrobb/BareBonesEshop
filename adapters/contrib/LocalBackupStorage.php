@@ -40,11 +40,14 @@ class LocalBackupStorage implements BackupStorage
         $abs = $this->localPath($remotePath);
         // Backups hold personal data: owner-only from the first byte (umask-independent).
         $oldUmask = umask(0077);
+        // R70 (review round 29, low): copied under a temporary name (not listed: list() takes "eshop-" names only) and
+        // renamed after its metadata is written, so a backup still being written is never listed or downloaded.
+        $part = $this->containedDerivedPath($dir . DIRECTORY_SEPARATOR . '.' . basename($abs) . '.part-' . bin2hex(random_bytes(6)));
         try {
-            if (!@copy($localPath, $abs)) {
-                throw new RuntimeException("LocalBackupStorage: copy failed: {$localPath} -> {$abs}");
+            if (!@copy($localPath, $part)) {
+                throw new RuntimeException("LocalBackupStorage: copy failed: {$localPath} -> {$part}");
             }
-            @chmod($abs, 0600);
+            @chmod($part, 0600);
             $metaJson = json_encode($meta, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
             if ($metaJson === false) {
                 throw new RuntimeException('LocalBackupStorage: meta json_encode failed');
@@ -54,7 +57,11 @@ class LocalBackupStorage implements BackupStorage
                 throw new RuntimeException("LocalBackupStorage: meta write failed: {$metaPath}");
             }
             @chmod($metaPath, 0600);
+            if (!@rename($part, $abs)) {
+                throw new RuntimeException("LocalBackupStorage: rename failed: {$part} -> {$abs}");
+            }
         } finally {
+            if (is_file($part)) @unlink($part);
             umask($oldUmask);
         }
     }
@@ -68,6 +75,17 @@ class LocalBackupStorage implements BackupStorage
         if (!@copy($abs, $localPath)) {
             throw new RuntimeException("LocalBackupStorage: get copy failed: {$abs} -> {$localPath}");
         }
+    }
+
+    /**
+     * R70 (review round 29, medium 2): a read handle on the stored object in place (no copy), or false when it is
+     * missing, unreadable or a symlink.
+     * @return resource|false
+     */
+    public function openRead(string $remotePath)
+    {
+        $abs = $this->localPath($remotePath);
+        return is_link($abs) ? false : @fopen($abs, 'rb');
     }
 
     public function delete(string $remotePath): void
@@ -88,7 +106,10 @@ class LocalBackupStorage implements BackupStorage
         if (!is_dir($base)) return [];
 
         $rows = [];
-        $rii = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($base, FilesystemIterator::SKIP_DOTS));
+        // R70 (review round 29, low): a folder or metadata file this account cannot read (made by root) is skipped. Was: an
+        // exception or warning, so Admin → Backups answered HTTP 500.
+        $rii = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($base, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
         foreach ($rii as $file) {
             $abs = $file->getPathname();
             $this->assertCanonicalContainment($abs);
@@ -104,7 +125,7 @@ class LocalBackupStorage implements BackupStorage
             $rel = str_replace('\\', '/', substr($abs, strlen($this->rootPrefix)));
 
             $metaPath = $this->containedDerivedPath($abs . '.meta.json');
-            $meta = is_file($metaPath) ? (json_decode((string)file_get_contents($metaPath), true) ?: []) : [];
+            $meta = is_file($metaPath) && is_readable($metaPath) ? (json_decode((string)@file_get_contents($metaPath), true) ?: []) : [];
             $rows[] = [
                 'path'  => $rel,
                 'meta'  => $meta,

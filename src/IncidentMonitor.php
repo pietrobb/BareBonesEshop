@@ -322,8 +322,12 @@ class IncidentMonitor {
     /**
      * Occurrences in one window after which a non-critical code is alerted as a digest; null = never (only criticals).
      * R64: browser errors join checkout failures — one is noise (an old browser, an add-on), several are a broken page.
+     * R70 (review round 29, medium 7): a parcel Packeta reports coming back, returned, refused, cancelled or not collected
+     * (PacketaTracking::FLAGGED) is alerted at once: the goods and often the cash on delivery are coming back. Was: a
+     * warning on the dashboard only, never alerted.
      */
     private static function digestThreshold(string $code, array $cfg): ?int {
+        if (str_starts_with($code, 'shipping.packeta_parcel_')) return 1;
         return match ($code) {
             'checkout.failed' => $cfg['checkout_failures'],
             'storefront.js_error' => $cfg['browser_errors'],
