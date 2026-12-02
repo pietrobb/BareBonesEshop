@@ -77,6 +77,17 @@ class LocalBackupStorage implements BackupStorage
         }
     }
 
+    /**
+     * R70 (review round 29, medium 2): a read handle on the stored object in place (no copy), or false when it is
+     * missing, unreadable or a symlink.
+     * @return resource|false
+     */
+    public function openRead(string $remotePath)
+    {
+        $abs = $this->localPath($remotePath);
+        return is_link($abs) ? false : @fopen($abs, 'rb');
+    }
+
     public function delete(string $remotePath): void
     {
         $abs = $this->localPath($remotePath);

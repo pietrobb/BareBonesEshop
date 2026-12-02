@@ -622,8 +622,7 @@ class BackupService
     {
         $staged = null;
         if (self::$storage instanceof LocalBackupStorage) {
-            $abs = self::$storage->localPath($remotePath);
-            $handle = is_link($abs) ? false : @fopen($abs, 'rb');
+            $handle = self::$storage->openRead($remotePath);
         } else {
             $staged = self::stagingPath('.download');
             self::$storage->get($remotePath, $staged);
