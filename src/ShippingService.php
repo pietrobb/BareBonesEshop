@@ -523,7 +523,8 @@ class ShippingService
             // R68 (review round 27, medium 1): the label of an order whose customer was erased (GdprService blanked its
             // label_data: it repeats the name, address and phone) is printed but not stored again. Was: the next download
             // stored Packeta's label, and with it the erased personal data, back on the order.
-            if (!self::orderErased($order)) {
+            // R70 (review round 29, low): nor the label the retention erased (shipping_labels_pdf in data-retention.json).
+            if (!self::orderErased($order) && !str_starts_with((string)$label['label_data'], GdprService::RETENTION_MARKER)) {
                 Db::get()->prepare("UPDATE shipping_labels SET label_data = :data, updated_at = " . Db::now() . " WHERE id = :id")
                     ->execute([':data' => base64_encode($body), ':id' => $labelId]);
             }
@@ -563,6 +564,9 @@ class ShippingService
     private static function recordLabel(\PDO $db, array $order, int $orderId, string $carrierId, ?int $shipmentId, bool $perShipment, array $result): void
     {
         $store = StoreContext::current()->id();
+        // R70 (review round 29, low): the order's customer erased before or while the carrier answered (read under the
+        // order lock): the parcel and its number are recorded, the label (name, address, phone) is not. Was: stored.
+        $labelData = self::orderErased(Orders::byId($orderId) ?? $order) ? '' : (string)($result['label_data'] ?? '');
         $db->prepare("
             INSERT INTO shipping_labels (order_id, store_id, carrier, awb, status, label_data" . ($perShipment ? ', shipment_id, cod_amount' : '') . ")
             VALUES (:order_id, :store, :carrier, :awb, 'created', :label_data" . ($perShipment ? ', :shipment_id, :cod_amount' : '') . ")
@@ -571,7 +575,7 @@ class ShippingService
             ':store'      => $store,
             ':carrier'    => $carrierId,
             ':awb'        => $result['awb'],
-            ':label_data' => $result['label_data'] ?? '',
+            ':label_data' => $labelData,
         ] + ($perShipment ? [':shipment_id' => $shipmentId, ':cod_amount' => $order['cod_amount']] : []));
         // R68 (review round 27, low): the kind of label (a carrier's own or Packeta's), the carrier's number and tracking
         // number of the parcel, so a reprint fetches the same label (labelDocument()).

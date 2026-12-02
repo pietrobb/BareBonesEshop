@@ -38,6 +38,9 @@ class GdprService {
      *   erase:  anonymize | delete | scrub | retain (legal hold, 'reason' says why)
      *   export: section key of exportCustomer(), or null ('reason' says why)
      */
+    /** What a scrub_pii retention policy writes into an erased field (followed by the date and ']'). */
+    public const RETENTION_MARKER = '[erased per GDPR retention at ';
+
     public const PII_REGISTRY = [
         'customers'                    => ['columns' => ['email', 'name', 'phone', 'vat_id'], 'erase' => 'anonymize', 'export' => 'customer'],
         'customer_addresses'           => ['columns' => ['name', 'company', 'vat_id', 'ico', 'dic', 'street', 'city', 'zip', 'phone'], 'erase' => 'delete', 'export' => 'addresses'],
@@ -1331,7 +1334,19 @@ class GdprService {
         }
         $cutoff = self::computeCutoff($p);
         $params = [];
-        $expired = self::expiredWhere($p, $field, $params);
+        $expired = '(' . self::expiredWhere($p, $field, $params) . ')';
+        // R70 (review round 29, low): action_in / action_not_in — rows of these actions only, or all but these (the erasure
+        // record of gdpr_events is kept as long as the orders it erased; was: deleted with the other events after 5 years).
+        foreach (['action_in' => 'IN', 'action_not_in' => 'NOT IN'] as $option => $operator) {
+            if (!isset($p[$option])) continue;
+            $actions = $p[$option];
+            if (!is_array($actions) || $actions === [] || array_filter($actions, static fn($a): bool => !is_string($a) || !preg_match('/^[a-z_]+$/', $a))) {
+                throw new InvalidArgumentException("policy.{$option} invalid for {$key}");
+            }
+            $names = [];
+            foreach (array_values($actions) as $i => $action) $params[$names[] = ":{$option}{$i}"] = $action;
+            $expired .= " AND action {$operator} (" . implode(', ', $names) . ')';
+        }
         $countStmt = self::prepare($db, "SELECT COUNT(*) AS c FROM {$table} WHERE {$expired}");
         $countStmt->execute($params);
         $affected = (int)$countStmt->fetch()['c'];
@@ -1390,7 +1405,7 @@ class GdprService {
             throw new InvalidArgumentException("policy.keep_lines invalid for {$key}");
         }
         $cutoff = self::computeCutoff($p);
-        $markerPrefix = '[erased per GDPR retention at ';
+        $markerPrefix = self::RETENTION_MARKER;
         $marker = $markerPrefix . gmdate('Y-m-d') . ']';
 
         // Only rows created before the cutoff that still hold PII in at least one field: a re-run
