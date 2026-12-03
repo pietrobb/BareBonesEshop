@@ -25,11 +25,12 @@ function renderCart(): string {
     $promotion = CheckoutService::discountPreview('', $subtotal, null, $goods, (int)($_SESSION['customer_id'] ?? 0) ?: null)['promotion_discount'];
     $quote = CheckoutService::chargedQuote(ShippingService::cartQuote($goods, $subtotal - min($subtotal, $promotion), $state['country']), $vat, (string)$cartData['currency']);
     $shipping = $quote['delivery_price'];
+    // R72 (review round 31, medium 8): a line not sold here says why, not a price in another currency (20 € showed as "20 Kč").
     $items = array_map(static fn(array $item): array => [
         'id' => (int)$item['product_id'], 'cart_key' => (string)$item['key'],
         'url' => Template::storeUrl('/product/' . rawurlencode((string)$item['slug'])), // canonical product path
         'name' => (string)$item['name'], 'variant_name' => (string)($item['variant_name'] ?? ''), 'sku' => (string)$item['sku'], 'price' => $price((int)$item['price']),
-        'quantity' => (int)$item['qty'], 'line_total' => $price((int)$item['total']),
+        'quantity' => (int)$item['qty'], 'line_total' => $price((int)$item['total']), 'unavailable' => CheckoutService::unavailableLabel($item),
         'remove_label' => $t('remove'), 'save_label' => $t('save_for_later'),
     ], $cart);
 
@@ -37,10 +38,10 @@ function renderCart(): string {
         'breadcrumbs' => $breadcrumbs, 'title' => $t('cart_title'), 'items' => $items,
         'product_label' => $t('product'), 'price_label' => $t('price'), 'quantity_label' => $t('quantity'), 'total_label' => $t('total'),
         'summary_label' => $t('order_summary'), 'subtotal_label' => $t('subtotal'), 'subtotal' => $price($subtotal), 'shipping_label' => $t('shipping'),
-        'shipping' => ['free' => $shipping === 0, 'free_label' => $t('free_shipping'), 'price' => $price($shipping)],
+        'shipping' => ['free' => $shipping === 0, 'free_label' => $t('free_shipping'), 'price' => $price($shipping), 'unavailable' => ($quote['deliverable'] ?? true) ? '' : $t('shipping_unavailable')],
         'free_over_text' => $shipping > 0 && $quote['free_above'] ? $t('free_over') . ' ' . $price($quote['free_above']) : '',
         'free_shipping_hint' => $quote['hint'],
-        'total_price_label' => $t('total_price'), 'total' => $price($subtotal + $shipping), 'checkout_url' => Template::storeUrl('/?page=checkout'),
+        'total_price_label' => $t('total_price'), 'total' => $price($subtotal + $shipping), 'checkout_url' => $goods ? Template::storeUrl('/?page=checkout') : '', 'nothing_to_order' => $goods ? '' : $t('cart.nothing_to_order'),
         'checkout_label' => $t('to_checkout'), 'csrf_token' => Security::csrfToken(), 'cart_url' => Template::storeUrl('/?page=cart'), 'clear_label' => $t('clear_cart'),
         'saved' => $saved, 't' => I18n::all(),
     ]);
@@ -70,6 +71,7 @@ function renderCheckout(): string {
             't' => I18n::all(),
         ]);
     }
+    if (CheckoutService::availableItems($cartData['items']) === []) return Template::render('storefront/checkout-error', ['home_url' => Template::storeUrl('/?page=cart'), 'home_label' => $t('cart'), 'error_label' => $t('checkout_error_title'), 'message' => $t('checkout.error.no_available_items')]); // R72 (medium 8): nothing sold here (another currency only, sold out) — was a 500 from the VAT preview of no lines
     // The coupon, saved-address and country buttons submit the whole checkout form (no JS needed) to re-price
     // or refill it, not to place the order. A refused order re-renders the form with every value kept.
     $posted = $_SERVER['REQUEST_METHOD'] === 'POST';
@@ -147,7 +149,7 @@ function renderCheckout(): string {
         'submit_label' => $t('submit_order'), 'your_order_label' => $t('your_order'),
         'items' => array_map(static fn(array $item): array => ['name' => (string)$item['name'] . (($item['variant_name'] ?? '') !== '' ? ' (' . $item['variant_name'] . ')' : ''), 'quantity' => (int)$item['qty'], 'total' => $price((int)$item['total'])], $cart),
         'subtotal_cents' => $subtotal, 'vat_scenario' => (string)$shownVat['scenario']['scenario'], 'billing_reprices' => CheckoutService::hasDownload($goods), 'subtotal_label' => $t('subtotal'), 'subtotal' => $price($subtotal),
-        'shipping' => $shipping === 0 ? $freeLabel : $price($shipping), 'payment_fee' => $paymentFee === 0 ? $freeFeeLabel : $price($paymentFee),
+        'shipping' => !$shippingRates && !$quote['digital'] ? '—' : ($shipping === 0 ? $freeLabel : $price($shipping)), 'payment_fee' => $paymentFee === 0 ? $freeFeeLabel : $price($paymentFee),
         'discount_cents' => $discount, 'discount_label' => $t('discount'), 'discount' => $discount > 0 ? $price(-$discount) : '',
         'total_price_label' => $t('total_price'), 'total' => $price($subtotal - $discount + $shipping + $paymentFee), 'total_cents' => $subtotal - $discount + $shipping + $paymentFee,
         'values' => $state['values'], 'checkout_error' => $checkoutError, 'saved_addresses' => $state['addresses'],

@@ -357,7 +357,7 @@ $architectureBudgets = [
     // +3 lines, +1 coupling R10 UX3: a failed payment on order-done offers a new payment link (PaymentLink) instead of "write to us".
     // +7 lines, +1 coupling R10 UX8: checkout sign-in link + save address, account offer on a guest order's confirmation (GuestPages, GuestCheckoutAccount).
     // +1 line R11: the page after paying asks PaymentLink::returnStatus() whether a retry is paid but not yet confirmed.
-    /* #399: the cart page shows the "Buy later" list (SavedForLater::view, +1 coupling); R37: lines re-priced at the threshold VAT checkout charges; R49: the quoted total and a coupon of the re-priced goods */ 'src/Entrypoints/Storefront/CheckoutPages.php' => ['lines' => 280, 'functions' => 7, 'max_function_lines' => 115, 'coupling' => 18],
+    /* #399: the cart page shows the "Buy later" list (SavedForLater::view, +1 coupling); R37: lines re-priced at the threshold VAT checkout charges; R49: the quoted total and a coupon of the re-priced goods; R72 (M8/M9): a cart with nothing sold here, no delivery method (+2 lines, +1 in renderCheckout) */ 'src/Entrypoints/Storefront/CheckoutPages.php' => ['lines' => 282, 'functions' => 7, 'max_function_lines' => 116, 'coupling' => 18],
     // R10 UX3: ?page=pay — the e-mailed payment link (confirm → gateway); the rules live in PaymentLink.
     'src/Entrypoints/Storefront/PaymentLinkPages.php' => ['lines' => 40, 'functions' => 1, 'max_function_lines' => 30, 'coupling' => 6],
     // R11 H1: ?page=account-claim — the e-mailed link creates the guest's account; the rules live in GuestCheckoutAccount.

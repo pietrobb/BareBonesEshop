@@ -321,7 +321,8 @@ class CheckoutService {
      * @param list<array<string, mixed>> $goods the lines ordered (Cart::enriched() under $vat)
      */
     public static function shownVat(array $vat, array $goods, int $subtotal, array $preview, int $shipping, int $paymentFee, ?int $customerId): array {
-        if (!is_array($vat['oss_threshold'] ?? null)) return $vat;
+        // R72 (review round 31, medium 8): no line to order (all sold out or priced in another currency) decides no sale.
+        if (!is_array($vat['oss_threshold'] ?? null) || $goods === []) return $vat;
         $currency = strtolower((string)($goods[0]['currency'] ?? 'eur'));
         $promotion = (int)$preview['promotion_discount'];
         $lineDiscounts = $promotion > 0 && class_exists('Promotions') ? Promotions::lineDiscounts(Pricing::autoCartRules($subtotal, $goods, $customerId, $currency), $goods) : [];
@@ -474,6 +475,12 @@ class CheckoutService {
     /** The cart lines execute() orders: unavailable lines carry no weight, quantity or promotion in any preview either. */
     public static function availableItems(array $items): array {
         return array_values(array_filter($items, static fn(array $item): bool => $item['available'] ?? true));
+    }
+
+    /** R72 (review round 31, medium 8): why a cart line cannot be ordered ('' when it can): not sold in this store's currency, or not available. */
+    public static function unavailableLabel(array $item): string {
+        if ($item['available'] ?? true) return '';
+        return I18n::t(($item['unavailable_reason'] ?? null) === Cart::UNAVAILABLE_CURRENCY ? 'cart.unavailable_currency' : 'cart.unavailable');
     }
 
     public static function consentDefinitions(string $country, array $items): array {

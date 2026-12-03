@@ -122,6 +122,9 @@ final class StoreSettings {
                 'theme' => (string)($base['theme'] ?? 'default'), 'channels' => $base['channels'] ?? ['storefront'], 'permissions' => $base['permissions'] ?? [],
                 'default_locale' => $locale, 'currency' => $currency, 'timezone' => StoreContext::timezoneFor($base), 'url_prefix' => $prefix, 'languages' => [$locale],
                 'oss_enabled' => false, 'legal' => ['seller' => (string)(isset($base['legal']['seller']) ? $base['legal']['seller'] : $defaultId)],
+                // R72 (review round 31, medium 9): not on the live storefront (store switcher, sitemap) until the merchant
+                // publishes it in its settings, with its seller, delivery and prices ready.
+                'public' => false,
             ];
             if (!self::write($data)) return ['ok' => false, 'errors' => [I18n::t('admin.stores.err.write')]];
             AuditLog::log('store_settings', 0, null, ['store' => $id, 'added' => $data['stores'][$id]]);
