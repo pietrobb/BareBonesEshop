@@ -546,6 +546,7 @@ return [
     'admin.backups.label_pre-migration' => 'Pred aktualizáciou',
     'admin.backups.label_pre-retention-gc' => 'Pred mazaním údajov',
     'admin.backups.label_vat-backfill' => 'Pred doplnením DPH',
+    'admin.backups.label_uploaded' => 'Nahratá',
     'incident.hint.backup_scheduled_time_limit' => 'Záloha nestihla dobehnúť v časovom limite webového workera. Vytvorte ju v administrácii (Nastavenia → Zálohy → Vytvoriť zálohu) alebo nastavte cron či plánovač hostingu na php cli/backup.php, prípadne požiadajte hosting o dlhší max_execution_time.',
     'incident.hint.shipping_packeta_parcel_unknown' => 'Packeta túto zásielku nepozná (alebo jej číslo nie je číslo zásielky Packety), takže sa nedá sledovať. Porovnajte číslo zásielky na objednávke s klientskou sekciou Packety; ak bola zásielka stornovaná alebo nebola odovzdaná, vytvorte pre objednávku nový štítok.',
     'incident.hint.backup_scheduled_interrupted' => 'Proces, ktorý robil zálohu, bol zastavený. Vytvorte zálohu v administrácii (Nastavenia → Zálohy → Vytvoriť zálohu) alebo spustite php cli/backup.php.',

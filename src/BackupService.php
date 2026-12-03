@@ -18,8 +18,10 @@ class BackupService
 {
     /** A copy of live taken by restore() — not a restore point of its own (gc rotation and --latest skip it). */
     public const SNAPSHOT_LABEL = 'pre-restore-snapshot';
+    /** R71: a backup uploaded as a bundle (BackupBundle::import()), not made by this shop: never its freshest backup. */
+    public const UPLOADED_LABEL = 'uploaded';
     /** Labelled backups kept by their own rules, outside the daily/weekly/monthly rotation. */
-    private const ROTATION_EXEMPT_LABELS = [self::SNAPSHOT_LABEL, 'pre-migration', 'manual'];
+    private const ROTATION_EXEMPT_LABELS = [self::SNAPSHOT_LABEL, 'pre-migration', 'manual', self::UPLOADED_LABEL];
 
     /** @var array */
     private static array $cfg = [];
@@ -2466,7 +2468,7 @@ class BackupService
         $newest = null;
         foreach ($storage->list() as $row) {
             if (str_ends_with((string)($row['path'] ?? ''), '.files.tar') || self::isCompressedCopy($row)
-                || (string)($row['meta']['label'] ?? '') === self::SNAPSHOT_LABEL) continue;
+                || in_array((string)($row['meta']['label'] ?? ''), [self::SNAPSHOT_LABEL, self::UPLOADED_LABEL], true)) continue;
             $newest = max($newest ?? 0, self::rowTime($row));
         }
         return $newest;
@@ -2517,11 +2519,14 @@ class BackupService
         }
     }
 
-    /** The newest backup to restore: never a .gz companion and never a pre-restore snapshot (a copy of a past live). */
+    /**
+     * The newest backup to restore: never a .gz companion, never a pre-restore snapshot (a copy of a past live) and, R71
+     * (review round 30, medium 9), never an uploaded one: the scheduler took it for a fresh backup and made none.
+     */
     public static function latestRestorePoint(): ?array
     {
         foreach (self::list() as $row) {
-            if (!self::isCompressedCopy($row) && (string)($row['meta']['label'] ?? '') !== self::SNAPSHOT_LABEL) return $row;
+            if (!self::isCompressedCopy($row) && !in_array((string)($row['meta']['label'] ?? ''), [self::SNAPSHOT_LABEL, self::UPLOADED_LABEL], true)) return $row;
         }
         return null;
     }
@@ -2660,12 +2665,13 @@ class BackupService
         // Admin → Backups makes up to six an hour.
         $manualKeep = max(0, (int)($cfg['manual'] ?? 10));
         $preMigrationSeen = 0;
-        $manualSeen = 0;
+        $seen = ['manual' => 0, self::UPLOADED_LABEL => 0];
         foreach ($all as $row) { // newest first
             $label = (string)($row['meta']['label'] ?? '');
+            // R71 (review round 30, medium 9): uploaded bundles as manual backups, counted apart (they never push one out).
             if ($label === self::SNAPSHOT_LABEL
                 || ($label === 'pre-migration' && $preMigrationSeen++ < $preMigrationKeep)
-                || ($label === 'manual' && ($manualCutoff === null || self::rowWhen($row) >= $manualCutoff) && ($manualKeep === 0 || $manualSeen++ < $manualKeep))) {
+                || (isset($seen[$label]) && ($manualCutoff === null || self::rowWhen($row) >= $manualCutoff) && ($manualKeep === 0 || $seen[$label]++ < $manualKeep))) {
                 $keep[$row['path']] = true;
             }
         }

@@ -539,6 +539,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.backups.label_pre-migration' => 'Vor einem Update',
     'admin.backups.label_pre-retention-gc' => 'Vor dem Löschen von Daten',
     'admin.backups.label_vat-backfill' => 'Vor der USt-Nachpflege',
+    'admin.backups.label_uploaded' => 'Hochgeladen',
     'incident.hint.backup_scheduled_time_limit' => 'Die Sicherung wurde nicht innerhalb des Zeitlimits des Web-Workers fertig. Erstellen Sie sie in der Administration (Einstellungen → Sicherungen → Sicherung erstellen), oder führen Sie php cli/backup.php per Cron bzw. Planer des Hostings aus, oder bitten Sie den Hoster um ein längeres max_execution_time.',
     'incident.hint.shipping_packeta_parcel_unknown' => 'Packeta kennt dieses Paket nicht (oder seine Nummer ist keine Packeta-Paketnummer), daher kann es nicht verfolgt werden. Vergleichen Sie die Paketnummer der Bestellung mit dem Packeta-Kundenbereich; wurde das Paket storniert oder nie übergeben, erstellen Sie ein neues Etikett für die Bestellung.',
     'incident.hint.backup_scheduled_interrupted' => 'Der Prozess, der die Sicherung erstellte, wurde beendet. Erstellen Sie eine Sicherung in der Administration (Einstellungen → Sicherungen → Sicherung erstellen) oder führen Sie php cli/backup.php aus.',

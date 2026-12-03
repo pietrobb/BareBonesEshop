@@ -145,6 +145,15 @@ final class BackupBundle
                 throw new RuntimeException('The backup file lacks the files archive or metadata of its backup (download it again from Admin → Backups)');
             }
             foreach ($expected as $name) self::verify($name, $metas[$name], $objects[$name], $name === $files);
+            // R71 (review round 30, medium 9): the bundle's date and label are whatever its maker wrote. Seven bundles dated
+            // 2031 made gc() delete every real backup (and each new one at once) while doctor saw a backup "0 h ago"; a
+            // bundle labelled pre-restore-snapshot made a restore prune its own snapshot. Stored as uploaded now, at the
+            // time of the upload; what the bundle said stays for the admin to read (source_*).
+            $now = new DateTimeImmutable();
+            $source = static fn(mixed $value): string => is_string($value) ? mb_substr(mb_scrub($value, 'UTF-8'), 0, 40) : '';
+            $metas[$main] = ['timestamp' => $now->format('c'), 'created_us' => $now->format('Uu'), 'label' => BackupService::UPLOADED_LABEL,
+                'trigger' => 'upload', 'source_timestamp' => $source($metas[$main]['timestamp'] ?? null),
+                'source_label' => $source($metas[$main]['label'] ?? null)] + $metas[$main];
             return BackupService::locked(static function () use ($main, $files, $metas, $objects): string {
                 $stored = BackupService::stored($main);
                 if ($stored !== null) {

@@ -710,6 +710,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.backups.label_pre-migration' => 'Antes de una actualización',
     'admin.backups.label_pre-retention-gc' => 'Antes de borrar datos',
     'admin.backups.label_vat-backfill' => 'Antes del ajuste de IVA',
+    'admin.backups.label_uploaded' => 'Subida',
     'incident.hint.backup_scheduled_time_limit' => 'La copia no terminó dentro del límite de tiempo del worker web. Créela en la administración (Ajustes → Copias de seguridad → Crear copia), o ejecute php cli/backup.php desde un cron o el programador del hosting, o pida al hosting un max_execution_time más largo.',
     'incident.hint.shipping_packeta_parcel_unknown' => 'Packeta no conoce este paquete (o su número no es un número de paquete de Packeta), por lo que no se puede seguir. Compare el número del paquete del pedido con la sección de clientes de Packeta; si el paquete se canceló o nunca se entregó, cree una nueva etiqueta para el pedido.',
     'incident.hint.backup_scheduled_interrupted' => 'El proceso que hacía la copia se detuvo. Cree una copia en la administración (Ajustes → Copias de seguridad → Crear copia) o ejecute php cli/backup.php.',

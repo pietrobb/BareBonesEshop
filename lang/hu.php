@@ -539,6 +539,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.backups.label_pre-migration' => 'Frissítés előtt',
     'admin.backups.label_pre-retention-gc' => 'Adattörlés előtt',
     'admin.backups.label_vat-backfill' => 'ÁFA-pótlás előtt',
+    'admin.backups.label_uploaded' => 'Feltöltött',
     'incident.hint.backup_scheduled_time_limit' => 'A mentés nem fejeződött be a webes worker időkorlátján belül. Készítse el az adminban (Beállítások → Biztonsági mentések → Mentés készítése), vagy futtassa a php cli/backup.php parancsot cronból vagy a tárhely ütemezőjéből, illetve kérjen hosszabb max_execution_time értéket a tárhelytől.',
     'incident.hint.shipping_packeta_parcel_unknown' => 'A Packeta nem ismeri ezt a csomagot (vagy a száma nem Packeta-csomagszám), ezért nem követhető. Vesse össze a rendelésen lévő csomagszámot a Packeta ügyfélfelületével; ha a csomagot törölték vagy nem adták fel, készítsen új címkét a rendeléshez.',
     'incident.hint.backup_scheduled_interrupted' => 'A mentést készítő folyamat leállt. Készítsen mentést az adminban (Beállítások → Biztonsági mentések → Mentés készítése), vagy futtassa a php cli/backup.php parancsot.',
