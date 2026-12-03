@@ -97,6 +97,9 @@ final class RestoreRecovery
             $relative = array_pop($pending);
             foreach (@scandir($copy . $relative) ?: [] as $entry) {
                 if ($entry === '.' || $entry === '..') continue;
+                // R71 (review round 30, R63 b): the backup's completed/ and failed/ jobs are history, never put back. Was:
+                // one the live queue no longer had (cleaned up, a new server) failed backup.set_aside for good.
+                if ($jobs && $relative === '' && in_array($entry, ['completed', 'failed'], true)) continue;
                 $path = $copy . $relative . '/' . $entry;
                 if (is_link($path)) continue;
                 if (is_dir($path)) $pending[] = $relative . '/' . $entry;

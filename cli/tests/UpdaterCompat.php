@@ -25,8 +25,33 @@ final class UpdaterCompat
     {
         $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/src', FilesystemIterator::SKIP_DOTS));
         foreach ($files as $file) {
-            if (str_ends_with($file->getFilename(), '.php')) $this->functions += self::functionsOf($file->getPathname());
+            if (!str_ends_with($file->getFilename(), '.php')) continue;
+            $this->functions += self::functionsOf($file->getPathname());
+            $source = (string)file_get_contents($file->getPathname());
+            if (preg_match_all('/^\s*(?:(?:abstract|final|readonly)\s+)*(?:class|trait|interface|enum)\s+(\w+)(?:\s+extends\s+\\\\?(\w+))?/m', $source, $m, PREG_SET_ORDER)) {
+                foreach ($m as $set) $this->classes[$set[1]] = ['source' => $source, 'parent' => $set[2] ?? ''];
+            }
         }
+    }
+
+    /** @var array<string, array{source: string, parent: string}> class => its file's source and the class it extends */
+    private array $classes = [];
+
+    /** Whether this release's src/ declares Class::member (a method, constant or enum case, also through its parents). */
+    private function declares(string $entry): bool
+    {
+        [$class, $member] = explode('::', $entry, 2);
+        for ($depth = 0; $depth < 10; $depth++) {
+            if (isset($this->functions["{$class}::{$member}"])) return true;
+            $info = $this->classes[$class] ?? null;
+            // A class src/ does not declare: gone when it is the entry's own, unknown (PHP's, a library's) as a parent.
+            if ($info === null) return $depth > 0;
+            if (in_array(strtolower($member), ['class', '__construct'], true)) return true;
+            if (preg_match('/\b(?:const\s+(?:\w+\s+)?|case\s+)' . preg_quote($member, '/') . '\s*[=;]/', $info['source']) === 1) return true;
+            if ($info['parent'] === '') return false;
+            $class = $info['parent'];
+        }
+        return false;
     }
 
     /**
@@ -51,6 +76,12 @@ final class UpdaterCompat
         // FileSystem lacks). Each such call is a start too.
         foreach ($release['after_entries'] ?? [] as $entry) {
             if (isset($preloaded[explode('::', $entry, 2)[0]])) continue; // its self:: calls would be read against the old API
+            // R71 (review round 30, R63 h): an entry this release no longer has (a method renamed or removed, a class gone)
+            // is the old updater's "Call to undefined method" after the swap. Was: skipped without a word.
+            if (!$this->declares($entry)) {
+                $findings[] = "{$entry} is called by the old updater after the swap but this release does not declare it";
+                continue;
+            }
             $this->walk($entry, [], ["the {$entry} call of the old updater"], $preloaded, $visited, $findings);
         }
         return array_values(array_unique($findings));

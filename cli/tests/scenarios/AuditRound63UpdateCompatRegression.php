@@ -36,14 +36,23 @@ try {
     $r63uMigrator = (string)file_get_contents($r63uRepo . '/src/Migrator.php');
     $r63uUnguarded = preg_replace("/method_exists\\('FileSystem', 'noFileLocks'\\) \\? (\\\\FileSystem::noFileLocks\\(\\\$this->lockFile\\))\\s*:[^;]*;/", '$1);', $r63uMigrator, 1, $r63uReplaced);
     file_put_contents($r63uRoot . '/migrator/src/Migrator.php', (string)$r63uUnguarded);
-    $r63uMain = (new UpdaterCompat($r63uRoot . '/migrator'))->findings($r63u212 + ['after_entries' => ['Migrator::apply']]);
+    $r63uMain = (new UpdaterCompat($r63uRoot . '/migrator'))->findings(['after_entries' => ['Migrator::apply']] + $r63u212);
     assert_true($r63uReplaced === 1 && array_filter($r63uMain, static fn(string $f): bool => str_contains($f, 'FileSystem::noFileLocks')
         && str_contains($f, 'the Migrator::apply call of the old updater')) !== [],
         'R63 compat: main\'s unguarded \\FileSystem::noFileLocks() in the lock of Migrator::apply() is reported (was: not seen) (' . implode(' | ', $r63uMain) . ')');
     file_put_contents($r63uRoot . '/migrator/src/Migrator.php', $r63uMigrator);
-    $r63uFixed = (new UpdaterCompat($r63uRoot . '/migrator'))->findings($r63u212 + ['after_entries' => ['Migrator::apply']]);
+    $r63uFixed = (new UpdaterCompat($r63uRoot . '/migrator'))->findings(['after_entries' => ['Migrator::apply']] + $r63u212);
     assert_true(array_filter($r63uFixed, static fn(string $f): bool => str_contains($f, 'noFileLocks')) === [],
         'R63 compat: the method_exists() guard in Migrator clears it (' . implode(' | ', $r63uFixed) . ')');
+
+    // R71 (review round 30, R63 h): an entry this release does not declare is reported, not skipped.
+    $r71hFindings = array_values(array_filter((new UpdaterCompat($r63uRoot . '/migrator'))->findings(['after_entries' => [
+        'Migrator::apply', 'Migrator::__construct', 'Migrator::LOCK_FILENAME', 'Migrator::class', 'Migrator::applyAll', 'R71Gone::run',
+    ]] + $r63u212), static fn(string $f): bool => !str_contains($f, ' via ')));
+    assert_equals([
+        'Migrator::applyAll is called by the old updater after the swap but this release does not declare it',
+        'R71Gone::run is called by the old updater after the swap but this release does not declare it',
+    ], $r71hFindings, 'R71 R63 h: an after-the-swap call of the old updater into a method or class this release no longer has is a finding; a method, constructor, constant or ::class it has is not (was: skipped silently)');
 
     // new X() runs X's constructor; $x = new X() and (new X())->m() are followed into X's methods.
     file_put_contents($r63uRoot . '/tree/src/R63Made.php', "<?php\nfinal class R63Made {\n"
@@ -55,7 +64,7 @@ try {
         . "    public static function run(): void { \$made = new R63Made(); \$made->go(); (new R63Made())->go2(); }\n}\n");
     file_put_contents($r63uRoot . '/tree/migrations/20991231000000_r63_probe.php',
         "<?php\nreturn new class { public function up(PDO \$db, bool \$isSqlite): void { R63Maker::run(); } };\n");
-    $r63uProbe = (new UpdaterCompat($r63uRoot . '/tree'))->findings($r63u212);
+    $r63uProbe = (new UpdaterCompat($r63uRoot . '/tree'))->findings(['after_entries' => []] + $r63u212);
     sort($r63uProbe);
     assert_equals([
         'src/R63Made.php:3 DataOverrides::readStores via R63Made::__construct <- R63Maker::run <- migration 20991231000000_r63_probe::up',
