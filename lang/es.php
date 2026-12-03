@@ -2381,6 +2381,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'checkout.error.payment_session_failed' => 'El procesamiento del pago no está disponible. Inténtelo de nuevo.',
     'payment_status.expired' => 'Caducado',
     'payment_status.refund_manual_required' => 'Reembolso en curso',
+    'payment_status.cancelled_unpaid' => 'Cancelado antes del pago (no se cobra)',
     'order_payment.status' => 'Estado',
     'order_payment.method' => 'Método',
     'order_payment.reference' => 'Referencia',

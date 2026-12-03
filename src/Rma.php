@@ -582,7 +582,7 @@ class Rma {
             $order = $rma ? Orders::byId((int)$rma['order_id']) : null;
             $source = $order ? InvoiceService::byOrderId((int)$order['id']) : null;
             $covered = $rma && $rma['status'] === 'received' && $order && $source && $source['type'] === 'invoice' && $source['status'] === 'issued'
-                && (int)$order['total'] > 0 && PaymentService::refundedAmount((int)$order['id']) >= (int)$order['total'];
+                && (int)$order['total'] > 0 && PaymentService::refundedAmount((int)$order['id']) >= PaymentService::chargedTotal($order);
             if ($covered) {
                 $credits = $db->prepare("SELECT COALESCE(SUM(-total_gross),0) FROM invoices WHERE refers_to_invoice_id = ? AND type = 'credit_note' AND status = 'issued' AND store_id = ?");
                 $credits->execute([(int)$source['id'], StoreContext::current()->id()]);

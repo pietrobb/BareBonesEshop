@@ -36,7 +36,9 @@ class Withdrawal {
 
     /** null when the consumer may still withdraw, else 'not_applicable', 'business' or 'period_over'. */
     public static function refusal(array $order, ?int $now = null): ?string {
-        if (in_array((string)($order['status'] ?? ''), self::CLOSED_STATUSES, true)) return 'not_applicable';
+        // R72 (review round 31, low 12): a cancelled order whose first parcel shipped keeps the right for the shipped goods.
+        $status = (string)($order['status'] ?? '');
+        if (in_array($status, self::CLOSED_STATUSES, true) && !($status === 'cancelled' && Fulfillment::hasShippedPart((int)$order['id']))) return 'not_applicable';
         // R70 (review round 29, medium 6): a business purchase has no consumer right of withdrawal. Was: the statement was
         // taken and its confirmation promised the delivery refund.
         if (self::businessPurchase($order)) return 'business';
@@ -159,9 +161,11 @@ class Withdrawal {
         // units not withdrawn from yet).
         $withdrawn = self::withdrawnUnits((int)$order['id']);
         $waived = self::waivedItemIds((int)$order['id']);
+        $cancelled = ($order['status'] ?? '') === 'cancelled';
         $open = [];
         foreach (Orders::items((int)$order['id']) as $item) {
-            $left = (int)$item['quantity'] - ($withdrawn[(int)$item['id']] ?? 0);
+            // R72: of a cancelled order only the shipped units were supplied (the rest was never sold).
+            $left = ($cancelled ? Fulfillment::shippedUnits($item) : (int)$item['quantity']) - ($withdrawn[(int)$item['id']] ?? 0);
             if (isset($waived[(int)$item['id']]) || $left <= 0) continue;
             $item['quantity'] = $left;
             $open[] = $item;

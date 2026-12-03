@@ -2465,6 +2465,7 @@ return [
     'checkout.error.payment_session_failed' => 'Spracovanie platby je momentálne nedostupné. Skúste to znova.',
     'payment_status.expired' => 'Vypršala',
     'payment_status.refund_manual_required' => 'Vrátenie prebieha',
+    'payment_status.cancelled_unpaid' => 'Zrušené pred úhradou (neúčtuje sa)',
     'order_payment.status' => 'Stav',
     'order_payment.method' => 'Spôsob platby',
     'order_payment.reference' => 'Číslo transakcie',

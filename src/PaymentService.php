@@ -513,7 +513,20 @@ class PaymentService {
         if (!$order || !in_array((string)($order['payment_status'] ?? ''), ['paid', 'refund_pending', 'partially_refunded', 'disputed'], true)) {
             return 0;
         }
-        return max(0, (int)($order['total'] ?? 0) - self::refundedAmount($orderId) - self::offLedgerCredits($order));
+        return max(0, self::chargedTotal($order) - self::refundedAmount($orderId) - self::offLedgerCredits($order));
+    }
+
+    /** R72: ledger status of the rest of a part-shipped order cancelled before it was paid (cancellationJobsWithin()). */
+    public const UNCHARGED = 'cancelled_unpaid';
+
+    /**
+     * R72 (review round 31, medium 5): what the order charges: its total less the rest cancelled before payment (part
+     * shipped). Was the total: 80 € paid for the shipped part of a 140 € order left 140 € refundable.
+     */
+    public static function chargedTotal(array $order): int {
+        $stmt = Db::get()->prepare('SELECT COALESCE(SUM(amount), 0) FROM payment_transactions WHERE order_id = ? AND store_id = ? AND status = ?');
+        $stmt->execute([(int)($order['id'] ?? 0), StoreContext::current()->id(), self::UNCHARGED]);
+        return max(0, (int)($order['total'] ?? 0) - (int)$stmt->fetchColumn());
     }
 
     /**
@@ -522,7 +535,7 @@ class PaymentService {
      */
     private static function statusAfterRelease(array $order): string {
         $refunded = self::refundedAmount((int)$order['id']) + self::offLedgerCredits($order);
-        return $refunded <= 0 ? 'paid' : ($refunded >= (int)$order['total'] ? 'refunded' : 'partially_refunded');
+        return $refunded <= 0 ? 'paid' : ($refunded >= self::chargedTotal($order) ? 'refunded' : 'partially_refunded');
     }
 
     /**
@@ -1117,6 +1130,14 @@ class PaymentService {
         if (in_array($from, ['pending', 'authorized', 'failed'], true)) {
             self::updatePaymentStatus($orderId, 'cancelled', 'order.cancelled', [], $from);
             AuditLog::log('payment_status', $orderId, $from, 'cancelled', 'order.cancelled');
+            // R72 (review round 31, medium 4/5): part shipped, the rest cancelled before payment. The shipped part stays
+            // owed; the ledger keeps what was cancelled (never charged), so the debt, its payment and the revenue read it.
+            if ($maxRefund !== null && $maxRefund > 0) {
+                $snapshot = json_decode((string)($order['payment_method_snapshot'] ?? '{}'), true) ?: [];
+                self::logTransaction(orderId: $orderId, provider: (string)($snapshot['provider'] ?? $order['payment_method'] ?? ''), providerRef: '',
+                    status: self::UNCHARGED, amount: min($maxRefund, (int)$order['total']), currency: strtolower((string)($order['currency'] ?? 'eur')),
+                    idempotencyKey: 'order_uncharged_' . $orderId, rawResponse: ['event_type' => 'order.cancelled_unpaid_rest'], failClosed: true);
+            }
             $paymentId = trim((string)($order['payment_id'] ?? ''));
             return $paymentId === '' ? [] : [['payment_cancel', ['order_id' => $orderId, 'payment_id' => $paymentId], 1]];
         }
@@ -1202,7 +1223,8 @@ class PaymentService {
      * cancelled order is always recorded: it is flagged for a manual refund, whatever the amount.
      */
     public static function adminPaymentShortfall(array $order, string $newStatus, int $amount): int {
-        if ($newStatus !== 'paid' || $amount <= 0 || (string)($order['status'] ?? '') === 'cancelled') return 0;
+        if ($newStatus !== 'paid' || $amount <= 0) return 0;
+        if ((string)($order['status'] ?? '') === 'cancelled') return max(0, self::owedAfterCancel($order) - $amount);
         return max(0, (int)$order['total'] - $amount);
     }
 
@@ -1210,6 +1232,17 @@ class PaymentService {
     public static function adminPaymentExcess(array $order, string $newStatus, int $amount): int {
         if ($newStatus !== 'paid' || (string)($order['status'] ?? '') === 'cancelled') return 0;
         return max(0, $amount - (int)$order['total']);
+    }
+
+    /**
+     * R72 (review round 31, medium 5): what a cancelled order still owes: the shipped part of one cancelled before payment
+     * (chargedTotal()), while its payment is closed unpaid; 0 otherwise. Was: its payment was taken as money on a cancelled
+     * order, flagged for a manual refund with a critical incident.
+     */
+    public static function owedAfterCancel(array $order): int {
+        if ((string)($order['status'] ?? '') !== 'cancelled' || (string)($order['payment_status'] ?? '') !== 'cancelled') return 0;
+        $charged = self::chargedTotal($order);
+        return $charged < (int)$order['total'] ? $charged : 0;
     }
 
     /** R19: "0" typed as the amount is no payment (it paid the whole order); only an empty field means the order total. */
@@ -1229,6 +1262,15 @@ class PaymentService {
         $orderId = (int)$order['id'];
         $key = 'admin_payment_' . $orderId . '_' . $newStatus . '_' . time();
         $from = (string)($order['payment_status'] ?? '');
+        $owed = $newStatus === 'paid' ? self::owedAfterCancel($order) : 0;
+        if ($owed > 0) {
+            // The shipped part is paid; only money above it is flagged for a manual refund.
+            $paid = $amount > 0 ? $amount : $owed;
+            self::transitionPayment($orderId, 'paid', 'admin.paid', $paid, $key, ['actor' => $actor, 'note' => $note, 'owed' => $owed]);
+            if ($paid <= $owed) return false;
+            self::settleAdminPaymentOnCancelled($orderId, $paid - $owed, 'Admin payment above the shipped part: ' . $note);
+            return true;
+        }
         // R39 (medium 4): a refund the provider accepted (or whose answer was lost) is money out, not a request to drop:
         // "paid" released it, the ledger held 0 and its confirmation was gone. It is confirmed or marked not executed.
         if ($newStatus === 'paid' && $from === 'refund_pending' && self::refundAtProvider($order)) {
@@ -1358,7 +1400,7 @@ class PaymentService {
         self::withLockedOrder($orderId, static function (array $order) use ($orderId, $amount, $itemRefund, $refundId, $itemRefundId, &$status): bool {
             $from = (string)($order['payment_status'] ?? 'pending');
             $status = $from;
-            $to = self::refundedAmount($orderId) >= (int)$order['total'] ? 'refunded' : 'partially_refunded';
+            $to = self::refundedAmount($orderId) >= self::chargedTotal($order) ? 'refunded' : 'partially_refunded';
             // R29 (review round 29, finding 4): an item refund job that ended while an admin or cancellation refund is in
             // flight moved the payment out of refund_pending, so the request's money counted as free again and the admin
             // could request it a second time (the customer got 22.00 instead of 40.99, no warning). Its money is booked;
@@ -2078,7 +2120,7 @@ class PaymentService {
             if (!self::refundsByHand($order) || $amount > self::claimableRefund($orderId)) {
                 throw new \LogicException('Manual refund is not available for this order or amount');
             }
-            $to = self::refundedAmount($orderId) + self::offLedgerCredits($order) + $amount >= (int)$order['total'] ? 'refunded' : 'partially_refunded';
+            $to = self::refundedAmount($orderId) + self::offLedgerCredits($order) + $amount >= self::chargedTotal($order) ? 'refunded' : 'partially_refunded';
             $payload = ['actor' => $actor, 'note' => $note];
             if ($from === $to) {
                 self::recordEvent($orderId, 'refund.manual_completed', $to, $amount, (string)($order['currency'] ?? 'eur'), $key, $payload, self::orderProvider($order));
@@ -2123,7 +2165,7 @@ class PaymentService {
             else self::completeItemRefundWithin($orderId, $refundId);
             return false;
         }
-        $to = self::refundedAmount($orderId) + $amount >= (int)$order['total'] ? 'refunded' : 'partially_refunded';
+        $to = self::refundedAmount($orderId) + $amount >= self::chargedTotal($order) ? 'refunded' : 'partially_refunded';
         $ref = $refundId !== '' ? $refundId : (string)($order['payment_id'] ?? '');
         // R28: a refund event while the shop's own refund is in flight (admin refund, cancellation) that is not that refund
         // moved the payment out of refund_pending: the request's money counted as free again (a second refund or credit note

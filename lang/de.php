@@ -2435,6 +2435,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'checkout.error.payment_session_failed' => 'Die Zahlungsabwicklung ist derzeit nicht verfügbar. Bitte versuchen Sie es erneut.',
     'payment_status.expired' => 'Abgelaufen',
     'payment_status.refund_manual_required' => 'Erstattung in Bearbeitung',
+    'payment_status.cancelled_unpaid' => 'Vor der Zahlung storniert (nicht berechnet)',
     'order_payment.status' => 'Zahlungsstatus',
     'order_payment.method' => 'Zahlungsart',
     'order_payment.reference' => 'Referenz',

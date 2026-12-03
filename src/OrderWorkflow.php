@@ -272,7 +272,10 @@ class OrderWorkflow {
     private static function handleCancellation(array $order): array {
         Fulfillment::cancelPlanned((int)$order['id']);
         Orders::restoreStock($order['id']);
-        Pricing::releaseCouponUse((int)$order['id']);
+        $unshipped = Fulfillment::unshippedGross((int)$order['id']);
+        // R72 (review round 31, low 12): the shipped goods keep the coupon's discount, so its use stays (was: released, and
+        // a one-use coupon was used again).
+        if ($unshipped === null) Pricing::releaseCouponUse((int)$order['id']);
         // R23: its carrier labels are cancelled at the carrier after the commit (the worker calls the carrier).
         $active = Db::tableExists('shipping_labels')
             ? array_filter(ShippingService::labels((int)$order['id']), static fn(array $label): bool => ($label['status'] ?? '') !== 'cancelled') : [];
@@ -287,7 +290,7 @@ class OrderWorkflow {
             ], 5],
             // R15 high 4: an unpaid order's issued invoice (purchase on invoice) gets its cancellation credit note.
             ['closure_credit_note', ['order_id' => $order['id']], 3],
-        ], PaymentService::cancellationJobsWithin((int)$order['id'], Fulfillment::unshippedGross((int)$order['id'])));
+        ], PaymentService::cancellationJobsWithin((int)$order['id'], $unshipped));
     }
 
     /**

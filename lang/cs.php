@@ -2435,6 +2435,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'checkout.error.payment_session_failed' => 'Zpracování platby je momentálně nedostupné. Zkuste to znovu.',
     'payment_status.expired' => 'Vypršela',
     'payment_status.refund_manual_required' => 'Vrácení probíhá',
+    'payment_status.cancelled_unpaid' => 'Zrušeno před úhradou (neúčtuje se)',
     'order_payment.status' => 'Stav',
     'order_payment.method' => 'Způsob platby',
     'order_payment.reference' => 'Číslo transakce',

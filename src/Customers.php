@@ -936,10 +936,14 @@ class Customers {
         $members->execute([$store, $companyId]);
         $total = 0;
         foreach (array_chunk(array_map('intval', $members->fetchAll(PDO::FETCH_COLUMN)), 500) as $ids) {
-            $stmt = $db->prepare('SELECT COALESCE(SUM(o.total), 0) FROM orders o' . Db::forceIndex('orders', 'idx_ord_customer', $db)
+            // R72 (review round 31, medium 4): a returned or refunded order owes nothing (its invoice is credited; was: it
+            // held the limit for good), and the shipped part of an order whose rest was cancelled before payment stays owed
+            // (was: left out with the cancelled order, so the company went over its limit).
+            $uncharged = "(SELECT SUM(u.amount) FROM payment_transactions u WHERE u.order_id = o.id AND u.store_id = o.store_id AND u.status = '" . PaymentService::UNCHARGED . "')";
+            $stmt = $db->prepare("SELECT COALESCE(SUM(o.total - COALESCE({$uncharged}, 0)), 0) FROM orders o" . Db::forceIndex('orders', 'idx_ord_customer', $db)
                 . ' WHERE o.customer_id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ") AND o.store_id = ?
-                  AND o.status <> 'cancelled'
-                  AND COALESCE(o.payment_status, 'pending') IN ('pending', 'authorized')"
+                  AND ((o.status NOT IN ('cancelled', 'returned', 'refunded') AND COALESCE(o.payment_status, 'pending') IN ('pending', 'authorized'))
+                    OR (o.status = 'cancelled' AND o.payment_status = 'cancelled' AND {$uncharged} > 0))"
                 . (self::$excludedOrder !== null ? ' AND o.id <> ?' : '') . ($locking ? ' FOR UPDATE' : ''));
             $stmt->execute([...$ids, $store, ...(self::$excludedOrder !== null ? [self::$excludedOrder] : [])]);
             $total += (int)$stmt->fetchColumn();

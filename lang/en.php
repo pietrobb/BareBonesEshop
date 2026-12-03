@@ -2456,6 +2456,7 @@ return [
     'checkout.error.payment_session_failed' => 'Payment processing is unavailable. Please try again.',
     'payment_status.expired' => 'Expired',
     'payment_status.refund_manual_required' => 'Refund in progress',
+    'payment_status.cancelled_unpaid' => 'Cancelled before payment (not charged)',
     'order_payment.status' => 'Status',
     'order_payment.method' => 'Method',
     'order_payment.reference' => 'Reference',

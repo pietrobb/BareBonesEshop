@@ -528,6 +528,23 @@ class Fulfillment {
     }
 
     /**
+     * R72 (review round 31, medium 4/5, low 12): SQL condition that order `$alias` sent goods out (a parcel left a
+     * warehouse). A cancelled order with it is "part shipped, rest cancelled": the shipped part stays sold and owed.
+     */
+    public static function shippedPartSql(string $alias): string {
+        if (!Db::tableExists('shipments')) return '0 = 1';
+        return "EXISTS (SELECT 1 FROM shipments sp WHERE sp.order_id = {$alias}.id AND sp.shipped_at IS NOT NULL)";
+    }
+
+    /** R72: whether the order sent goods out (shippedPartSql()). */
+    public static function hasShippedPart(int $orderId): bool {
+        if (!Db::tableExists('shipments')) return false;
+        $stmt = Db::get()->prepare('SELECT 1 FROM shipments sp WHERE sp.order_id = ? AND sp.shipped_at IS NOT NULL LIMIT 1');
+        $stmt->execute([$orderId]);
+        return (bool)$stmt->fetchColumn();
+    }
+
+    /**
      * Gross of the order's goods that never shipped, or null when nothing shipped. Each line's discounted gross (the
      * financial snapshot, as credit notes slice it) is split like InvoiceService::credit(): the shipped units are the
      * first slice, which a later RMA credit note refunds, so both refunds together never exceed the line.

@@ -2435,6 +2435,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'checkout.error.payment_session_failed' => 'Przetwarzanie płatności jest niedostępne. Spróbuj ponownie.',
     'payment_status.expired' => 'Wygasła',
     'payment_status.refund_manual_required' => 'Zwrot w realizacji',
+    'payment_status.cancelled_unpaid' => 'Anulowano przed płatnością (nie naliczono)',
     'order_payment.status' => 'Stan',
     'order_payment.method' => 'Metoda',
     'order_payment.reference' => 'Numer referencyjny',

@@ -2435,6 +2435,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'checkout.error.payment_session_failed' => 'A fizetés feldolgozása jelenleg nem érhető el. Kérjük, próbálja újra.',
     'payment_status.expired' => 'Lejárt',
     'payment_status.refund_manual_required' => 'Visszatérítés intézés alatt',
+    'payment_status.cancelled_unpaid' => 'Fizetés előtt törölve (nem számlázzuk)',
     'order_payment.status' => 'Állapot',
     'order_payment.method' => 'Fizetési mód',
     'order_payment.reference' => 'Hivatkozás',

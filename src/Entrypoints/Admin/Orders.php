@@ -793,7 +793,7 @@ function handleOrderPaymentTransition(): void {
     if ($shortfall > 0) {
         $currency = (string)$order['currency'];
         setFlash('err', I18n::format('admin.order.msg.paid_partial', ['amount' => I18n::price($amount, $currency),
-            'total' => I18n::price((int)$order['total'], $currency), 'missing' => I18n::price($shortfall, $currency)]));
+            'total' => I18n::price($amount + $shortfall, $currency), 'missing' => I18n::price($shortfall, $currency)]));
         header("Location: admin.php?p=order&id={$orderId}");
         exit;
     }
