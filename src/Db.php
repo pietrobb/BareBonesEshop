@@ -90,9 +90,19 @@ class Db {
     private static function registerSqliteFunctions(PDO $pdo): void {
         $lower = static fn(mixed $value): ?string => $value === null ? null : mb_strtolower((string)$value);
         $deterministic = defined('Pdo\Sqlite::DETERMINISTIC') ? constant('Pdo\Sqlite::DETERMINISTIC') : PDO::SQLITE_DETERMINISTIC;
-        // Pdo\Sqlite (PHP 8.4+) has createFunction(); a plain PDO on SQLite has sqliteCreateFunction().
-        if (method_exists($pdo, 'createFunction')) $pdo->createFunction('unicode_lower', $lower, 1, $deterministic);
-        else $pdo->sqliteCreateFunction('unicode_lower', $lower, 1, $deterministic);
+        // Pdo\Sqlite (PHP 8.4+) has createFunction(); a plain PDO on SQLite (new PDO('sqlite:…'), or a PDO subclass)
+        // only has sqliteCreateFunction(), which PHP 8.5 deprecates without a replacement for that object — ignore just
+        // that deprecation for this one call.
+        if (method_exists($pdo, 'createFunction')) {
+            $pdo->createFunction('unicode_lower', $lower, 1, $deterministic);
+            return;
+        }
+        set_error_handler(static fn(): bool => true, E_DEPRECATED);
+        try {
+            $pdo->sqliteCreateFunction('unicode_lower', $lower, 1, $deterministic);
+        } finally {
+            restore_error_handler();
+        }
     }
 
     /**

@@ -40,6 +40,9 @@ file_put_contents($r72dRoot . '/child.php', <<<'PHP'
 <?php
 [, $root, $driver, $target, $dir] = $argv;
 require $root . '/src/autoload.php';
+// Db::init() on a plain new PDO('sqlite:…') registers unicode_lower without any notice (was: PHP 8.5's deprecation of
+// PDO::sqliteCreateFunction() became an ErrorException under a strict handler and broke every such connection).
+set_error_handler(static function (int $no, string $message): never { throw new ErrorException($message, 0, $no); });
 $db = $driver === 'mysql'
     ? new PDO(getenv('TEST_MYSQL_DSN'), getenv('TEST_MYSQL_USER') ?: 'root', getenv('TEST_MYSQL_PASS') ?: '', [PDO::ATTR_EMULATE_PREPARES => false])
     : new PDO('sqlite:' . $target);
