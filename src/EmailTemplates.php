@@ -127,6 +127,12 @@ class EmailTemplates {
     /** What MailService renders: the store override (an empty text part is derived from its HTML), else the files. */
     public static function source(string $template, string $locale): array {
         $override = in_array($template, self::LOCKED_TEMPLATES, true) ? null : self::override($template, $locale);
+        // R72 capability review: an override saved under an older, weaker guard is checked again before it is sent; one that
+        // could carry a token elsewhere than a link is not sent (the file template is).
+        if ($override !== null && self::secretLeaks((string)$override['subject'], (string)$override['html'], (string)$override['text']) !== []) {
+            Logger::warning('mail.template_override_refused', ['template' => $template, 'locale' => $locale, 'reason' => 'secret_link']);
+            $override = null;
+        }
         if ($override !== null) return ['subject' => $override['subject'], 'html' => $override['html'], 'text' => $override['text'] === '' ? null : $override['text']];
         return self::fileSource($template, $locale);
     }
@@ -195,6 +201,14 @@ class EmailTemplates {
         // A style sheet loads url(...) images: a token there reaches a foreign server like an <img src>.
         preg_match_all('~<style\b.*?(?:</style\s*>|$)~is', $html, $styleMatches, PREG_OFFSET_CAPTURE);
         $styleSpans = array_map(static fn(array $m): array => [$m[1], $m[1] + strlen($m[0])], $styleMatches[0]);
+        // R72 capability review: the check reads the source, the mail client the rendered HTML. A block tag inside any tag or
+        // right after "<" can drop or add a quote, ">" or "<" when rendered (<img src='x{{#if reset_url}}{{else}}'{{/if}}> keeps
+        // the src open over a following link), so with a secret in the HTML no block tag may sit there.
+        preg_match_all('~\{\{\s*(?:[#/]|else\b)~', $html, $blockMatches, PREG_OFFSET_CAPTURE);
+        $shiftsTags = false;
+        foreach ($blockMatches[0] as [, $blockAt]) {
+            if (self::spanAt($tagSpans, $blockAt) !== null || ($blockAt > 0 && $html[$blockAt - 1] === '<')) $shiftsTags = true;
+        }
         foreach (self::SECRET_VARIABLES as $name) {
             $tag = '{{' . $name . '}}';
             if (str_contains($subject, $tag)) $leaks[$name] = true;
@@ -206,7 +220,7 @@ class EmailTemplates {
                 // tag only as the whole value of an <a>'s href, read attribute by attribute. Was: the text before it only had to end
                 // in " href='", so <img src="https://x/?c= href='{{reset_url}}'"> sent the token to a foreign server.
                 $span = self::spanAt($tagSpans, $at);
-                $ok = self::spanStart($styleSpans, $at) === null && ($span !== null
+                $ok = !$shiftsTags && self::spanStart($styleSpans, $at) === null && ($span !== null
                     ? self::isLinkHref(substr($html, $span[0], $span[1] - $span[0]), $at - $span[0], strlen($tag))
                     : self::standsAlone($html, $at, strlen($tag)));
                 if (!$ok) $leaks[$name] = true;
