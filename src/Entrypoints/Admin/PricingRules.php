@@ -95,7 +95,7 @@ function pagePromotions(): void {
                 <td><code><?= esc($p['code']) ?></code></td>
                 <td><?= esc(I18n::t($p['scope'] === 'cart' ? 'admin.promo.scope_cart_short' : 'admin.promo.scope_catalog_short')) ?></td>
                 <td><?= $p['coupon_code'] !== null && $p['coupon_code'] !== '' ? '<code>' . esc($p['coupon_code']) . '</code>' : '' ?></td>
-                <td><?= esc(in_array($action['type'] ?? '', PricingAdmin::ACTION_TYPES, true) ? I18n::t('admin.promo.action.' . $action['type']) : (string)($action['type'] ?? '')) ?></td>
+                <td><?= esc(in_array($action['type'] ?? '', [...PricingAdmin::ACTION_TYPES, ...PricingAdmin::RETIRED_ACTION_TYPES], true) ? I18n::t('admin.promo.action.' . $action['type']) : (string)($action['type'] ?? '')) ?></td>
                 <td><?= (int)$p['priority'] ?></td>
                 <td><?= esc(PricingAdmin::listDate($p['valid_from'] ?? null)) ?> – <?= esc(PricingAdmin::listDate($p['valid_to'] ?? null)) ?></td>
                 <td><span class="badge badge-<?= $p['active'] ? 'active' : 'draft' ?>"><?= esc(I18n::t($p['active'] ? 'admin.common.status_active_f' : 'admin.common.status_inactive_f')) ?></span></td>

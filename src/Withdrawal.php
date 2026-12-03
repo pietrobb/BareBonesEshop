@@ -30,8 +30,10 @@ class Withdrawal {
         $orderNumber = trim($orderNumber);
         $email = Str::normalizeEmail($email);
         if ($orderNumber === '' || $email === '') return null;
-        $stmt = Db::get()->prepare('SELECT * FROM orders WHERE order_number = ? AND store_id = ? LIMIT 1');
-        $stmt->execute([$orderNumber, StoreContext::current()->id()]);
+        // R72 (review round 31, low 14): MySQL's collation ignores case, SQLite's '=' does not; order numbers are issued in
+        // upper case (Orders::generateOrderNumber), so "ord-…" typed by the customer is also looked up as "ORD-…" (exact first).
+        $stmt = Db::get()->prepare('SELECT * FROM orders WHERE order_number IN (?, ?) AND store_id = ? ORDER BY order_number = ? DESC LIMIT 1');
+        $stmt->execute([$orderNumber, strtoupper($orderNumber), StoreContext::current()->id(), $orderNumber]);
         $order = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
         if ($order === null || !hash_equals(Str::normalizeEmail((string)$order['customer_email']), $email)) return null;
         return $order;

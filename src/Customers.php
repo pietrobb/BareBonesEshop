@@ -32,7 +32,8 @@ class Customers {
      */
     public static function register(string $email, string $password, string $name = '', array $extras = []): array {
         $email = Str::normalizeEmail($email);
-        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        // R72 (review round 31, low 14): customers.email is VARCHAR(191) on MySQL; a longer address failed the insert there.
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > CheckoutService::FIELD_MAX_LENGTH['email']) {
             return [false, null, 'invalid_email'];
         }
         if (strlen($password) < self::MIN_PASSWORD_LEN) {
@@ -1003,8 +1004,8 @@ class Customers {
         $sql = "store_id = ?";
         $params = [StoreContext::current()->id()];
         if ($query !== '') {
-            $sql .= " AND (LOWER(email) LIKE LOWER(?) ESCAPE '!' OR LOWER(name) LIKE LOWER(?) ESCAPE '!'";
-            $like = '%' . Db::likeLiteral($query) . '%';
+            $sql .= ' AND (' . Db::lower('email') . " LIKE ? ESCAPE '!' OR " . Db::lower('name') . " LIKE ? ESCAPE '!'";
+            $like = '%' . Db::likeLiteral(mb_strtolower($query)) . '%';
             $params[] = $like;
             $params[] = $like;
             if (ctype_digit($query)) {

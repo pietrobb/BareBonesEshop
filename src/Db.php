@@ -73,9 +73,26 @@ class Db {
             self::$pdo->exec('PRAGMA temp_store = MEMORY');
             self::$pdo->exec('PRAGMA mmap_size = 268435456');
             self::$pdo->exec('PRAGMA foreign_keys = ON');
+            self::registerSqliteFunctions(self::$pdo);
         }
 
         return self::$pdo;
+    }
+
+    /**
+     * R72 (review round 31, low 14): lower-case $expression for a case-insensitive search. SQLite's LOWER() folds only
+     * ASCII, so "Š" never matched "š" there; on SQLite this is unicode_lower() (registerSqliteFunctions), on MySQL LOWER().
+     */
+    public static function lower(string $expression): string {
+        return self::isSqlite() ? "unicode_lower({$expression})" : "LOWER({$expression})";
+    }
+
+    private static function registerSqliteFunctions(PDO $pdo): void {
+        $lower = static fn(mixed $value): ?string => $value === null ? null : mb_strtolower((string)$value);
+        $deterministic = defined('Pdo\Sqlite::DETERMINISTIC') ? constant('Pdo\Sqlite::DETERMINISTIC') : PDO::SQLITE_DETERMINISTIC;
+        // Pdo\Sqlite (PHP 8.4+) has createFunction(); a plain PDO on SQLite has sqliteCreateFunction().
+        if (method_exists($pdo, 'createFunction')) $pdo->createFunction('unicode_lower', $lower, 1, $deterministic);
+        else $pdo->sqliteCreateFunction('unicode_lower', $lower, 1, $deterministic);
     }
 
     /**
@@ -206,6 +223,7 @@ class Db {
     /** Initialize with an existing PDO (for testing) */
     public static function init(PDO $pdo, string $driver = 'sqlite'): void {
         if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') $pdo->exec("SET SESSION time_zone='+00:00'");
+        else self::registerSqliteFunctions($pdo);
         self::$pdo = $pdo;
         self::$driver = $driver;
         self::forgetSchema($pdo);

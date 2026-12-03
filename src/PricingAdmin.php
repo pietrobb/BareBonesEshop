@@ -15,11 +15,15 @@ final class PricingAdmin {
     /** Allowed action types per kind of promotion (a coupon is a cart rule with a code). */
     private const ACTIONS = [
         'catalog' => ['discount_percent', 'discount_fixed', 'fixed_price'],
-        'cart' => ['discount_percent', 'discount_fixed', 'free_shipping', 'buy_x_get_y', 'gift'],
+        'cart' => ['discount_percent', 'discount_fixed', 'free_shipping', 'buy_x_get_y'],
         'coupon' => ['discount_percent', 'discount_fixed', 'free_shipping'],
     ];
-    /** Every promotion action type; its label is the lang key admin.promo.action.<type>. */
-    public const ACTION_TYPES = ['discount_percent', 'discount_fixed', 'fixed_price', 'free_shipping', 'buy_x_get_y', 'gift'];
+    /**
+     * Every promotion action type offered; its label is the lang key admin.promo.action.<type>. R72 (review round 31, low 13):
+     * 'gift' is no longer offered (nothing put the gift on the order); a stored gift rule is listed as not applied (RETIRED_ACTION_TYPES).
+     */
+    public const ACTION_TYPES = ['discount_percent', 'discount_fixed', 'fixed_price', 'free_shipping', 'buy_x_get_y'];
+    public const RETIRED_ACTION_TYPES = ['gift'];
     private const PROMOTION_FIELDS = ['code', 'name', 'scope', 'coupon_code', 'priority', 'stacking', 'valid_from', 'valid_to', 'active',
         'action_type', 'action_value', 'action_sku', 'action_qty', 'cond_min_qty', 'cond_product_skus', 'cond_min_subtotal', 'cond_buy_sku',
         'cond_buy_qty', 'cond_max_uses', 'cond_per_customer'];
@@ -315,7 +319,7 @@ final class PricingAdmin {
             'discount_fixed' => ['amount' => self::money($f['action_value'], StoreContext::current()->currency(), 1, I18n::t('admin.msg.promo.discount_fixed'))],
             'fixed_price' => ['price' => self::money($f['action_value'], StoreContext::current()->currency(), 0, I18n::t('admin.msg.promo.fixed_price'))],
             'free_shipping' => [],
-            'buy_x_get_y', 'gift' => self::skuTarget($f['action_sku'], $type === 'gift', I18n::t($type === 'gift' ? 'admin.msg.promo.label_gift' : 'admin.msg.promo.label_free_product'))
+            'buy_x_get_y' => self::skuTarget($f['action_sku'], false, I18n::t('admin.msg.promo.label_free_product'))
                 + ['qty' => self::int($f['action_qty'] === '' ? '1' : $f['action_qty'], 1, 1000, I18n::t('admin.msg.promo.free_qty'))],
         };
 
