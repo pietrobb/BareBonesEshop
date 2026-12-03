@@ -1,0 +1,33 @@
+<?php
+// R61: bank transfer order A23 + 2x C5 + gls. Outside manual refund 1500; return A23 "Refunded in full" (keep);
+// then return C5x2 "Refunded" (deduct): owed? (compare: deduct C5 first, then keep A23 -> 298 + 2990).
+require __DIR__ . '/lib50.php';
+require __DIR__ . '/check50.php';
+require __DIR__ . '/cn_check.php';
+$driver = $argv[1] ?? 'sqlite'; $outsideAmt = (int)($argv[2] ?? 1500);
+$db = r50_boot($driver, $driver === 'sqlite' ? __DIR__ . '/tmp/rp61_kt.db' : 'bbe_r71_money_n_kt', true);
+$stores = r36_stores(['stores.default.legal.iban' => 'SK3112000000198742637541']);
+(new ReflectionProperty(Bootstrap::class, 'stores'))->setValue(null, $stores); InvoiceService::setStoresConfigForTesting($stores); r36_store('default'); r50_set_pricing();
+$wh = (int)$db->query("SELECT id FROM warehouses WHERE store_id='default' AND is_default=1")->fetchColumn();
+$A = r50_product($db, 'default', 'A23', 2990, 'eur', [$wh => 1000]);
+$C = r50_product($db, 'default', 'C5', 899, 'eur', [$wh => 1000], 'simple', 'deny', 'reduced2');
+$log = [];
+$r = r36_checkout([[$A, 1], [$C, 2]], ['country' => 'SK', 'payment_method' => 'bank_transfer', 'shipping_method' => 'gls']);
+$o = (int)$r['order_id'];
+OfflinePaymentQueue::confirm($o, 'admin', 'paid'); r50_drain($log, 100, true);
+if (!InvoiceService::byOrderId($o)) InvoiceService::issue($o);
+OrderWorkflow::transition($o, 'shipped', 'x'); OrderWorkflow::transition($o, 'delivered', 'x'); r50_drain($log, 100, true);
+$it = array_column(Orders::items($o), 'id', 'sku');
+$ret = function (array $units) use ($o) { [$ok, $rma] = Rma::create($o, null, 'return', $units); Rma::setStatus((int)$rma, 'approved'); $dec = []; foreach (Rma::items((int)$rma) as $ri) $dec[(int)$ri['id']] = ['quantity' => (int)$ri['quantity'], 'disposition' => 'restock']; Rma::receive((int)$rma, $dec, "rc$rma"); return (int)$rma; };
+PaymentService::completeManualRefund($o, $outsideAmt, 'admin', 'late delivery discount'); r50_drain($log, 100, true);
+$src = InvoiceService::byOrderId($o);
+$ra = $ret([(int)$it['A23'] => 1]);
+$c = InvoiceService::credit((int)$src['id'], $ra, InvoiceService::creditableQuantities($ra), "admin-credit-$ra-0", false, true); Rma::completeRefund((int)$c['refund_id'], 'manual-admin'); PaymentService::settleManualItemRefund($o);
+echo "A23 keep: credit ", -(int)$c['total_gross'], " bd ", $c['vat_breakdown'], "\n";
+$rc = $ret([(int)$it['C5'] => 2]);
+$q = InvoiceService::creditableQuantities($rc); $outside = Rma::refundedOutsideReturns($o);
+[$full, $owed, $ded] = InvoiceService::rmaCreditOwed((int)$src['id'], $rc, $q, $outside);
+echo "C5x2 return: outside still uncounted $outside; rmaCreditOwed full=", json_encode($full), " owed=", json_encode($owed), " deduction=", json_encode($ded), "; keep would pay ", Rma::owedKeepingOutside($rc, $o), "\n";
+foreach ($db->query("SELECT number, total_gross, vat_breakdown FROM invoices WHERE order_id=$o ORDER BY id")->fetchAll() as $x) echo "   ", json_encode($x), "\n";
+$back = PaymentService::refundedAmount($o) + (int)$db->query("SELECT COALESCE(SUM(amount),0) FROM order_refunds WHERE order_id=$o AND status='succeeded'")->fetchColumn();
+echo "money back so far $back of ", Orders::byId($o)['total'], " (goods 4788 + shipping 399); if C5 closes without payout the customer gets ", $back, " for all goods returned + a $outsideAmt discount\n";

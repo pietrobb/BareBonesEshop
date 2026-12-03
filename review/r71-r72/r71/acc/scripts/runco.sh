@@ -1,0 +1,3 @@
+#!/bin/bash
+# usage: INST=xx runco.sh outfile json...
+out=$1; shift; for j in "$@"; do echo "=== $j" >> $out; timeout 150 node co.js "$j" 2>&1 | grep -E 'ERRORS|AFTER|DB LAST|^[0-9]+\s|SHIP OPTS|PAY OPTS|WIDGET|Error|POINT' | cut -c1-600 >> $out; done; echo DONE >> $out

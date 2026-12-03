@@ -1,0 +1,33 @@
+<?php
+// Full refunds through each provider path: does the order close (cancelled -> refunded), stock released, no extra refund?
+require __DIR__ . '/lib50.php';
+require __DIR__ . '/check50.php';
+$db = r50_boot('sqlite', __DIR__ . '/tmp/rp_close.db', true);
+$stores = r36_stores(['stores.default.legal.iban' => 'SK3112000000198742637541']);
+(new ReflectionProperty(Bootstrap::class, 'stores'))->setValue(null, $stores); InvoiceService::setStoresConfigForTesting($stores); r36_store('default'); r50_set_pricing();
+$wh = (int)$db->query("SELECT id FROM warehouses WHERE store_id='default' AND is_default=1")->fetchColumn();
+$p = r50_product($db, 'default', 'MUG', 1990, 'eur', [$wh => 50]);
+$e = r50_product($db, 'default', 'EB', 990, 'eur', [], 'digital');
+$log = [];
+$card = function (array $lines = null) use ($p) { global $log; $r = r36_checkout($lines ?? [[$p, 2]], ['country' => 'SK', 'shipping_method' => 'gls', 'payment_method' => 'card']); $o = (int)$r['order_id']; $t = (int)Orders::byId($o)['total'];
+    PaymentService::applyProviderStatusEvent(['event_type' => 'payment.paid', 'event_id' => "p$o", 'data' => ['order_id' => $o, 'amount' => $t, 'currency' => 'eur', 'payment_intent' => 'pi_' . $o]], 'stripe'); r50_drain($log); return [$o, $t]; };
+$show = function (string $l, int $o) use ($db) { global $log; r50_drain($log); $x = Orders::byId($o);
+    printf("%-58s status=%-9s pay=%-18s refunded=%5d/%5d reserved=%s calls=%d\n", $l, $x['status'], $x['payment_status'], PaymentService::refundedAmount($o), $x['total'], $db->query("SELECT reserved FROM warehouse_stock WHERE sku='MUG'")->fetchColumn(), count(R50Gateway::$calls)); };
+[$o, $t] = $card(); PaymentService::applyProviderStatusEvent(['event_type' => 'refund.succeeded', 'event_id' => "r$o", 'data' => ['order_id' => $o, 'amount' => $t, 'currency' => 'eur', 'refund_id' => 'PAYU-R1']], 'payu'); $show('(d) payu refund.succeeded full', $o);
+[$o, $t] = $card(); foreach ([600, $t - 600] as $k => $a) PaymentService::applyProviderStatusEvent(['event_type' => 'refund.succeeded', 'event_id' => "r$o-$k", 'data' => ['order_id' => $o, 'amount' => $a, 'currency' => 'eur', 'refund_id' => "re_$o-$k"]], 'stripe'); $show('(e) two dashboard partial refunds = total', $o);
+[$o, $t] = $card(); PaymentService::applyProviderStatusEvent(['event_type' => 'refund.reported', 'event_id' => "g$o", 'data' => ['order_id' => $o, 'amount' => $t, 'currency' => 'eur', 'state' => 'REFUNDED', 'payment_id' => 'pi_' . $o]], 'gopay'); $show('(f) gopay REFUNDED, no shop request (by design: logged)', $o);
+[$o, $t] = $card(); PaymentService::applyProviderStatusEvent(['event_type' => 'refund.reported', 'event_id' => "tp$o", 'data' => ['order_id' => $o, 'amount' => $t, 'currency' => 'eur', 'state' => 'refunded', 'payment_id' => 'pi_' . $o]], 'thepay'); $show('(f2) thepay refunded', $o);
+[$o, $t] = $card(); PaymentService::bookProviderRefund($o, 'stripe', "re_p$o", 700, 'refund.succeeded', "stripe_refund_re_p$o", []); PaymentService::applyProviderStatusEvent(['event_type' => 'refund.reported', 'event_id' => "g2$o", 'data' => ['order_id' => $o, 'amount' => $t, 'currency' => 'eur', 'state' => 'REFUNDED', 'payment_id' => 'pi_' . $o]], 'gopay'); $show('(f3) partial 7.00 booked, then gopay REFUNDED', $o);
+[$o, $t] = $card(); PaymentService::applyProviderStatusEvent(['event_type' => 'refund.reported', 'event_id' => "g4$o", 'data' => ['order_id' => $o, 'amount' => $t, 'currency' => 'eur', 'state' => 'REFUNDED', 'payment_id' => 'pi_' . $o]], 'gopay'); PaymentService::applyProviderStatusEvent(['event_type' => 'refund.reported', 'event_id' => "g4b$o", 'data' => ['order_id' => $o, 'amount' => $t, 'currency' => 'eur', 'state' => 'REFUNDED', 'payment_id' => 'pi_' . $o]], 'gopay'); $show('(f4) gopay REFUNDED twice (different event ids)', $o);
+[$o, $t] = $card(); R50Gateway::$refundMode = 'pending'; PaymentService::requestRefundAndQueue($o, 500, "rqp$o"); r50_drain($log); R50Gateway::$refundMode = 'succeeded'; PaymentService::applyProviderStatusEvent(['event_type' => 'refund.reported', 'event_id' => "g5$o", 'data' => ['order_id' => $o, 'amount' => $t, 'currency' => 'eur', 'state' => 'REFUNDED', 'payment_id' => 'pi_' . $o]], 'gopay'); $show('(f5) shop partial 5.00 pending at provider, then gopay REFUNDED', $o);
+[$o, $t] = $card(); PaymentService::requestRefundAndQueue($o, $t, "rq$o"); $show('(g) shop full request via job', $o);
+[$o, $t] = $card(); R50Gateway::$refundMode = 'pending'; PaymentService::requestRefundAndQueue($o, $t, "rq$o"); r50_drain($log); R50Gateway::$refundMode = 'succeeded';
+  $rid = array_key_last(R50Gateway::$pending); applyStripeRefundUpdated(['id' => $rid, 'amount' => $t, 'status' => 'succeeded', 'payment_intent' => 'pi_' . $o], 'evt_' . $rid, $o); $show('(h) shop request pending then refund.updated succeeded', $o);
+[$o, $t] = $card(); InvoiceService::issue($o); $it = Orders::items($o)[0]; $sid = Fulfillment::createShipment($o, $wh, [['order_item_id' => (int)$it['id'], 'sku' => 'MUG', 'quantity' => 1]], "s$o"); Fulfillment::ship($sid);
+  PaymentService::bookProviderRefund($o, 'stripe', "re_full$o", $t, 'refund.succeeded', "stripe_refund_re_full$o", []); $show('(i) partly shipped paid order, full dashboard refund', $o);
+  echo "     shipments: ", json_encode($db->query("SELECT id, status FROM shipments WHERE order_id=$o")->fetchAll()), " credit notes: ", json_encode($db->query("SELECT number, total_gross FROM invoices WHERE order_id=$o")->fetchAll(PDO::FETCH_NUM)), "\n";
+[$o, $t] = $card([[$p, 1], [$e, 1]]); PaymentService::bookProviderRefund($o, 'stripe', "re_full$o", $t, 'refund.succeeded', "stripe_refund_re_full$o", []); $show('(j) goods+ebook full dashboard refund', $o);
+  echo "     entitlements: ", json_encode($db->query("SELECT status FROM digital_entitlements WHERE order_id=$o")->fetchAll(PDO::FETCH_COLUMN)), "\n";
+[$o, $t] = $card(); PaymentService::applyProviderStatusEvent(['event_type' => 'refund.succeeded', 'event_id' => "x$o", 'data' => ['order_id' => $o, 'amount' => $t, 'currency' => 'eur', 'refund_id' => "re_c$o"]], 'stripe'); 
+  $before = count(R50Gateway::$calls); OrderWorkflow::transition($o, 'cancelled', 'x'); $show('(k) after full refund, admin cancels again', $o);
+echo "violations: ", json_encode(r50_check($db)), "\n", implode("\n", $log), "\n";

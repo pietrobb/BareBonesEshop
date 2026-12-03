@@ -1,0 +1,7 @@
+<?php
+$db = new PDO('sqlite:' . $argv[1]); $db->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC); $oid = (int)$argv[2];
+foreach ($db->query("SELECT id,type,status,total_gross,total_net,vat_breakdown,credit_snapshot FROM invoices WHERE order_id=$oid") as $d) { $cs = json_decode((string)$d['credit_snapshot'], true); unset($d['credit_snapshot']); echo json_encode($d), "\n";
+  if ($cs) echo "   snap lines: ", json_encode(array_map(fn($l) => array_intersect_key($l, ['order_item_id'=>1,'rma_item_id'=>1,'quantity'=>1,'gross'=>1,'net'=>1,'rate_basis_points'=>1]), $cs['lines'] ?? [])), " outside=", json_encode($cs['outside_applied'] ?? null), "\n";
+  foreach ($db->query("SELECT order_item_id, rma_item_id, quantity, gross, net, vat, rate_basis_points, refund_id FROM credit_note_items WHERE credit_note_id={$d['id']}") as $l) echo "    ", json_encode($l), "\n"; }
+foreach ($db->query("SELECT id, sku, quantity, price, line_total FROM order_items WHERE order_id=$oid") as $l) echo "item ", json_encode($l), "\n";
+$o = $db->query("SELECT total, subtotal, shipping_cost, discount_amount, payment_fee, shipping_rate_snapshot, financial_snapshot FROM orders WHERE id=$oid")->fetch(); $fs = json_decode($o['financial_snapshot'], true); unset($o['financial_snapshot']); echo json_encode($o), "\n"; foreach ($fs['components'] as $c) echo "  comp ", json_encode(array_intersect_key($c, ['type'=>1,'gross'=>1,'net'=>1,'rate_basis_points'=>1,'unit_gross'=>1])), "\n";

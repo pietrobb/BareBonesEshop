@@ -1,0 +1,10 @@
+const L = require('./lib.js');
+(async () => { const b = await L.chromium.launch(); const ctx = await b.newContext({baseURL:L.BASE}); const p = await ctx.newPage(); const log=[]; L.watch(p,log);
+ p.on('request', r => { if (r.isNavigationRequest()) log.push('NAV ' + r.method() + ' ' + r.url()); });
+ const u = process.argv[2] || '/?lang=en';
+ await p.goto(u); console.log(await p.locator('form.search-bar').evaluate(f=>f.outerHTML));
+ await p.fill('input[name=q]', process.argv[3]||'shirt'); await p.waitForTimeout(800);
+ console.log('suggest UI:', await p.locator('[role=listbox], .search-suggest, [data-search-suggest-list]').evaluateAll(es=>es.map(e=>e.outerHTML.slice(0,200))));
+ await Promise.all([p.waitForLoadState(), p.keyboard.press('Enter')]); await p.waitForTimeout(500); console.log('Enter ->', p.url());
+ await p.goto(u); await p.fill('input[name=q]', process.argv[3]||'shirt'); await Promise.all([p.waitForLoadState(), p.click('form.search-bar button')]); await p.waitForTimeout(500); console.log('Click ->', p.url());
+ console.log(log.join('\n')); await b.close(); })();
