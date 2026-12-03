@@ -264,6 +264,33 @@ class AdminIdentity {
         return 'locked';
     }
 
+    /** Whether the account signs in with a second factor (confirmMfa() asks for it). */
+    public static function mfaRequired(int $accountId): bool {
+        $account = self::accountById($accountId);
+        return $account !== null && (int)$account['mfa_required'] === 1;
+    }
+
+    /**
+     * R71 (review round 30, low 15): a fresh second factor before an action that hands over every admin's TOTP secret (a
+     * backup download): an unused TOTP code or a recovery code, counted and locked as the sign-in's (claimMfaAttempt()).
+     * True for an account without MFA. Was: the password alone, so a stolen session with the password took them all.
+     */
+    public static function confirmMfa(int $accountId, string $code): bool {
+        $account = self::accountById($accountId);
+        if ($account === null) return false;
+        if ((int)$account['mfa_required'] !== 1) return true;
+        $encrypted = (string)($account['totp_secret_encrypted'] ?? '');
+        if ($encrypted === '' || trim($code) === '' || !self::claimMfaAttempt($accountId)) return false;
+        $counter = self::totpCounter($encrypted, $code);
+        $valid = $counter !== null ? self::claimTotpCounter($accountId, $counter) : self::consumeRecoveryCode($accountId, $code);
+        if (!$valid) {
+            Logger::warning('admin.mfa_confirm_failed', ['account_id' => $accountId]);
+            return false;
+        }
+        Db::get()->prepare('UPDATE admin_accounts SET failed_attempts=0, locked_until=NULL WHERE id=:id')->execute([':id' => $accountId]);
+        return true;
+    }
+
     public static function revokeSession(string $sessionId): void {
         if (!self::available() || $sessionId === '') return;
         Db::get()->prepare('UPDATE admin_sessions SET revoked_at=:revoked WHERE id=:id AND revoked_at IS NULL')

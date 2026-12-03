@@ -206,7 +206,36 @@ final class OperationsTasks
             }
         }
         OperationsSettings::save(['packeta_result' => $result]);
+        // R71 (review round 30, low 16): a feed that failed is alerted (IncidentMonitor alerts every Packeta code at once):
+        // checkout offers no point of a country without one. Was: only logged.
+        $failed = count(array_filter($result, 'is_string'));
+        if ($failed > 0) IncidentMonitor::report('shipping.packeta_feed_failed', 'shipping', 'warning', ['count' => $failed]);
         return $result;
+    }
+
+    /** Worker job of the pick-up point refresh queued by enqueuePickupPointsIfDue(). */
+    public const PACKETA_POINTS_JOB = 'packeta_pickup_points';
+
+    /**
+     * R71 (review round 30, low 16): the worker queues the pick-up point refresh once due instead of downloading the feeds
+     * itself, so a slow or unreachable Packeta holds up that job only. Was: inline in every worker run once due, and with
+     * Packeta down each feed waited for its timeout before the run's queued jobs (mails, payments) were processed.
+     * Claimed like refreshPickupPoints() (packeta_synced_at): a failing feed is retried after the interval.
+     */
+    public static function enqueuePickupPointsIfDue(?int $now = null): bool
+    {
+        $now ??= time();
+        if (PacketaSettings::apiKey() === '') return false;
+        if ((int)(OperationsSettings::raw()['packeta_synced_at'] ?? 0) > $now - self::PACKETA_INTERVAL) return false;
+        OperationsSettings::save(['packeta_synced_at' => $now]);
+        JobQueue::push(self::PACKETA_POINTS_JOB, [], 8);
+        return true;
+    }
+
+    /** @return array<string, int|string>|null */
+    public static function handlePickupPointsJob(array $payload = [], array $job = []): ?array
+    {
+        return self::refreshPickupPoints(true);
     }
 
     /** An active Packeta home-delivery method (in any store). */

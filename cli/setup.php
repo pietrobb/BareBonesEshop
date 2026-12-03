@@ -196,6 +196,14 @@ if ($command === 'shipping-import') {
         exit(1);
     }
     $import = Shipping::importSettings($edited, Shipping::fileConfig());
+    // R63 (low c, open in R71): a method the installer switched off stays off; the import brings its prices and days
+    // (was: switched on again by the file's "active", offering a delivery the merchant had turned down at installation).
+    foreach (isset($saved['invalid']) ? [] : ($saved['methods'] ?? []) as $key => $setting) {
+        if ($setting === ['active' => false] && isset($import['methods'][$key]) && $import['methods'][$key]['active'] !== false) {
+            $import['methods'][$key]['active'] = false;
+            $import['warnings'][] = "{$key}: stays switched off as the installer left it; switch it on in Admin → Shipping";
+        }
+    }
     // R65 (review round 25, low): values that are no setting are refused (was: saved as 0, "not served" or 3 cents).
     if ($import['errors'] !== []) {
         foreach ($import['errors'] as $error) fwrite(STDERR, "ERROR: {$error}\n");

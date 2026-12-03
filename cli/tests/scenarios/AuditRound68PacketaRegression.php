@@ -400,6 +400,107 @@ try {
     unset($r68Answers['packetStatus']);
 }
 
+// R71 (review round 30, low 16): Packeta lows — a status that cannot be applied still reports its incident; the pick-up
+// point refresh is a queued job, not inline in the worker; a failing feed or tracking is alerted; the pick-up block hides
+// under an address delivery; every Packeta incident has a hint and the alert names the order and the parcel.
+$r71Ctx = StoreContext::current();
+$r71CtxProp = new ReflectionProperty(StoreContext::class, 'config');
+$r71CtxBefore = $r71CtxProp->getValue($r71Ctx);
+$r71Ops = OperationsSettings::raw();
+try {
+    $r71Number = 'R71-PK-' . bin2hex(random_bytes(3));
+    $pdo->prepare("INSERT INTO orders (order_number, status, payment_status, customer_name, customer_email, payment_method, subtotal, total, currency, store_id)
+        VALUES (?, 'shipped', 'paid', 'R71 Track', 'r71-track@example.test', 'bank_transfer', 1000, 1000, 'eur', 'default')")->execute([$r71Number]);
+    $r71Order = (int)$pdo->lastInsertId();
+    $r68Orders[] = $r71Order;
+    $pdo->prepare("INSERT INTO shipping_labels (order_id, store_id, carrier, awb, status, label_data) VALUES (?, 'default', 'packeta', 'Z4471160001', 'created', '')")->execute([$r71Order]);
+    $r68Answers['packetStatus'] = static function (string $body): string {
+        $code = str_contains($body, '<packetId>4471160001</packetId>') ? 11 : 999;
+        return "<response><status>ok</status><result><dateTime>2026-12-03T10:00:00</dateTime><statusCode>{$code}</statusCode><statusText>Status {$code}</statusText><isReturning>0</isReturning></result></response>";
+    };
+    // The store may not apply shipping updates right now: applyPolledTracking throws for this parcel.
+    $r71CtxProp->setValue($r71Ctx, ['permissions' => ['orders']] + $r71CtxBefore);
+    $r71Threw = '';
+    try {
+        PacketaTracking::pollStore($r68Pk);
+    } catch (Throwable $e) {
+        $r71Threw = get_class($e);
+    } finally {
+        $r71CtxProp->setValue($r71Ctx, $r71CtxBefore);
+    }
+    $r71First = [IncidentMonitor::reportedForOrder('shipping.packeta_parcel_cancelled', $r71Order), (string)$pdo->query("SELECT status FROM shipping_labels WHERE awb = 'Z4471160001'")->fetchColumn()];
+    PacketaTracking::pollStore($r68Pk);
+    assert_equals(['', [true, 'created'], 'failed', true], [$r71Threw, $r71First, (string)$pdo->query("SELECT status FROM shipping_labels WHERE awb = 'Z4471160001'")->fetchColumn(),
+        IncidentMonitor::reportedForOrder('shipping.packeta_parcel_cancelled', $r71Order)],
+        'R71 low 16: a cancelled parcel whose status cannot be applied is still reported and the run goes on; the next run applies the status (was: the exception ended the run after the code was stored, so the incident was never raised)');
+
+    $r71Context = json_decode((string)$pdo->query("SELECT context_json FROM operational_incidents WHERE code = 'shipping.packeta_parcel_cancelled' AND store_id = 'default' ORDER BY occurred_at DESC LIMIT 1")->fetchColumn(), true) ?: [];
+    $r71Latest = method_exists(IncidentMonitor::class, 'latestReference')
+        ? (new ReflectionMethod(IncidentMonitor::class, 'latestReference'))->invoke(null, 'default', 'shipping.packeta_parcel_cancelled') : [];
+    $r71Incident = ['code' => 'shipping.packeta_parcel_cancelled', 'phase' => 'shipping', 'severity' => 'warning', 'store_id' => 'default', 'count' => 1,
+        'occurred_at' => '2026-12-03T10:00:00+00:00', 'correlation_id' => 'r71', 'hint' => ''] + $r71Latest;
+    $r71Mail = (string)(MailService::render('merchant_incident', 'sk', $r71Incident)['html'] ?? '');
+    $r71Telegram = TelegramNotifier::incidentText($r71Incident, 'R71');
+    assert_equals([$r71Number, 'Z4471160001', ['order_number' => $r71Number, 'awb' => 'Z4471160001'], true, true],
+        [$r71Context['order_number'] ?? null, $r71Context['awb'] ?? null, $r71Latest,
+            str_contains($r71Mail, 'Objednávka: ' . $r71Number) && str_contains($r71Mail, 'Zásielka: Z4471160001'),
+            str_contains($r71Telegram, 'Order: ' . $r71Number) && str_contains($r71Telegram, 'Parcel: Z4471160001')],
+        'R71 low 16: the parcel incident keeps the order and parcel number, and the alert e-mail and Telegram message name them (was: the code only)');
+
+    $r71Missing = [];
+    foreach (['en', 'sk', 'cs', 'de', 'es', 'hu', 'pl'] as $r71Lang) {
+        foreach (array_merge(array_map(static fn(string $f): string => 'shipping.packeta_parcel_' . $f, array_unique(array_values(PacketaTracking::FLAGGED))),
+            ['shipping.packeta_parcel_unknown', 'shipping.packeta_tracking_unavailable', 'shipping.packeta_feed_failed']) as $r71Code) {
+            if (IncidentMonitor::hint($r71Code, $r71Lang) === '') $r71Missing[] = "{$r71Lang}:{$r71Code}";
+        }
+    }
+    $r71Threshold = new ReflectionMethod(IncidentMonitor::class, 'digestThreshold');
+    $r71Cfg = ['checkout_failures' => 5, 'browser_errors' => 5];
+    assert_equals([[], 1, 1], [$r71Missing, $r71Threshold->invoke(null, 'shipping.packeta_tracking_unavailable', $r71Cfg), $r71Threshold->invoke(null, 'shipping.packeta_feed_failed', $r71Cfg)],
+        'R71 low 16: every Packeta incident has a hint in every language, and Packeta tracking or the feed failing is alerted at once (was: dashboard only, no hint)');
+
+    // The feed: queued once due (not downloaded in the worker run), and a failed download raises an incident.
+    $r71Probe = new class implements QueueBackend {
+        public array $pushed = [];
+        public function name(): string { return 'r71-probe'; }
+        public function push(string $type, array $payload, int $priority = 5): string { $this->pushed[] = $type; return 'r71'; }
+        public function pull(int $limit = 10): array { return []; }
+        public function markProcessing(array $job): string { return ''; }
+        public function complete(string $claim): void {}
+        public function fail(string $claim, array $job, string $error): void {}
+        public function extendLease(string $claim): bool { return true; }
+        public function stats(): array { return []; }
+        public function failures(int $limit = 20): array { return []; }
+    };
+    JobQueue::useBackend($r71Probe);
+    OperationsSettings::save(['packeta_synced_at' => 0]);
+    $r71Queued = method_exists(OperationsTasks::class, 'enqueuePickupPointsIfDue') ? [OperationsTasks::enqueuePickupPointsIfDue(), OperationsTasks::enqueuePickupPointsIfDue()] : [];
+    $r71Worker = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/cli/worker.php');
+    $r71FeedBefore = (int)$pdo->query("SELECT COUNT(*) FROM operational_incidents WHERE code = 'shipping.packeta_feed_failed'")->fetchColumn();
+    $r71Feed = OperationsTasks::refreshPickupPoints(true);
+    $r71FeedAfter = (int)$pdo->query("SELECT COUNT(*) FROM operational_incidents WHERE code = 'shipping.packeta_feed_failed'")->fetchColumn();
+    assert_equals([[true, false], ['packeta_pickup_points'], false, true, true, true],
+        [$r71Queued, $r71Probe->pushed, str_contains($r71Worker, 'OperationsTasks::refreshPickupPoints('), str_contains($r71Worker, 'OperationsTasks::PACKETA_POINTS_JOB =>'),
+            in_array(true, array_map('is_string', $r71Feed ?? []), true), $r71FeedAfter > $r71FeedBefore],
+        'R71 low 16: the worker queues the pick-up point refresh once due (was: downloaded inline, every feed waiting its timeout before the queued jobs), and a failed feed raises an incident (was: only logged)');
+
+    $r71Pickup = ['carrier' => 'packeta', 'service_type' => 'pickup', 'method_code' => 'packeta'];
+    $r71Home = ['carrier' => 'packeta_home', 'service_type' => 'home', 'method_code' => 'packeta_home'];
+    $r71Page = Template::render('storefront/checkout', CheckoutService::pickupView([$r71Pickup, $r71Home], $r71Home, 'SK', '81101', '', '', 600) + ['t' => []]);
+    $r71Js = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/themes/default/assets/storefront.js');
+    assert_equals([true, true], [str_contains($r71Page, 'id="pickup-point" data-pickup-methods="packeta"'),
+        str_contains($r71Js, "block.hidden = !!checked && !block.dataset.pickupMethods.split(' ').includes(checked.value)")],
+        'R71 low 16: the pick-up point block names the methods delivering to a point and the storefront hides it under an address delivery (was: its label and refresh button stayed)');
+} catch (Throwable $e) {
+    $r68Fail('R71 low 16', $e);
+} finally {
+    $r71CtxProp->setValue($r71Ctx, $r71CtxBefore);
+    JobQueue::useBackend($r68Queue);
+    OperationsSettings::save(['packeta_synced_at' => (int)($r71Ops['packeta_synced_at'] ?? 0), 'packeta_result' => $r71Ops['packeta_result'] ?? []]);
+    $pdo->exec("UPDATE shipping_labels SET status = 'cancelled' WHERE awb = 'Z4471160001'");
+    unset($r68Answers['packetStatus']);
+}
+
 // Lows: geolocation for the widget, the doctor and the checkout without JavaScript, the corrective migration, the docs.
 try {
     $r68Geo = [method_exists('PacketaSettings', 'geolocationPolicy') ? PacketaSettings::geolocationPolicy() : 'missing'];

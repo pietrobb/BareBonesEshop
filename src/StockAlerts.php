@@ -82,8 +82,7 @@ class StockAlerts {
         try {
             if (!self::config()['enabled']) return 0;
             foreach ($pending as $storeId => $skus) {
-                JobQueue::push('stock_alert', ['skus' => array_keys($skus), '_store_id' => (string)$storeId], 4);
-                $queued++;
+                $queued += JobQueue::pushInSlices('stock_alert', 'skus', array_map('strval', array_keys($skus)), ['_store_id' => (string)$storeId], 4);
             }
         } catch (Throwable $e) {
             Logger::exception('stock_alert.enqueue_failed', $e);

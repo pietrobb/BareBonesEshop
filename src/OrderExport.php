@@ -30,7 +30,8 @@ final class OrderExport {
         $params = [':store' => StoreContext::current()->id()];
         if ($filters['q'] !== '') {
             $like = '%' . Db::likeLiteral(mb_strtolower($filters['q'])) . '%';
-            $where[] = "(LOWER(o.order_number) LIKE :q_number ESCAPE '!' OR LOWER(o.customer_name) LIKE :q_name ESCAPE '!' OR LOWER(o.customer_email) LIKE :q_email ESCAPE '!')";
+            $where[] = '(' . Db::lower('o.order_number') . " LIKE :q_number ESCAPE '!' OR " . Db::lower('o.customer_name') . " LIKE :q_name ESCAPE '!' OR "
+                . Db::lower('o.customer_email') . " LIKE :q_email ESCAPE '!')";
             $params += [':q_number' => $like, ':q_name' => $like, ':q_email' => $like];
         }
         if ($filters['period'] !== 'all') {

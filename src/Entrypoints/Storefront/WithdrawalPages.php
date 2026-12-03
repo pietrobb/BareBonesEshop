@@ -22,15 +22,15 @@ function renderWithdrawal(): string {
             $order = Withdrawal::findOrder($values['order_number'], $values['email']);
             $refusal = $order === null ? 'not_found' : Withdrawal::refusal($order);
             $ibanError = null;
+            $itemIds = array_map('intval', array_filter((array)($_POST['items'] ?? []), 'is_scalar'));
+            // R70 (review round 29, low): how many units of each line (order_item id => units; the rest stays open).
+            $quantities = [];
+            foreach ((array)($_POST['qty'] ?? []) as $itemId => $qty) if (is_scalar($qty)) $quantities[(int)$itemId] = Security::int($qty);
             // R70 (review round 29, medium 3): a domestic account is shown as its IBAN to check and send again, not saved as typed.
             $prompt = $refusal === null && $step === 'confirm' && Withdrawal::asksIban($order) ? ManualRefundPayout::confirmationPrompt($values['refund_iban']) : null;
             if ($prompt !== null) {
                 [$ibanError, $values['refund_iban']] = [$prompt['text'], $prompt['iban']];
             } elseif ($refusal === null && $step === 'confirm') {
-                $itemIds = array_map('intval', array_filter((array)($_POST['items'] ?? []), 'is_scalar'));
-                // R70 (review round 29, low): how many units of each line (order_item id => units; the rest stays open).
-                $quantities = [];
-                foreach ((array)($_POST['qty'] ?? []) as $itemId => $qty) if (is_scalar($qty)) $quantities[(int)$itemId] = Security::int($qty);
                 $result = Withdrawal::submit($order, $values['name'], $itemIds, $values['reason'], isset($_POST['refund_iban']) ? $values['refund_iban'] : null, $quantities);
                 $refusal = $result['error'];
                 if ($result['ok']) {
@@ -49,8 +49,13 @@ function renderWithdrawal(): string {
                 $view['review'] = true;
                 $view['show_form'] = false;
                 if ($values['name'] === '') $values['name'] = (string)$order['customer_name'];
+                // R71 (review round 30, low 4): shown again after an IBAN error, the lines and units chosen stay chosen (was:
+                // every line ticked in full, so withdrawing 1 of 2 units became the whole order).
+                $again = $step === 'confirm';
                 $view['items'] = array_map(static fn(array $item): array => [
                     'id' => (int)$item['id'], 'name' => (string)$item['name'], 'quantity' => (int)$item['quantity'],
+                    'checked' => !$again || in_array((int)$item['id'], $itemIds, true),
+                    'chosen' => $again && isset($quantities[(int)$item['id']]) ? max(1, min((int)$item['quantity'], $quantities[(int)$item['id']])) : (int)$item['quantity'],
                 ], Withdrawal::openItems($order));
                 $view['asks_iban'] = Withdrawal::asksIban($order);
                 // R68 (review round 27, M7b + L6): the hint says what it is for and that it is confirmed by e-mail.

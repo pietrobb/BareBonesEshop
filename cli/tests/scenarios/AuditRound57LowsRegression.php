@@ -31,7 +31,7 @@ foreach ($r57lBlank as $r57lName) {
     $r57lCheckout[] = checkoutExecute(['name' => $r57lName, 'email' => 'r57-lows@example.com', 'country' => 'SK', 'payment_method' => 'bank_transfer'])['error_code'] ?? 'accepted';
 }
 http_response_code(200);
-assert_equals(array_fill(0, 4, 'checkout.error.name_email_required'), $r57lCheckout, 'R57 checkout: a name of invisible or combining characters alone is missing');
+assert_equals(array_fill(0, 4, 'checkout.error.name_required'), $r57lCheckout, 'R57 checkout: a name of invisible or combining characters alone is missing');
 $r57lProfile = [];
 foreach ($r57lBlank as $r57lName) $r57lProfile[] = isset(Customers::profileErrors(['name' => $r57lName, 'phone' => ''])['name']);
 assert_equals([true, true, true, true], $r57lProfile, 'R57 profile: a name of invisible or combining characters alone is refused (was: saved blank)');

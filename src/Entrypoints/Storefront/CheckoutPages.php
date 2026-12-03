@@ -25,11 +25,12 @@ function renderCart(): string {
     $promotion = CheckoutService::discountPreview('', $subtotal, null, $goods, (int)($_SESSION['customer_id'] ?? 0) ?: null)['promotion_discount'];
     $quote = CheckoutService::chargedQuote(ShippingService::cartQuote($goods, $subtotal - min($subtotal, $promotion), $state['country']), $vat, (string)$cartData['currency']);
     $shipping = $quote['delivery_price'];
+    // R72 (review round 31, medium 8): a line not sold here says why, not a price in another currency (20 € showed as "20 Kč").
     $items = array_map(static fn(array $item): array => [
         'id' => (int)$item['product_id'], 'cart_key' => (string)$item['key'],
         'url' => Template::storeUrl('/product/' . rawurlencode((string)$item['slug'])), // canonical product path
         'name' => (string)$item['name'], 'variant_name' => (string)($item['variant_name'] ?? ''), 'sku' => (string)$item['sku'], 'price' => $price((int)$item['price']),
-        'quantity' => (int)$item['qty'], 'line_total' => $price((int)$item['total']),
+        'quantity' => (int)$item['qty'], 'line_total' => $price((int)$item['total']), 'unavailable' => CheckoutService::unavailableLabel($item),
         'remove_label' => $t('remove'), 'save_label' => $t('save_for_later'),
     ], $cart);
 
@@ -37,10 +38,10 @@ function renderCart(): string {
         'breadcrumbs' => $breadcrumbs, 'title' => $t('cart_title'), 'items' => $items,
         'product_label' => $t('product'), 'price_label' => $t('price'), 'quantity_label' => $t('quantity'), 'total_label' => $t('total'),
         'summary_label' => $t('order_summary'), 'subtotal_label' => $t('subtotal'), 'subtotal' => $price($subtotal), 'shipping_label' => $t('shipping'),
-        'shipping' => ['free' => $shipping === 0, 'free_label' => $t('free_shipping'), 'price' => $price($shipping)],
+        'shipping' => ['free' => $shipping === 0, 'free_label' => $t('free_shipping'), 'price' => $price($shipping), 'unavailable' => ($quote['deliverable'] ?? true) ? '' : $t('shipping_unavailable')],
         'free_over_text' => $shipping > 0 && $quote['free_above'] ? $t('free_over') . ' ' . $price($quote['free_above']) : '',
         'free_shipping_hint' => $quote['hint'],
-        'total_price_label' => $t('total_price'), 'total' => $price($subtotal + $shipping), 'checkout_url' => Template::storeUrl('/?page=checkout'),
+        'total_price_label' => $t('total_price'), 'total' => $price($subtotal + $shipping), 'checkout_url' => $goods ? Template::storeUrl('/?page=checkout') : '', 'nothing_to_order' => $goods ? '' : $t('cart.nothing_to_order'),
         'checkout_label' => $t('to_checkout'), 'csrf_token' => Security::csrfToken(), 'cart_url' => Template::storeUrl('/?page=cart'), 'clear_label' => $t('clear_cart'),
         'saved' => $saved, 't' => I18n::all(),
     ]);
@@ -70,6 +71,7 @@ function renderCheckout(): string {
             't' => I18n::all(),
         ]);
     }
+    if (CheckoutService::availableItems($cartData['items']) === []) return Template::render('storefront/checkout-error', ['home_url' => Template::storeUrl('/?page=cart'), 'home_label' => $t('cart'), 'error_label' => $t('checkout_error_title'), 'message' => $t('checkout.error.no_available_items')]); // R72 (medium 8): nothing sold here (another currency only, sold out) — was a 500 from the VAT preview of no lines
     // The coupon, saved-address and country buttons submit the whole checkout form (no JS needed) to re-price
     // or refill it, not to place the order. A refused order re-renders the form with every value kept.
     $posted = $_SERVER['REQUEST_METHOD'] === 'POST';
@@ -110,6 +112,7 @@ function renderCheckout(): string {
     $selectedShipping = (string)($selectedRate['method_code'] ?? '');
     $payment = CheckoutService::paymentPreview($goods, $subtotal - $discount, $country, (string)$cartData['currency'], $selectedShipping, $preview['free_shipping'] ? 0 : $quote['price'], $preview['free_shipping'], $form('payment'), $customerId ?: null, $vat);
     [$paymentMethods, $selectedPayment, $shipping] = [$payment['methods'], $payment['selected'], $payment['shipping']];
+    $invoiceOverLimit = CheckoutService::invoiceOverLimitNotice($paymentMethods, $customerId ?: null, $country, (string)$cartData['currency'], $selectedShipping, $subtotal - $discount + $shipping, $price);
     $paymentFee = $selectedPayment ? (int)$selectedPayment['fee'] : 0;
     $shownVat = CheckoutService::shownVat($vat, $goods, $subtotal, $preview, $shipping, $paymentFee, $customerId ?: null);
     // R37: lines that keep their net abroad (Cart::keepsNetAbroad()) change their gross when the sale that passes the OSS
@@ -142,15 +145,17 @@ function renderCheckout(): string {
             'fee' => (int)$method['fee'] === 0 ? $freeFeeLabel : $price((int)$method['fee']), 'checked' => (string)$method['code'] === (string)($selectedPayment['code'] ?? ''),
             'online' => !empty($method['requires_online']),
         ], $paymentMethods, array_keys($paymentMethods)),
-        'submitting_label' => $t('checkout_submitting'), 'redirecting_label' => $t('checkout_redirecting'),
+        'invoice_over_limit' => $invoiceOverLimit, 'submitting_label' => $t('checkout_submitting'), 'redirecting_label' => $t('checkout_redirecting'),
         'payment_unavailable' => $paymentMethods ? '' : CheckoutService::paymentUnavailableMessage($goods, $subtotal - $discount, $country, (string)$cartData['currency'], $selectedShipping, $customerId ?: null), 'notes_label' => $t('notes'), 'notes_placeholder' => $t('notes_placeholder'),
         'submit_label' => $t('submit_order'), 'your_order_label' => $t('your_order'),
         'items' => array_map(static fn(array $item): array => ['name' => (string)$item['name'] . (($item['variant_name'] ?? '') !== '' ? ' (' . $item['variant_name'] . ')' : ''), 'quantity' => (int)$item['qty'], 'total' => $price((int)$item['total'])], $cart),
         'subtotal_cents' => $subtotal, 'vat_scenario' => (string)$shownVat['scenario']['scenario'], 'billing_reprices' => CheckoutService::hasDownload($goods), 'subtotal_label' => $t('subtotal'), 'subtotal' => $price($subtotal),
-        'shipping' => $shipping === 0 ? $freeLabel : $price($shipping), 'payment_fee' => $paymentFee === 0 ? $freeFeeLabel : $price($paymentFee),
+        'shipping' => !$shippingRates && !$quote['digital'] ? '—' : ($shipping === 0 ? $freeLabel : $price($shipping)), 'payment_fee' => $paymentFee === 0 ? $freeFeeLabel : $price($paymentFee),
         'discount_cents' => $discount, 'discount_label' => $t('discount'), 'discount' => $discount > 0 ? $price(-$discount) : '',
         'total_price_label' => $t('total_price'), 'total' => $price($subtotal - $discount + $shipping + $paymentFee), 'total_cents' => $subtotal - $discount + $shipping + $paymentFee,
         'values' => $state['values'], 'checkout_error' => $checkoutError, 'saved_addresses' => $state['addresses'],
+        // R72 (review round 31, low 16): the refused contact or address field is marked invalid and gets the focus.
+        'invalid' => CheckoutService::invalidFields($placed),
         'saved_address_label' => $t('checkout_saved_address'), 'saved_address_use_label' => $t('checkout_saved_address_use'),
         'country_label' => $t('country'), 'country_options' => array_map(static fn(string $code, string $name): array => ['code' => $code, 'name' => $name, 'selected' => $code === $country],
             array_keys($state['countries']), $state['countries']),
@@ -207,7 +212,8 @@ function processCheckout(): array {
     }
 
     if (!empty($result['consent_errors'])) return ['error' => $t('checkout.consent_required')];
-    return ['error' => (string)($result['error'] ?? '') ?: $t('checkout_failed'), 'error_code' => (string)($result['error_code'] ?? ''), 'field' => (string)($result['field'] ?? '')]; // R33: code + field → aria-invalid
+    $reference = (string)($result['correlation_id'] ?? '') !== '' ? ' ' . I18n::format('checkout.error_reference', ['id' => (string)$result['correlation_id']]) : ''; // R63 (low f, open in R71): the PHP log's reference (was: dropped)
+    return ['error' => ((string)($result['error'] ?? '') ?: $t('checkout_failed')) . $reference, 'error_code' => (string)($result['error_code'] ?? ''), 'field' => (string)($result['field'] ?? '')]; // R33: code + field → aria-invalid
 }
 
 function renderOrderDone(string $orderNum): string {

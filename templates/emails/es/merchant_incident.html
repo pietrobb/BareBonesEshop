@@ -3,6 +3,7 @@
 <p>Fase: {{phase}}</p>
 <p>Gravedad: {{severity}}</p>
 <p>Tienda: {{store_id}}</p>
+{{#if order_number}}<p>Pedido: {{order_number}}</p>{{/if}}{{#if awb}}<p>Paquete: {{awb}}</p>{{/if}}
 <p>Repeticiones en la ventana de supervisión: {{count}}</p>
 <p>Inicio de la ventana (UTC): {{occurred_at}}</p>
 <p>ID de correlación: {{correlation_id}}</p>

@@ -1,1 +1,1 @@
-Vitajte v {{shop_name}}
+Vitajte v obchode {{shop_name}}

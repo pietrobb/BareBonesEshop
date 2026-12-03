@@ -64,6 +64,7 @@ function renderPacketaSettings(): void {
             <label><input type="checkbox" name="tracking" value="1"<?= !empty($values['tracking']) ? ' checked' : '' ?>> <?= esc(I18n::t('admin.packeta.tracking')) ?></label>
             <label><input type="checkbox" name="cod_zbox" value="1"<?= !empty($values['cod_zbox']) ? ' checked' : '' ?>> <?= esc(I18n::t('admin.packeta.cod_zbox')) ?></label>
             <?php renderPacketaHomeCarriers($values); ?>
+            <?= integrationsPasswordField(I18n::t('admin.packeta.password_needed')) ?>
             <p><button class="btn btn-primary" type="submit"><?= esc(I18n::t('admin.btn.save')) ?></button></p>
             </fieldset>
         </form>
@@ -124,6 +125,15 @@ function packetaSettingsSave(array $post): array {
     foreach (array_keys($locked) as $name) $post[$name] = $name === 'api_password' ? '' : ($saved[$name] ?? '');
     [$values, $errors] = PacketaSettings::validate($post);
     $errors = array_diff_key($errors, $locked);
+    // R71 (review round 30, medium 8): the API key and password and the sender (whose account parcels and COD go to) as on
+    // Integrations — mail.manage in every store and the current password. Was: shipping.manage sufficed.
+    $account = (string)$values['api_key'] !== (string)($saved['api_key'] ?? '') || (string)$values['sender'] !== (string)($saved['sender'] ?? '')
+        || (string)$values['api_password'] !== '' || !empty($values['clear_password']);
+    if ($errors === [] && $account && !integrationsEveryStore()) return ['ok' => false, 'message' => I18n::t('admin.integrations.every_store')];
+    if ($errors === [] && $account && !integrationsReauthenticated()) {
+        $GLOBALS['adminPacketaDraft'] = array_diff_key($values, ['api_password' => 1]);
+        return ['ok' => false, 'message' => (string)($_SESSION['flash']['msg'] ?? I18n::t('admin.users.current_password_invalid'))];
+    }
     if ($errors === []) {
         $error = PacketaSettings::save($values, null, 'admin:' . Security::adminUser());
         if ($error === null) return ['ok' => true, 'message' => I18n::t('admin.packeta.saved')];

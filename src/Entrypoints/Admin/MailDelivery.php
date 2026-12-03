@@ -9,6 +9,10 @@
 $GLOBALS['adminMailDraft'] = null;
 
 function pageMailDelivery(): void {
+    if (!integrationsEveryStore()) { // R72 (review round 31, medium 2): the SMTP login of every store
+        echo '<h1>' . esc(I18n::t('admin.title.mail')) . '</h1><p class="flash flash-err" role="alert" data-mail-every-store>' . esc(I18n::t('admin.integrations.every_store')) . '</p>';
+        return;
+    }
     $saved = MailSettings::raw();
     $values = $GLOBALS['adminMailDraft'] ?? $saved;
     $locked = MailSettings::environmentOverrides();
@@ -63,6 +67,7 @@ function pageMailDelivery(): void {
             <?php endif; ?>
             <?= $field('from', 'email', ['maxlength' => 254, 'placeholder' => 'shop@' . (parse_url((string)($config['app_url'] ?? ''), PHP_URL_HOST) ?: 'example.com')]) ?>
             <p class="muted"><?= esc(I18n::t('admin.mail.from_hint')) ?></p>
+            <?= integrationsPasswordField() ?>
             <button class="btn btn-primary" type="submit"><?= esc(I18n::t('admin.btn.save')) ?></button>
         </form>
     </div>
@@ -78,7 +83,19 @@ function pageMailDelivery(): void {
     <?php
 }
 
+/**
+ * R72 (review round 31, medium 2): the mail server of every store, changed only by an admin with mail.manage in every store
+ * and with the current password (as Integrations and Backups). Was: a stolen session pointed SMTP at its own host — the
+ * login from config.php stayed and the test e-mail and every password-reset link went there.
+ */
+function mailDeliveryRefused(): never {
+    setFlash('err', I18n::t('admin.integrations.every_store'));
+    header('Location: admin.php?p=mail');
+    exit;
+}
+
 function handleMailDeliverySave(): void {
+    if (!integrationsEveryStore()) mailDeliveryRefused();
     $input = $_POST;
     $locked = MailSettings::environmentOverrides();
     $saved = MailSettings::raw();
@@ -86,6 +103,10 @@ function handleMailDeliverySave(): void {
     foreach (array_keys($locked) as $name) $input[$name] = $name === 'password' ? '' : ($saved[$name] ?? '');
     [$values, $errors] = MailSettings::validate($input);
     $errors = array_diff_key($errors, $locked);
+    if ($errors === [] && !integrationsReauthenticated()) { // its own flash; the form keeps what was typed
+        $GLOBALS['adminMailDraft'] = array_diff_key($values, ['password' => 1]);
+        return;
+    }
     if ($errors === []) {
         $error = MailSettings::save($values, null, 'admin:' . Security::adminUser());
         if ($error === null) {
@@ -100,6 +121,7 @@ function handleMailDeliverySave(): void {
 }
 
 function handleMailDeliveryTest(): void {
+    if (!integrationsEveryStore()) mailDeliveryRefused();
     $to = Security::email($_POST['to'] ?? '');
     if ($to === null) {
         setFlash('err', I18n::t('admin.mail.error.test_to'));

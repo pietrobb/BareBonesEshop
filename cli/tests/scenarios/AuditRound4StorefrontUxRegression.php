@@ -80,7 +80,7 @@ try {
         'R4 checkout errors: a refusal returns error_code and the translated error');
     I18n::setLocale('en');
     $r4Refused = CheckoutService::execute(['name' => '', 'email' => '', 'country' => 'SK']);
-    assert_equals(['checkout.error.name_email_required', 'Name and e-mail are required.'], [$r4Refused['error_code'] ?? '', $r4Refused['error'] ?? ''], 'R4 checkout errors: the same refusal in English');
+    assert_equals(['checkout.error.name_required', 'Enter your name.'], [$r4Refused['error_code'] ?? '', $r4Refused['error'] ?? ''], 'R4 checkout errors: the same refusal in English');
     I18n::setLocale('sk');
     $r4Api = (string)file_get_contents($r4Root . '/src/Http/ApiHandlers.php');
     $r4Hardcoded = array_filter(['Too many checkout attempts', 'Name and email are required', 'Cart is empty', 'Žiadne dostupné', 'rôznych menách', 'Doručovacia adresa je', 'Doručenie nie je', 'Platba nie je dostupná', 'Payment processing unavailable', 'Required consent missing'],

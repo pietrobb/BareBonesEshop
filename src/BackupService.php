@@ -18,8 +18,10 @@ class BackupService
 {
     /** A copy of live taken by restore() — not a restore point of its own (gc rotation and --latest skip it). */
     public const SNAPSHOT_LABEL = 'pre-restore-snapshot';
+    /** R71: a backup uploaded as a bundle (BackupBundle::import()), not made by this shop: never its freshest backup. */
+    public const UPLOADED_LABEL = 'uploaded';
     /** Labelled backups kept by their own rules, outside the daily/weekly/monthly rotation. */
-    private const ROTATION_EXEMPT_LABELS = [self::SNAPSHOT_LABEL, 'pre-migration', 'manual'];
+    private const ROTATION_EXEMPT_LABELS = [self::SNAPSHOT_LABEL, 'pre-migration', 'manual', self::UPLOADED_LABEL];
 
     /** @var array */
     private static array $cfg = [];
@@ -167,30 +169,68 @@ class BackupService
      */
     public static function spaceProblem(): ?string
     {
+        return self::spaceFor(self::backupEstimate(), 'a backup');
+    }
+
+    /**
+     * Bytes a backup of the live shop takes: the SQLite database (R71, review round 30, low 15: on MySQL the schema's data
+     * and indexes — the first MySQL backup had no earlier dump to go by and skipped the check), else the newest backup's
+     * dump, plus the newest files archive.
+     */
+    private static function backupEstimate(): int
+    {
         $newest = null;
         foreach (self::list() as $row) {
             if (!self::isCompressedCopy($row)) { $newest = $row; break; }
         }
-        $database = self::$livePath !== null && is_file(self::$livePath) ? (int)filesize(self::$livePath) + (int)@filesize(self::$livePath . '-wal')
-            : (int)($newest['meta']['size_bytes'] ?? 0);
-        $needed = $database + (self::$fileSources !== [] ? (int)($newest['files_size'] ?? 0) : 0);
-        if ($needed <= 0) return null;
+        $database = self::$livePath !== null && is_file(self::$livePath) ? (int)filesize(self::$livePath) + (int)@filesize(self::$livePath . '-wal') : 0;
+        if ($database === 0 && self::$db !== null && self::driverName(self::$db) === 'mysql') {
+            try {
+                $database = (int)self::$db->query('SELECT COALESCE(SUM(data_length + index_length), 0) FROM information_schema.tables WHERE table_schema = DATABASE()')->fetchColumn();
+            } catch (\Throwable $e) {
+                Logger::exception('backup.mysql_size_unknown', $e);
+                $database = 0;
+            }
+        }
+        if ($database === 0) $database = (int)($newest['meta']['size_bytes'] ?? 0);
+        return $database + (self::$fileSources !== [] ? (int)($newest['files_size'] ?? 0) : 0);
+    }
+
+    /**
+     * R71 (review round 30, low 15): null when $bytes fit the free space of the staging directory and a local backup storage
+     * (twice when both are on one disk), else why not. Upload and restore check it too (was: only a backup).
+     */
+    private static function spaceFor(int $bytes, string $what): ?string
+    {
+        if ($bytes <= 0) return null;
         $dirs = [sys_get_temp_dir()];
         if (self::$storage instanceof LocalBackupStorage) $dirs[] = self::$storage->root();
         $perDisk = [];
         foreach ($dirs as $dir) {
             $stat = @stat($dir);
             $disk = is_array($stat) ? (string)$stat['dev'] : $dir;
-            $perDisk[$disk] = ['dir' => $perDisk[$disk]['dir'] ?? $dir, 'needed' => ($perDisk[$disk]['needed'] ?? 0) + $needed];
+            $perDisk[$disk] = ['dir' => $perDisk[$disk]['dir'] ?? $dir, 'needed' => ($perDisk[$disk]['needed'] ?? 0) + $bytes];
         }
-        foreach ($perDisk as ['dir' => $dir, 'needed' => $bytes]) {
+        foreach ($perDisk as ['dir' => $dir, 'needed' => $needed]) {
             $free = self::$freeSpace !== null ? (self::$freeSpace)($dir) : (function_exists('disk_free_space') ? @disk_free_space($dir) : false);
             if ($free === false) continue;
-            if ($free < $bytes * 1.1) {
-                return sprintf('Not enough free disk space for a backup: about %.1f MB needed in %s, %.1f MB free.', $bytes * 1.1 / 1048576, $dir, $free / 1048576);
+            if ($free < $needed * 1.1) {
+                return sprintf('Not enough free disk space for %s: about %.1f MB needed in %s, %.1f MB free.', $what, $needed * 1.1 / 1048576, $dir, $free / 1048576);
             }
         }
         return null;
+    }
+
+    /** R71 (review round 30, low 15): an upload of $bytes — staged, then stored. */
+    public static function uploadSpaceProblem(int $bytes): ?string
+    {
+        return self::spaceFor($bytes, 'the upload');
+    }
+
+    /** R71 (review round 30, low 15): a restore of the stored $row — its database and files staged, plus the pre-restore snapshot. */
+    public static function restoreSpaceProblem(array $row): ?string
+    {
+        return self::spaceFor((int)($row['meta']['size_bytes'] ?? $row['size'] ?? 0) + (int)($row['files_size'] ?? 0) + self::backupEstimate(), 'the restore');
     }
 
     /** Override the MySQL dump step (tests, custom dump tooling). */
@@ -731,6 +771,31 @@ class BackupService
         return $found;
     }
 
+    /**
+     * R71 (review round 30, low 15): the files restoreLeftovers() lists for this shop (MySQL rollback dumps, SQLite copies),
+     * for Admin → Backups. A dump a killed restore left is the whole database, personal data included; only a shell removed it.
+     * @return list<string>
+     */
+    public static function leftoverFiles(): array
+    {
+        return array_values(array_filter(self::restoreLeftovers(self::$recoveryDir, (string)(self::$livePath ?? '')),
+            static fn(string $path): bool => !is_link($path) && is_file($path)));
+    }
+
+    /** Deletes leftoverFiles() under the backup lock, never while a maintenance window is open (a restore may need them). */
+    public static function removeLeftovers(): int
+    {
+        return self::locked(static function (): int {
+            if (MaintenanceMode::active((string)self::$rootDir)) throw new RuntimeException('A maintenance window is open; finish the restore first.');
+            $removed = 0;
+            foreach (self::leftoverFiles() as $file) {
+                if (@unlink($file)) $removed++;
+            }
+            self::log("LEFTOVERS REMOVED count={$removed}");
+            return $removed;
+        });
+    }
+
     private static ?int $processUid = null;
 
     /** The user this process runs as: posix_geteuid(), or without ext-posix the owner of a file it makes (null: unknown). */
@@ -880,7 +945,9 @@ class BackupService
             }
 
             // 2. Reserve a unique remote path
-            $when = new DateTimeImmutable('now');
+            // R71 (review round 30, low 15): named in UTC wherever it runs (was: UTC from the command line, the store's time
+            // zone from the admin — two backups minutes apart sorted hours apart by name).
+            $when = new DateTimeImmutable('now', new DateTimeZone('UTC'));
             $remotePath = self::reserveUniquePath($when, $extension);
             $absPath = $stagedDb = self::stagingPath('.' . $extension);
 
@@ -2466,7 +2533,7 @@ class BackupService
         $newest = null;
         foreach ($storage->list() as $row) {
             if (str_ends_with((string)($row['path'] ?? ''), '.files.tar') || self::isCompressedCopy($row)
-                || (string)($row['meta']['label'] ?? '') === self::SNAPSHOT_LABEL) continue;
+                || in_array((string)($row['meta']['label'] ?? ''), [self::SNAPSHOT_LABEL, self::UPLOADED_LABEL], true)) continue;
             $newest = max($newest ?? 0, self::rowTime($row));
         }
         return $newest;
@@ -2517,11 +2584,14 @@ class BackupService
         }
     }
 
-    /** The newest backup to restore: never a .gz companion and never a pre-restore snapshot (a copy of a past live). */
+    /**
+     * The newest backup to restore: never a .gz companion, never a pre-restore snapshot (a copy of a past live) and, R71
+     * (review round 30, medium 9), never an uploaded one: the scheduler took it for a fresh backup and made none.
+     */
     public static function latestRestorePoint(): ?array
     {
         foreach (self::list() as $row) {
-            if (!self::isCompressedCopy($row) && (string)($row['meta']['label'] ?? '') !== self::SNAPSHOT_LABEL) return $row;
+            if (!self::isCompressedCopy($row) && !in_array((string)($row['meta']['label'] ?? ''), [self::SNAPSHOT_LABEL, self::UPLOADED_LABEL], true)) return $row;
         }
         return null;
     }
@@ -2660,12 +2730,13 @@ class BackupService
         // Admin → Backups makes up to six an hour.
         $manualKeep = max(0, (int)($cfg['manual'] ?? 10));
         $preMigrationSeen = 0;
-        $manualSeen = 0;
+        $seen = ['manual' => 0, self::UPLOADED_LABEL => 0];
         foreach ($all as $row) { // newest first
             $label = (string)($row['meta']['label'] ?? '');
+            // R71 (review round 30, medium 9): uploaded bundles as manual backups, counted apart (they never push one out).
             if ($label === self::SNAPSHOT_LABEL
                 || ($label === 'pre-migration' && $preMigrationSeen++ < $preMigrationKeep)
-                || ($label === 'manual' && ($manualCutoff === null || self::rowWhen($row) >= $manualCutoff) && ($manualKeep === 0 || $manualSeen++ < $manualKeep))) {
+                || (isset($seen[$label]) && ($manualCutoff === null || self::rowWhen($row) >= $manualCutoff) && ($manualKeep === 0 || $seen[$label]++ < $manualKeep))) {
                 $keep[$row['path']] = true;
             }
         }

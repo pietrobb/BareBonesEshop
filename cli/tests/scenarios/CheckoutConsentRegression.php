@@ -124,7 +124,7 @@ try {
             assert_equals(array_values($ccExpected), $ccApiDefinitions['consents'], "Consent {$ccKind}/{$ccCountry}: API uses same country/cart definitions");
             assert_true(!str_contains($ccHtml, '<script>unsafe</script>'), 'Consent: definition text HTML-escaped');
         }
-        $ccInput = ['checkout' => '1', 'csrf_token' => 'checkout-consent-test', 'name' => 'Buyer "<img src=x onerror=alert(1)>', 'email' => 'consent-' . $ccKind . '@example.test', 'phone' => '+12345', 'street' => 'Street " <svg>', 'city' => 'City', 'zip' => '12345', 'country' => 'SK', 'payment' => 'consentpay', 'payment_method' => 'consentpay', 'notes' => '</textarea><script>attack</script>'];
+        $ccInput = ['checkout' => '1', 'csrf_token' => 'checkout-consent-test', 'name' => 'Buyer "<img src=x onerror=alert(1)>', 'email' => 'consent-' . $ccKind . '@example.test', 'phone' => '+421 900 123 456', 'street' => 'Street " <svg>', 'city' => 'City', 'zip' => '12345', 'country' => 'SK', 'payment' => 'consentpay', 'payment_method' => 'consentpay', 'notes' => '</textarea><script>attack</script>'];
         $ccRates = ShippingService::calculateRates('SK', 0, 1198, false, 0);
         $ccInput['shipping_method'] = $ccKind === 'digital' ? 'digital' : (string)$ccRates[0]['method_code'];
         $ccBeforeOrders = (int)$ccDb->query('SELECT COUNT(*) FROM orders')->fetchColumn();

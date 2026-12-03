@@ -4,6 +4,12 @@
  * State machine for order status transitions with side effects.
  */
 class OrderWorkflow {
+    /**
+     * R72 (review round 31, low 15): an invoice job runs after the e-mails queued with it (priority 5: the order's
+     * confirmation or payment mail), so the invoice never reaches the customer before the confirmation. Was: 3, first.
+     */
+    public const INVOICE_PRIORITY = 6;
+
     /** Allowed state transitions */
     private const TRANSITIONS = [
         'pending'    => ['paid', 'cancelled'],
@@ -249,7 +255,7 @@ class OrderWorkflow {
             ], 5],
             ['invoice_issue', [
                 'order_id' => $order['id'],
-            ], 3],
+            ], self::INVOICE_PRIORITY],
             ['erp_order_update', [
                 'order_id' => $order['id'],
                 'status'   => 'paid',
@@ -272,7 +278,10 @@ class OrderWorkflow {
     private static function handleCancellation(array $order): array {
         Fulfillment::cancelPlanned((int)$order['id']);
         Orders::restoreStock($order['id']);
-        Pricing::releaseCouponUse((int)$order['id']);
+        $unshipped = Fulfillment::unshippedGross((int)$order['id']);
+        // R72 (review round 31, low 12): the shipped goods keep the coupon's discount, so its use stays (was: released, and
+        // a one-use coupon was used again).
+        if ($unshipped === null) Pricing::releaseCouponUse((int)$order['id']);
         // R23: its carrier labels are cancelled at the carrier after the commit (the worker calls the carrier).
         $active = Db::tableExists('shipping_labels')
             ? array_filter(ShippingService::labels((int)$order['id']), static fn(array $label): bool => ($label['status'] ?? '') !== 'cancelled') : [];
@@ -287,7 +296,7 @@ class OrderWorkflow {
             ], 5],
             // R15 high 4: an unpaid order's issued invoice (purchase on invoice) gets its cancellation credit note.
             ['closure_credit_note', ['order_id' => $order['id']], 3],
-        ], PaymentService::cancellationJobsWithin((int)$order['id'], Fulfillment::unshippedGross((int)$order['id'])));
+        ], PaymentService::cancellationJobsWithin((int)$order['id'], $unshipped));
     }
 
     /**
@@ -300,7 +309,7 @@ class OrderWorkflow {
 
         // A cash-on-delivery order or a purchase on invoice never passed 'paid': its invoice is issued now (idempotent
         // when accepting the invoice purchase already issued it) and travels with the parcel.
-        $invoice = self::paidAfterFulfillment($order) ? [['invoice_issue', ['order_id' => $order['id']], 3]] : [];
+        $invoice = self::paidAfterFulfillment($order) ? [['invoice_issue', ['order_id' => $order['id']], self::INVOICE_PRIORITY]] : [];
         return [...$invoice,
             ['email_send', [
                 'template' => 'order_shipped',
@@ -323,7 +332,7 @@ class OrderWorkflow {
     private static function handleAccepted(array $order): array {
         if (($order['status'] ?? '') !== 'pending' || !self::isUnpaidInvoicePurchase($order)) return [];
         return [
-            ['invoice_issue', ['order_id' => $order['id']], 3],
+            ['invoice_issue', ['order_id' => $order['id']], self::INVOICE_PRIORITY],
             ['erp_order_update', ['order_id' => $order['id'], 'status' => 'processing'], 5],
         ];
     }

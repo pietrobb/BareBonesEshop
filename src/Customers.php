@@ -32,7 +32,8 @@ class Customers {
      */
     public static function register(string $email, string $password, string $name = '', array $extras = []): array {
         $email = Str::normalizeEmail($email);
-        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        // R72 (review round 31, low 14): customers.email is VARCHAR(191) on MySQL; a longer address failed the insert there.
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > CheckoutService::FIELD_MAX_LENGTH['email']) {
             return [false, null, 'invalid_email'];
         }
         if (strlen($password) < self::MIN_PASSWORD_LEN) {
@@ -879,6 +880,14 @@ class Customers {
         return self::companyOpenTotal((int)$profile['company_id']) + $amount <= $creditLimit;
     }
 
+    /** Credit the customer's company has left for purchases on invoice (cents), or null when it buys on invoice without a limit or not at all. */
+    public static function invoiceCreditLeft(int $customerId): ?int {
+        if (!self::canInvoicePurchase($customerId, 0)) return null;
+        $profile = (array)self::commerceProfile($customerId);
+        $creditLimit = max(0, (int)($profile['credit_limit'] ?? 0));
+        return $creditLimit === 0 ? null : max(0, $creditLimit - self::companyOpenTotal((int)$profile['company_id']));
+    }
+
     /**
      * R50: the credit limit again inside the order transaction, under the company's row lock, so concurrent orders on
      * invoice of one company cannot together pass the limit (the payment offer checked each against the old total).
@@ -936,10 +945,14 @@ class Customers {
         $members->execute([$store, $companyId]);
         $total = 0;
         foreach (array_chunk(array_map('intval', $members->fetchAll(PDO::FETCH_COLUMN)), 500) as $ids) {
-            $stmt = $db->prepare('SELECT COALESCE(SUM(o.total), 0) FROM orders o' . Db::forceIndex('orders', 'idx_ord_customer', $db)
+            // R72 (review round 31, medium 4): a returned or refunded order owes nothing (its invoice is credited; was: it
+            // held the limit for good), and the shipped part of an order whose rest was cancelled before payment stays owed
+            // (was: left out with the cancelled order, so the company went over its limit).
+            $uncharged = "(SELECT SUM(u.amount) FROM payment_transactions u WHERE u.order_id = o.id AND u.store_id = o.store_id AND u.status = '" . PaymentService::UNCHARGED . "')";
+            $stmt = $db->prepare("SELECT COALESCE(SUM(o.total - COALESCE({$uncharged}, 0)), 0) FROM orders o" . Db::forceIndex('orders', 'idx_ord_customer', $db)
                 . ' WHERE o.customer_id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ") AND o.store_id = ?
-                  AND o.status <> 'cancelled'
-                  AND COALESCE(o.payment_status, 'pending') IN ('pending', 'authorized')"
+                  AND ((o.status NOT IN ('cancelled', 'returned', 'refunded') AND COALESCE(o.payment_status, 'pending') IN ('pending', 'authorized'))
+                    OR (o.status = 'cancelled' AND o.payment_status = 'cancelled' AND {$uncharged} > 0))"
                 . (self::$excludedOrder !== null ? ' AND o.id <> ?' : '') . ($locking ? ' FOR UPDATE' : ''));
             $stmt->execute([...$ids, $store, ...(self::$excludedOrder !== null ? [self::$excludedOrder] : [])]);
             $total += (int)$stmt->fetchColumn();
@@ -999,8 +1012,8 @@ class Customers {
         $sql = "store_id = ?";
         $params = [StoreContext::current()->id()];
         if ($query !== '') {
-            $sql .= " AND (LOWER(email) LIKE LOWER(?) ESCAPE '!' OR LOWER(name) LIKE LOWER(?) ESCAPE '!'";
-            $like = '%' . Db::likeLiteral($query) . '%';
+            $sql .= ' AND (' . Db::lower('email') . " LIKE ? ESCAPE '!' OR " . Db::lower('name') . " LIKE ? ESCAPE '!'";
+            $like = '%' . Db::likeLiteral(mb_strtolower($query)) . '%';
             $params[] = $like;
             $params[] = $like;
             if (ctype_digit($query)) {

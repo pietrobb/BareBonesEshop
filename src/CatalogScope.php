@@ -59,13 +59,19 @@ final class CatalogScope {
         return true;
     }
 
-    /** Attribute definitions with the names of the active catalog's categories they are linked to. */
+    /**
+     * Attribute definitions with the names of the active catalog's categories they are linked to. R72 (review round 31,
+     * low 14): joined here, not by GROUP_CONCAT(c.name, ', '): on MySQL that concatenates the separator into every value
+     * ("Clothing, ,T-shirts, ,").
+     */
     public static function attributesWithCategories(): array {
-        return self::rows("SELECT ad.*, GROUP_CONCAT(c.name, ', ') as category_names
-            FROM attribute_definitions ad
-            LEFT JOIN category_attributes ca ON ca.attribute_id = ad.id
-            LEFT JOIN categories c ON c.id = ca.category_id AND c.store_id = :catalog
-            GROUP BY ad.id ORDER BY ad.sort_order, ad.name");
+        $names = [];
+        foreach (self::rows('SELECT ca.attribute_id, c.name FROM category_attributes ca JOIN categories c ON c.id = ca.category_id
+            WHERE c.store_id = :catalog ORDER BY c.name') as $link) {
+            $names[(int)$link['attribute_id']][] = (string)$link['name'];
+        }
+        $attributes = Db::get()->query('SELECT * FROM attribute_definitions ORDER BY sort_order, name')->fetchAll(PDO::FETCH_ASSOC);
+        return array_map(static fn(array $a): array => $a + ['category_names' => implode(', ', $names[(int)$a['id']] ?? [])], $attributes);
     }
 
     public static function attributeCategoryIds(int $attributeId): array {

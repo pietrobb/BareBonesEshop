@@ -457,8 +457,12 @@ try {
     $a157Flash('A15.7 de: promotion date flash is German', ['p' => 'promotions', 'action' => 'save'], ['coupon_code' => '', 'valid_from' => 'gestern'] + $a157Promo,
         ['p' => 'promotions'], ['Gültig ab: ungültiges Datum (JJJJ-MM-TT HH:MM, Shopzeit).']);
     $a157Lists = ['p' => 'price_lists', 'id' => $a157List];
-    $a157Flash('A15.7 de: price line format flash is German', $a157Lists + ['action' => 'prices'], ['prices' => 'A155-P | 1'],
-        $a157Lists, ['Zeile 1: geben Sie SKU | Mindestmenge | Preis [| ursprünglicher Preis] ein, Preise in der Währung der Preisliste.']);
+    // R72 medium 10: a refused paste is shown again in the same response (as typed), the flash with it.
+    $a157Refused = $a154Run($a157Lists + ['action' => 'prices'], ['prices' => 'A155-P | 1']);
+    assert_true(array_values(array_filter($a157CoreLeftovers, static fn(string $t): bool => str_contains($a157Refused['out'], $t))) === [],
+        'A15.7 de: price line format flash is German: no Slovak core message');
+    $a157Check('A15.7 de: price line format flash is German', $a157Refused,
+        ['Zeile 1: geben Sie SKU | Mindestmenge | Preis [| ursprünglicher Preis] ein, Preise in der Währung der Preisliste.', '>A155-P | 1</textarea>']);
     $a157Flash('A15.7 de: prices saved flash is German', $a157Lists + ['action' => 'prices'], ['prices' => 'A155-P | 1 | 900'],
         $a157Lists, ['Preise der Preisliste gespeichert (1).']);
     $a157Suppliers = ['p' => 'suppliers', 'id' => $a157Supplier];

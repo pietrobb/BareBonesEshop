@@ -3,6 +3,7 @@
 <p>Faza: {{phase}}</p>
 <p>Ważność: {{severity}}</p>
 <p>Sklep: {{store_id}}</p>
+{{#if order_number}}<p>Zamówienie: {{order_number}}</p>{{/if}}{{#if awb}}<p>Przesyłka: {{awb}}</p>{{/if}}
 <p>Wystąpienia w oknie monitorowania: {{count}}</p>
 <p>Początek okna (UTC): {{occurred_at}}</p>
 <p>Identyfikator korelacji: {{correlation_id}}</p>

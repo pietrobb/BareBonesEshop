@@ -122,6 +122,9 @@ final class StoreSettings {
                 'theme' => (string)($base['theme'] ?? 'default'), 'channels' => $base['channels'] ?? ['storefront'], 'permissions' => $base['permissions'] ?? [],
                 'default_locale' => $locale, 'currency' => $currency, 'timezone' => StoreContext::timezoneFor($base), 'url_prefix' => $prefix, 'languages' => [$locale],
                 'oss_enabled' => false, 'legal' => ['seller' => (string)(isset($base['legal']['seller']) ? $base['legal']['seller'] : $defaultId)],
+                // R72 (review round 31, medium 9): not on the live storefront (store switcher, sitemap) until the merchant
+                // publishes it in its settings, with its seller, delivery and prices ready.
+                'public' => false,
             ];
             if (!self::write($data)) return ['ok' => false, 'errors' => [I18n::t('admin.stores.err.write')]];
             AuditLog::log('store_settings', 0, null, ['store' => $id, 'added' => $data['stores'][$id]]);
@@ -367,7 +370,7 @@ final class StoreSettings {
         // R60 (review round 25, low): a domain that did not answer as this shop (DNS not set up yet, a probe timing out at
         // the deadline) or resolved to a non-public address is kept too and probed again by the next save, until it
         // answers. Only a domain left untested was; one probed once was never verified again.
-        $failed = array_values(array_unique(array_merge($probe['untested'], $probe['unreachable'], $probe['private'])));
+        $failed = self::probeAgain($probe);
         if ($failed !== $pending) {
             self::locked(static function () use ($storeId, $failed): array {
                 $data = self::load();
@@ -386,6 +389,16 @@ final class StoreSettings {
     }
 
     /**
+     * The domains of a probeDomains() result the next save probes again: all but those that answered as this shop.
+     * R63 (low d, open in R71): including 'no_dns' ones (was: dropped, so after the server could look names up again
+     * they were never tested).
+     * @return list<string>
+     */
+    public static function probeAgain(array $probe): array {
+        return array_values(array_unique(array_merge($probe['untested'], $probe['unreachable'], $probe['private'], $probe['no_dns'])));
+    }
+
+    /**
      * The $domains whose /healthz (under app_url's scheme, port and path) does not answer as this shop. Only probed for
      * an HTTPS app_url (JsonHttpClient: no redirects, no proxies, 4 s). R56: within PROBE_SECONDS for all of them; the
      * domains left when they are up are not probed (nor reported).
@@ -401,7 +414,7 @@ final class StoreSettings {
         $probe = ['unreachable' => [], 'private' => [], 'untested' => [], 'no_dns' => [], 'no_dns_reason' => ''];
         $appUrl = Security::configuredAppUrl();
         if ($appUrl === null || strtolower((string)parse_url($appUrl, PHP_URL_SCHEME)) !== 'https') return $probe;
-        $reason = self::$resolver === null ? BoundedDns::unavailable() : null;
+        $reason = self::$resolver === null ? BoundedDns::unavailableLocalized() : null;
         if ($reason !== null) return ['no_dns' => $domains, 'no_dns_reason' => $reason] + $probe;
         $port = (int)(parse_url($appUrl, PHP_URL_PORT) ?: 443);
         $deadline = microtime(true) + self::PROBE_SECONDS;

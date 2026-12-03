@@ -8,6 +8,8 @@ require_once __DIR__ . '/Queue.php';
 class JobQueue {
     /** Same default as the durable backends' lease_seconds; worker runs are capped at ~55 s. */
     private const FILE_LEASE_SECONDS = 300;
+    /** Largest JSON of one list slice pushed by pushInSlices(); half of MySQL's 64 KB TEXT, leaving room for the rest. */
+    private const LIST_PAYLOAD_BYTES = 32768;
     /** Below the smallest configurable lease (30 s), so a heartbeating job never expires. */
     private const HEARTBEAT_SECONDS = 10;
     private static string $activeClaim = '';
@@ -101,6 +103,32 @@ class JobQueue {
     public static function push(string $type, array $payload, int $priority = 5): string {
         if ($backend = self::backend()) return $backend->push($type, $payload, $priority);
         return self::pushFile($type, $payload, $priority, null);
+    }
+
+    /**
+     * R72 (review round 31, low 14): push $payload once per slice of $values (under $listKey), each slice's JSON at most
+     * LIST_PAYLOAD_BYTES. The database queue keeps a payload in a TEXT column (64 KB on MySQL): a feed touching 8000+ SKUs
+     * failed the push and its stock alerts were lost. Returns the number of jobs pushed.
+     */
+    public static function pushInSlices(string $type, string $listKey, array $values, array $payload, int $priority = 5): int {
+        $pushed = 0;
+        $slice = [];
+        $bytes = 0;
+        foreach (array_values($values) as $value) {
+            $size = strlen((string)json_encode($value)) + 1; // escaped form: the largest a backend can store
+            if ($slice !== [] && $bytes + $size > self::LIST_PAYLOAD_BYTES) {
+                self::push($type, [$listKey => $slice] + $payload, $priority);
+                $pushed++;
+                [$slice, $bytes] = [[], 0];
+            }
+            $slice[] = $value;
+            $bytes += $size;
+        }
+        if ($slice !== []) {
+            self::push($type, [$listKey => $slice] + $payload, $priority);
+            $pushed++;
+        }
+        return $pushed;
     }
 
     private static function pushFile(string $type, array $payload, int $priority, ?string $retryAfter): string {
@@ -375,6 +403,30 @@ class JobQueue {
             ];
         }
         return $result;
+    }
+
+    /**
+     * R72 (review round 31, medium 7): queue a failed (dead-lettered) job again with a fresh set of attempts, e.g. the
+     * e-mails of an SMTP outage once the server is back (cli/jobs-requeue.php). False when $id is no failed job here.
+     */
+    public static function requeueFailed(string $id): bool {
+        $backend = self::backend();
+        if ($backend instanceof DatabaseQueue || $backend instanceof RedisQueue) return $backend->requeueFailed($id);
+        if ($backend !== null || !preg_match('/^[0-9]+_[0-9a-f]{8}$/', $id)) return false;
+        $found = null;
+        self::eachJobFileName(self::dir() . '/failed', static function (string $name) use (&$found, $id): void {
+            if (preg_match('/^[0-9]{10}_' . preg_quote($id, '/') . '\.json$/', $name)) $found = $name;
+        });
+        if ($found === null) return false;
+        $file = self::assertQueueFile(self::dir() . '/failed/' . $found, 'failed');
+        $job = self::readJobFile($file);
+        if ($job === null) return false;
+        $job['attempts'] = 0;
+        unset($job['retry_after']);
+        $job['requeued_at'] = date('c');
+        self::ensureDirectory(self::dir() . '/pending');
+        self::writeJson($file, $job);
+        return rename($file, self::dir() . '/pending/' . $found);
     }
 
     /**

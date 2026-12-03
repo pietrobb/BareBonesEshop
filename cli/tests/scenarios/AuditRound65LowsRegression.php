@@ -150,6 +150,22 @@ try {
     rename($r65lData . '/jobs/failed-' . $r65lJob, $r65lData . '/jobs/failed/' . $r65lJob);
     clearstatcache();
     assert_equals([], $r65lMissing(), 'R65 lows doctor: a job set aside that failed in the live queue counts as there too');
+
+    // R71 (review round 30, R63 b): the backup's own completed/ and failed/ jobs are history, nothing to put back, even
+    // once the live queue no longer has them (cleaned up, a new server). Was: each failed backup.set_aside for good.
+    FileSystem::removeTree($r65lData . '/jobs');
+    mkdir($r65lData . '/jobs/pending', 0700, true);
+    mkdir($r65lRun . '/jobs/completed', 0700, true);
+    mkdir($r65lRun . '/jobs/failed', 0700, true);
+    rename($r65lRun . '/jobs/pending/' . $r65lJob, $r65lRun . '/jobs/completed/' . $r65lJob);
+    file_put_contents($r65lRun . '/jobs/failed/20261129-email_send-r71b.json', '{"type":"email_send"}');
+    clearstatcache();
+    $r71bDone = [$r65lMissing(), $r65lAside($r65lCfg)['status'] ?? 'none'];
+    file_put_contents($r65lRun . '/jobs/pending/20261129-email_send-r71c.json', '{"type":"email_send"}');
+    clearstatcache();
+    assert_equals([[], true, ['jobs'], 1], [$r71bDone[0], $r71bDone[1] !== 'fail', $r65lMissing(),
+        RestoreRecovery::missingLive($r65lTmp . '/recovery', BackupService::defaultFileSources($r65lCfg, $r65lApp))['jobs']['files'] ?? 0],
+        'R71 R63 b: jobs the backup had already completed or failed are not reported missing even when the live queue no longer has them; a pending one still is (was: backup.set_aside failed for good)');
 } catch (Throwable $e) {
     $r65lFail('restore set-aside doctor', $e);
 } finally {

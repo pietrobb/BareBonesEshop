@@ -46,6 +46,15 @@ class Logger
             'context' => self::redact($context),
         ];
         $line = json_encode($record, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+        // R71 (review round 30, medium 10): live's cli/staging-erasures.php on a copy's recorded config would log into the
+        // copy's private directory, which the staging account owns and can swap for a link to live's logs between any
+        // check and the open or rename (PHP resolves paths itself; there is no openat): 10k of 156k lines went to live's
+        // log and the rotation renamed live's application.jsonl.*. Live writes nothing there: the line goes to stderr,
+        // which live's staging maintenance reads into its own error (StagingClone::runErasures()).
+        if (defined('BBE_STAGING_CONFIG_FILE')) {
+            error_log(rtrim($line));
+            return false;
+        }
         $cfg = self::config();
         $runtimeDir = rtrim((string)($cfg['private_runtime_dir'] ?? ''), '/\\');
         $path = trim((string)($cfg['structured_log_file'] ?? ($runtimeDir !== '' ? $runtimeDir . '/logs/application.jsonl' : '')));

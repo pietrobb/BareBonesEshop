@@ -192,15 +192,17 @@ try {
         return $a102Request('POST', '/account.php', ['cookie' => $s['cookie'],
             'form' => ['csrf_token' => $s['csrf'], 'action' => 'login', 'email' => $r7rEmail, 'password' => 'R7r-strong-pass!']])['status'] === 302;
     };
+    // R72 (review round 31, low 16): the word of the shop's language the erase form asks for (was: "DELETE")
+    $r7rWord = preg_match('/id="account-erase-confirm"[^>]*placeholder="([^"]+)"|placeholder="([^"]+)"[^>]*id="account-erase-confirm"/', $r7rPrivacy['body'], $r7rW) ? html_entity_decode($r7rW[1] ?: $r7rW[2]) : '';
     assert_true(str_contains($r7rPrivacy['body'], 'id="account-erase-password"'), 'R7 erase: the privacy page asks for the current password');
     foreach (['no password' => [], 'a wrong password' => ['password' => 'not-my-password']] as $r7rCase => $r7rExtra) {
         $a102Request('POST', '/account.php', ['cookie' => $r7rCookie,
-            'form' => ['csrf_token' => $r7rM[1] ?? '', 'action' => 'erase_account', 'confirm' => 'DELETE'] + $r7rExtra]);
-        assert_true($r7rStill(), "R7 erase: \"DELETE\" with {$r7rCase} does not erase the account (was erased)");
+            'form' => ['csrf_token' => $r7rM[1] ?? '', 'action' => 'erase_account', 'confirm' => $r7rWord] + $r7rExtra]);
+        assert_true($r7rStill(), "R7 erase: the erase word with {$r7rCase} does not erase the account (was erased)");
     }
     $r7rErase = $a102Request('POST', '/account.php', ['cookie' => $r7rCookie,
-        'form' => ['csrf_token' => $r7rM[1] ?? '', 'action' => 'erase_account', 'confirm' => 'DELETE', 'password' => 'R7r-strong-pass!']]);
-    assert_true(!$r7rStill() && $r7rErase['status'] === 302, "R7 erase: \"DELETE\" with the current password erases the account (status {$r7rErase['status']})");
+        'form' => ['csrf_token' => $r7rM[1] ?? '', 'action' => 'erase_account', 'confirm' => $r7rWord, 'password' => 'R7r-strong-pass!']]);
+    assert_true(!$r7rStill() && $r7rErase['status'] === 302, "R7 erase: the erase word with the current password erases the account (status {$r7rErase['status']})");
 } finally {
     proc_terminate($a102Server);
     proc_close($a102Server);

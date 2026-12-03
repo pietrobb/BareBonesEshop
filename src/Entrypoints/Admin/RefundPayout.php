@@ -86,8 +86,7 @@ function handleOrderRefundPayoutLink(): void {
 }
 
 /** The return list's note on a return whose refund awaits its payout (its "Refunded" is done, the payout is on the order page). */
-function renderRmaAwaitingPayout(array $rma): void {
-    $amount = ManualRefundPayout::awaitingForRma((int)$rma['id']);
+function renderRmaAwaitingPayout(array $rma, int $amount): void {
     if ($amount <= 0) return;
     $currency = (string)(Orders::byId((int)$rma['order_id'])['currency'] ?? 'eur');
     ?>

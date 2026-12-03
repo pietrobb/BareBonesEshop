@@ -17,9 +17,11 @@ return new class {
             ? (bool)$db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sales_daily_changes'")->fetchColumn()
             : (bool)$db->query("SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sales_daily_changes'")->fetchColumn();
         if (!$hasChanges) return;
+        // R71 (review round 30, medium 5): one read of the succeeded refunds, not one per order (a correlated EXISTS on
+        // order_id alone cannot use the (store_id, order_id, status) index: 141 s on a large SQLite shop, closed meanwhile).
         $db->exec("INSERT INTO sales_daily_changes (store_id, created_at)
             SELECT o.store_id, o.created_at FROM orders o
             WHERE (o.payment_id IS NULL OR o.payment_id = '')
-              AND EXISTS (SELECT 1 FROM order_refunds r WHERE r.order_id = o.id AND r.status = 'succeeded')");
+              AND o.id IN (SELECT r.order_id FROM order_refunds r WHERE r.status = 'succeeded')");
     }
 };

@@ -160,8 +160,7 @@ class BackInStock {
                 $waiting = Db::get()->prepare("SELECT DISTINCT store_id FROM back_in_stock_requests WHERE store_id IN ({$marks}) AND confirmed_at IS NOT NULL ORDER BY store_id");
                 $waiting->execute($stores);
                 foreach ($waiting->fetchAll(PDO::FETCH_COLUMN) as $storeId) {
-                    JobQueue::push('back_in_stock', ['skus' => array_keys($skus), '_store_id' => (string)$storeId], 5);
-                    $queued++;
+                    $queued += JobQueue::pushInSlices('back_in_stock', 'skus', array_map('strval', array_keys($skus)), ['_store_id' => (string)$storeId], 5);
                 }
             } catch (Throwable $e) {
                 Logger::exception('back_in_stock.enqueue_failed', $e);

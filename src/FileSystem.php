@@ -8,8 +8,36 @@ final class FileSystem
      * Delete a file or directory tree without ever following symlinks: a link (to a file or a
      * directory) is removed as a link, and only real directories are descended into. Best effort,
      * failures are silent; callers that need a guarantee check the path afterwards.
+     * R71 (review round 30, high 2): each entry is first renamed to a random name next to it (a rename moves a link, never
+     * its target) and only what was renamed is looked at. Was: is_link() and then scandir() on the same path, so a directory
+     * swapped for a link in between was descended into and the link's target emptied. What could not be removed gets its
+     * name back, so a check of $path afterwards still tells. A parent another account may write stays the caller's to
+     * refuse (StagingClone::foreignWritable()): that account could still swap the renamed entry.
      */
     public static function removeTree(string $path): void
+    {
+        if (!is_link($path) && !file_exists($path)) return;
+        $moved = dirname($path) . DIRECTORY_SEPARATOR . '.removing-' . bin2hex(random_bytes(6));
+        if (self::$raceHook !== null) (self::$raceHook)($path);
+        if (!@rename($path, $moved)) {
+            self::removeEntry($path);
+            return;
+        }
+        clearstatcache(true, $moved);
+        self::removeEntry($moved);
+        clearstatcache(true, $moved);
+        if (is_link($moved) || file_exists($moved)) @rename($moved, $path);
+    }
+
+    /** R71: tests only — called with the path just before removeTree() renames it. */
+    private static ?Closure $raceHook = null;
+
+    public static function setRaceHook(?Closure $hook): void
+    {
+        self::$raceHook = $hook;
+    }
+
+    private static function removeEntry(string $path): void
     {
         if (is_link($path)) {
             // Windows directory links/junctions are removed with rmdir, everything else with unlink.

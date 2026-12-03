@@ -148,12 +148,32 @@ final class WorkerJobs
         $creditPdf = isset($refundCreditNote) ? InvoiceService::pdfFile($refundCreditNote) : null;
         if ($creditPdf !== null) $attachments[] = ['filename' => $refundCreditNote['number'] . '.pdf', 'path' => $creditPdf, 'content_type' => 'application/pdf'];
         $result = MailService::send($template, $to, $locale, $vars, $orderId !== null ? (int)$orderId : null, $attachments, $providerCode);
-        if (($result['status'] ?? '') === 'failed') throw new RuntimeException('mail.delivery_failed');
+        if (($result['status'] ?? '') === 'failed') {
+            if (self::requeueMailAfterError('email_send', $payload, $job)) return;
+            throw new RuntimeException('mail.delivery_failed');
+        }
         // Rate-limited order mail is queued again after the limit window instead of being dropped.
         if (($result['status'] ?? '') === 'rate_limited') MailService::deferRateLimited($payload, $result);
         // R26: written to the log only because the provider is misconfigured, it reached nobody: tried again once the
         // configuration may be fixed (was: never sent after the fix). Each try logs a copy until it goes out.
         if ($fellBack && ($result['status'] ?? '') !== 'rate_limited') self::requeueLoggedMail('email_send', $payload);
+    }
+
+    /** R72: times a mail that could not be delivered is queued again after the queue's own three attempts. */
+    private const MAIL_ERROR_REQUEUES = 12;
+
+    /**
+     * R72 (review round 31, medium 7): the queue's own backoff (4 s, 16 s) gives up after about 20 s, so a short SMTP outage
+     * lost order confirmations, invoices and shipping mail for good. On its last attempt a mail that failed is queued again
+     * with a growing delay (5 min … 1 h, about nine hours in all) as a refund is; only then does the job fail.
+     */
+    private static function requeueMailAfterError(string $type, array $payload, array $job): bool {
+        if ((int)($job['attempts'] ?? 0) + 1 < (int)($job['max_attempts'] ?? 3)) return false; // the queue's own backoff first
+        $requeued = (int)($payload['_mail_error_requeues'] ?? 0);
+        if ($requeued >= self::MAIL_ERROR_REQUEUES) return false;
+        JobQueue::pushDelayed($type, ['_mail_error_requeues' => $requeued + 1] + $payload, self::refundRequeueDelay($requeued), (int)($job['priority'] ?? 5));
+        Logger::warning('mail.requeued_after_error', ['job_type' => $type, 'requeues' => $requeued + 1]);
+        return true;
     }
 
     /**
@@ -598,7 +618,10 @@ final class WorkerJobs
             self::orderMailProvider($order, $fellBack)
         );
         // Fail the job so the queue retries delivery; issuing the invoice again is idempotent.
-        if (($result['status'] ?? '') === 'failed') throw new RuntimeException('mail.delivery_failed');
+        if (($result['status'] ?? '') === 'failed') {
+            if (self::requeueMailAfterError('invoice_issue', $payload, $job)) return;
+            throw new RuntimeException('mail.delivery_failed');
+        }
         // R27: written to the log only (misconfigured provider): mailed again once it may be fixed, as order mail.
         if ($fellBack && ($result['status'] ?? '') === 'sent') self::requeueLoggedMail('invoice_issue', $payload);
     }

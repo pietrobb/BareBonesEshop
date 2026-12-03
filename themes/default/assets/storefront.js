@@ -222,7 +222,17 @@
     return packetaLibrary;
   }
 
+  // R71 (review round 30, low 16): the pick-up point block belongs to the methods that deliver to a point; under an
+  // address delivery it is hidden (was: its label and refresh button stayed). Without JS it stays for the refresh button.
+  function syncPickupBlock() {
+    const block = document.getElementById('pickup-point');
+    if (!block || block.dataset.pickupMethods === undefined) return;
+    const checked = document.querySelector('form[data-checkout-form] input[name="shipping_method"]:checked');
+    block.hidden = !!checked && !block.dataset.pickupMethods.split(' ').includes(checked.value);
+  }
+
   function syncPacketaWidget() {
+    syncPickupBlock();
     const box = document.querySelector('[data-packeta-widget]');
     if (!box) return;
     const checked = document.querySelector('form[data-checkout-form] input[name="shipping_method"]:checked');
@@ -784,6 +794,10 @@
       if (residence) residence.addEventListener('change', reprice);
     }
     bindPacketaWidget();
+    document.addEventListener('change', (event) => {
+      if (event.target && event.target.name === 'shipping_method') syncPickupBlock();
+    });
+    syncPickupBlock();
     restoreCheckoutFocus();
     const renderedTotal = document.getElementById('checkout-total');
     if (renderedTotal && renderedTotal.value !== '') quoteCheckoutTotal(parseInt(renderedTotal.value, 10));

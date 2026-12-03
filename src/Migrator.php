@@ -157,6 +157,11 @@ class Migrator {
             'a3ce9774c9b165f3cd95b771f26cb18166f20bedaeb292abc54729863ae59619' => ['b97ff91222fe183c5f4a5e486b9a427ea6b4f05b37f1180aaf89f9db75be2526', 'b557479b00d914b5a85f58920c7315d09a5f92a19ef2bf011ec789d4098c4088'],
             'f8448e9bc79f84120547cf918bb930fae108715736760d9d731b3c39923b6ca5' => ['b97ff91222fe183c5f4a5e486b9a427ea6b4f05b37f1180aaf89f9db75be2526', 'b557479b00d914b5a85f58920c7315d09a5f92a19ef2bf011ec789d4098c4088'],
         ],
+        // R71 (review round 30, medium 5): the backfill reads by store and IN list (same rows); the main 8362b958 version was applied by main installs.
+        '20261129120000_rma_refund_iban' => [
+            '73510d498feb2cdf61fc9c94933e1ed2e96bc91e4a7465349a6e0468d1ad7aa5' => ['ce9dacccef728f853e3b2a275ffc492e29e6b984fcb9d251effdb742bd118bd7', 'c791af5bb6cda3211a339934531551f8ec508905485e98ec4e897199b5c3eeab'],
+            'be1e9823d79f1e3bd474840d0e7158c4ef5135764fb0416b860201f4886e1a24' => ['ce9dacccef728f853e3b2a275ffc492e29e6b984fcb9d251effdb742bd118bd7', 'c791af5bb6cda3211a339934531551f8ec508905485e98ec4e897199b5c3eeab'],
+        ],
     ];
 
     private PDO    $db;

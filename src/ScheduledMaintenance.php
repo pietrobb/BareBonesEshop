@@ -188,13 +188,13 @@ final class ScheduledMaintenance
     /**
      * doctor's operations.backup: backups switched on, possible here (the MySQL dump client), and the newest one recent.
      * Was: passed on "configuration enabled" alone.
-     * @return array{0: string, 1: string, 2: string} status, message, action
+     * @return array{0: string, 1: string, 2: string, 3?: array{key: string, vars?: array<string, int|string>}} status, message, action, translated detail
      */
     public static function backupCheck(array $config, string $root, ?int $now = null, ?PDO $db = null): array
     {
         $now ??= time();
         $backup = is_file($root . '/config/backup.json') ? json_decode((string)file_get_contents($root . '/config/backup.json'), true) : null;
-        if (!is_array($backup) || empty($backup['enabled'])) return ['fail', 'Backup configuration missing or disabled.', 'Enable config/backup.json and run a restore probe.'];
+        if (!is_array($backup) || empty($backup['enabled'])) return ['fail', 'Backup configuration missing or disabled.', 'Enable config/backup.json and run a restore probe.', ['key' => 'admin.doctor_detail.backup_disabled']];
         $how = self::scheduledBy($config, 'backup');
         $dumpProblem = BackupService::mysqlDumpProblem($config);
         if ($dumpProblem !== null) {
@@ -211,13 +211,14 @@ final class ScheduledMaintenance
             // A shop installed in the last day gets its first backup with the worker's next run: a warning until then.
             $installed = self::installedAt($db);
             return $installed !== null && $now - $installed < self::BACKUP_WARN_AGE
-                ? ['warn', 'No backup has been made yet (the shop was installed ' . intdiv(max(0, $now - $installed), 3600) . ' h ago): the worker makes the first one on its next run.', $action]
-                : ['fail', 'No backup has been made yet.', $action];
+                ? ['warn', 'No backup has been made yet (the shop was installed ' . intdiv(max(0, $now - $installed), 3600) . ' h ago): the worker makes the first one on its next run.', $action, ['key' => 'admin.doctor_detail.backup_first']]
+                : ['fail', 'No backup has been made yet.', $action, ['key' => 'admin.doctor_detail.backup_none']];
         }
         $age = $now - $newest;
         $when = gmdate('Y-m-d H:i', $newest) . ' UTC (' . intdiv(max(0, $age), 3600) . ' h ago)';
-        if ($age > self::BACKUP_FAIL_AGE) return ['fail', "The newest backup is from {$when}: none for more than " . intdiv(self::BACKUP_FAIL_AGE, 3600) . ' hours.', $action];
-        if ($age > self::BACKUP_WARN_AGE) return ['warn', "The newest backup is from {$when}: the daily backup did not run.", $action];
+        $stale = ['key' => 'admin.doctor_detail.backup_stale', 'vars' => ['hours' => intdiv(max(0, $age), 3600)]];
+        if ($age > self::BACKUP_FAIL_AGE) return ['fail', "The newest backup is from {$when}: none for more than " . intdiv(self::BACKUP_FAIL_AGE, 3600) . ' hours.', $action, $stale];
+        if ($age > self::BACKUP_WARN_AGE) return ['warn', "The newest backup is from {$when}: the daily backup did not run.", $action, $stale];
         return ['pass', "Backups enabled; the newest is from {$when}.", ''];
     }
 

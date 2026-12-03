@@ -73,6 +73,7 @@ $r18rFingerprints = [
     '2.3.20' => '004259dc4ae4f2de2e02c95830e11f948f25066eaf165632d433fd745cf0351b',
     '2.3.21' => '3a3275ef3096d80361c4df162b034f95f3457b33dd96dfaf7319f37654e520c2',
     '2.3.22' => '2dd10656702f447b6c1dbeea5924b51d4bb5280c3de9c88d014c07d8f767025c', // R68: the Packeta widget refreshes the payment methods after a point is chosen
+    '2.3.23' => '5903241b1778058d1a41e9316a503230e0063e4bc8422050ab90a228a692c77d', // R71/R72: pick-up block under address delivery, variant and review form styles
 ];
 $r18rVersion = (string)($r18rManifest['version'] ?? '');
 assert_equals($r18rFingerprints[$r18rVersion] ?? '(no fingerprint recorded for theme version ' . $r18rVersion . ')', hash_final($r18rHash),

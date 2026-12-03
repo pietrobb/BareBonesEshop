@@ -47,6 +47,8 @@ final class TelegramNotifier
             'Code: ' . $incident['code'],
             'Phase: ' . $incident['phase'],
             'Store: ' . $incident['store_id'],
+            ...((string)($incident['order_number'] ?? '') !== '' ? ['Order: ' . $incident['order_number']] : []),
+            ...((string)($incident['awb'] ?? '') !== '' ? ['Parcel: ' . $incident['awb']] : []),
             'Occurrences: ' . $incident['count'],
             'Since: ' . $incident['occurred_at'],
             'Correlation: ' . $incident['correlation_id'],

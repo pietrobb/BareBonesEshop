@@ -49,6 +49,24 @@ final class AdminStoreScope {
     }
 
     /**
+     * R72 (review round 31, medium 3): whether the admin holds $permission in every store that sells the catalog $catalogId
+     * (a store's catalog_scope, else its own id) — what a write to its products, categories, brands, attributes, stock,
+     * suppliers, feeds and imports needs. The sample stores share 'default': a manager granted only "cz" cut the default
+     * store's prices by 20 % and archived its products. The legacy config admin (no identity) is checked by role alone.
+     */
+    public static function canEveryCatalogStore(string $permission, string $catalogId, array $storesCfg, array $session): bool {
+        if (!Security::adminCan($permission)) return false;
+        if (empty($session['admin_identity_id'])) return true;
+        $stores = is_array($storesCfg['stores'] ?? null) && $storesCfg['stores'] !== [] ? $storesCfg['stores'] : ['default' => []];
+        $grants = is_array($session['admin_store_permissions'] ?? null) ? $session['admin_store_permissions'] : [];
+        foreach ($stores as $storeId => $store) {
+            $scope = is_array($store) && isset($store['catalog_scope']) ? (string)$store['catalog_scope'] : (string)$storeId;
+            if ($scope === $catalogId && !AdminIdentity::storeAllows($grants, (string)$storeId, $permission)) return false;
+        }
+        return true;
+    }
+
+    /**
      * Store for this request: an explicitly requested store must be allowed (null = reject the request);
      * otherwise the remembered choice, then the host/path store, then the first allowed store.
      */

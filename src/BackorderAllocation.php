@@ -8,12 +8,21 @@
 class BackorderAllocation {
     private const WAITING = [Inventory::BACKORDER, Inventory::PREORDER];
 
+    /** R72: the join that reads the waiting lines (idx_oi_backordered) before their orders, on either database. */
+    private static function waitingLineJoin(): string {
+        return Db::isMysql() ? 'STRAIGHT_JOIN' : 'CROSS JOIN';
+    }
+
     /** Reserve available stock of these SKUs for waiting order lines of the active store. Returns the units allocated. */
     public static function allocate(array $skus): int {
         $skus = array_values(array_unique(array_filter(array_map('strval', $skus), static fn(string $sku): bool => $sku !== '')));
         if (!$skus) return 0;
         $db = Db::get();
-        $candidates = $db->prepare("SELECT oi.id, oi.order_id, oi.sku, oi.attrs FROM order_items oi JOIN orders o ON o.id = oi.order_id
+        // R72 (review round 31, medium 6): from the few waiting lines (idx_oi_backordered; CROSS JOIN keeps SQLite on that
+        // side, STRAIGHT_JOIN MySQL), not through every order of the store. Was: each stock increase read the store's whole
+        // order history. Not filtered by SKU in SQL: a bundle line waits for its components' SKUs (lineSkus(), attrs).
+        $join = self::waitingLineJoin();
+        $candidates = $db->prepare("SELECT oi.id, oi.order_id, oi.sku, oi.attrs FROM order_items oi {$join} orders o ON o.id = oi.order_id
             WHERE o.store_id = :store AND oi.backordered_qty > 0 AND o.stock_restored = 0
               AND o.status IN ('pending', 'paid', 'processing')
             ORDER BY o.created_at, o.id, oi.id");
@@ -53,7 +62,7 @@ class BackorderAllocation {
      * order, or whose stock arrived without passing through allocate(). Returns the units allocated.
      */
     public static function sweep(): int {
-        $stmt = Db::get()->prepare("SELECT oi.sku, oi.attrs FROM order_items oi JOIN orders o ON o.id = oi.order_id
+        $stmt = Db::get()->prepare('SELECT oi.sku, oi.attrs FROM order_items oi ' . self::waitingLineJoin() . " orders o ON o.id = oi.order_id
             WHERE o.store_id = :store AND oi.backordered_qty > 0 AND o.stock_restored = 0
               AND o.status IN ('pending', 'paid', 'processing')");
         $stmt->execute([':store' => StoreContext::current()->id()]);

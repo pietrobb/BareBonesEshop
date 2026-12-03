@@ -152,7 +152,8 @@ $r9oCheck = static function (string $label, array $r, array $expect, array $abse
 };
 $r9oStores = static fn(): array => json_decode((string)file_get_contents($r9oDir . '/stores.json'), true);
 $r9oForm = static function (array $legal, array $extra = []): array {
-    $form = ['store_name' => 'Rubin knihy'];
+    // R72 (review round 31, medium 2): a new IBAN/BIC/bank needs the current password, which the owner types in the form.
+    $form = ['store_name' => 'Rubin knihy', 'current_password' => 'R9o-password-owner'];
     foreach (StoreSettings::LEGAL_TEXT as $field) $form[$field] = (string)($legal[$field] ?? '');
     return array_replace($form, ['payment_terms_days' => '10', 'vat_registered' => '1'], $extra);
 };
@@ -198,7 +199,7 @@ try {
     $r9oDenied = $r9oRun('manager', ['p' => 'stores']);
     assert_true($r9oDenied['code'] === 403 && !str_contains($r9oDenied['out'], 'data-store-settings'), 'R9 store settings: without stores.manage (manager) the page answers 403 (code=' . var_export($r9oDenied['code'], true) . ')');
     $r9oUnchanged = (string)file_get_contents($r9oDir . '/stores.json');
-    $r9oRun('manager', ['p' => 'stores', 'action' => 'save', 'store' => 'default'], $r9oForm(['name' => 'Hijack s.r.o.'] + $r9oReal));
+    $r9oRun('manager', ['p' => 'stores', 'action' => 'save', 'store' => 'default'], $r9oForm(['name' => 'Hijack s.r.o.'] + $r9oReal, ['current_password' => 'R9o-password-manager']));
     assert_equals($r9oUnchanged, (string)file_get_contents($r9oDir . '/stores.json'), 'R9 store settings: a POST without stores.manage changes nothing');
     $r9oCheck('R9 store settings: the menu hides the page without stores.manage', $r9oRun('manager', ['p' => 'orders']), [], ['p=stores']);
 } finally {

@@ -581,6 +581,13 @@ final class MaintenanceMode
         self::release($path);
         @unlink($path);
         self::unclaim($root);
+        // R71 (review round 30, low 15): an admin restore's sign-in record serves only a failed window; lifted, it goes too.
+        try {
+            AdminRecoveryLogin::clear($root);
+        } catch (Throwable $e) {
+            // the window is lifted either way; sweep() on Admin → Backups removes the record later
+            Logger::exception('maintenance.recovery_sign_in_not_removed', $e);
+        }
     }
 
     /** @var list<array{reason: string, restore_scope?: string}> the failures of the window this admin request may recover (gate()) */
@@ -630,9 +637,36 @@ final class MaintenanceMode
         http_response_code(503);
         header('Retry-After: 60');
         header('Cache-Control: no-store');
-        header('Content-Type: text/plain; charset=utf-8');
-        echo "The shop is being updated. Please try again in a minute.\n";
+        $html = str_contains((string)($_SERVER['HTTP_ACCEPT'] ?? ''), 'text/html');
+        header('Content-Type: ' . ($html ? 'text/html' : 'text/plain') . '; charset=utf-8');
+        echo self::page((string)($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? ''), $html);
         exit;
+    }
+
+    /**
+     * R71 (review round 30, low 17): the maintenance answer in the visitor's language (Accept-Language), a small page for a
+     * browser (was: the English plain text "Please try again in a minute"). Read from lang/ directly: the gate runs before
+     * the shop (its database, stores, I18n) is set up.
+     */
+    public static function page(string $acceptLanguage, bool $html): string
+    {
+        $locale = 'en';
+        foreach (explode(',', strtolower($acceptLanguage)) as $range) {
+            $code = substr(trim(explode(';', $range)[0]), 0, 2);
+            if (preg_match('/^[a-z]{2}$/D', $code) && is_file(__DIR__ . '/../lang/' . $code . '.php')) {
+                $locale = $code;
+                break;
+            }
+        }
+        $strings = (array)(require __DIR__ . '/../lang/' . $locale . '.php');
+        $title = (string)($strings['maintenance.title'] ?? 'We will be back shortly');
+        $message = (string)($strings['maintenance.message'] ?? 'The shop is being updated. Please try again in a minute.');
+        if (!$html) return $message . "\n";
+        $h = static fn(string $text): string => htmlspecialchars($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        return '<!doctype html><html lang="' . $h($locale) . '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            . '<meta name="robots" content="noindex"><title>' . $h($title) . '</title></head>'
+            . '<body style="font:16px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;padding:1rem;box-sizing:border-box;text-align:center">'
+            . '<main><h1>' . $h($title) . '</h1><p>' . $h($message) . '</p></main></body></html>';
     }
 
     private static function write(string $path, array $marker): void

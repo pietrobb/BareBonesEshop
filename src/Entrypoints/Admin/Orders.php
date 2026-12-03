@@ -519,7 +519,9 @@ function pageOrder(): void {
         <?php else: ?>
         <p class="muted"><?= esc(I18n::t('admin.order.no_invoices')) ?></p>
         <?php endif; ?>
-        <?php if (InvoiceService::canIssue($order)): ?>
+        <?php // R72 (review round 31, low 15): only while the order has no invoice in force (issue() would return that one). ?>
+        <?php if (InvoiceService::canIssue($order) && (($invCurrent = InvoiceService::byOrderId($id)) === null
+            || ((string)($invCurrent['type'] ?? 'invoice') === 'invoice' && (string)($invCurrent['status'] ?? '') === InvoiceService::STATUS_CANCELLED))): ?>
         <form method="post" action="admin.php?p=order&id=<?= $id ?>&action=invoice_issue" style="display:inline;margin-top:.5rem">
             <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
             <button class="btn btn-primary btn-sm" type="submit"><?= esc(I18n::t('admin.order.issue_invoice')) ?></button>
@@ -577,7 +579,7 @@ function pageRma(): void {
         <table>
             <tr><th>RMA</th><th><?= esc(I18n::t('admin.order.label')) ?></th><th><?= esc(I18n::t('admin.sales.items')) ?></th><th><?= esc(I18n::t('admin.rma.reason')) ?></th><th><?= esc(I18n::t('admin.th.status')) ?></th><th><?= esc(I18n::t('admin.common.action')) ?></th></tr>
             <?php foreach ($rmas as $r): ?>
-            <?php $items = Rma::items((int)$r['id']); $rowNext = ManualRefundPayout::awaitingForRma((int)$r['id']) > 0 ? [] : $next; // R65: awaiting payout ?>
+            <?php $items = Rma::items((int)$r['id']); $awaiting = ManualRefundPayout::awaitingForRma((int)$r['id']); $rowNext = $awaiting > 0 ? [] : $next; // R65: awaiting payout; R71: read once a row ?>
             <tr>
                 <td><?= esc($r['rma_number']) ?><br><span class="muted"><?= esc(I18n::dateTime((string)$r['created_at'])) ?></span></td>
                 <td><?= esc($orderNos[(int)$r['order_id']] ?? ('#' . $r['order_id'])) ?></td>
@@ -589,7 +591,7 @@ function pageRma(): void {
                 <td><?= esc($r['reason']) ?></td>
                 <td><span class="badge badge-<?= esc($r['status']) ?>"><?= esc(adminCodeLabel('admin.rma.status.', (string)$r['status'])) ?></span></td>
                 <td style="white-space:nowrap">
-                    <?php renderRmaAwaitingPayout($r); ?>
+                    <?php renderRmaAwaitingPayout($r, $awaiting); ?>
                     <?php [$outside, $due] = isset($rowNext[$r['status']]['refunded']) ? Rma::owedAfterOutside((int)$r['id'], (int)$r['order_id']) : [0, 0]; ?>
                     <?php $currency = (string)(Orders::byId((int)$r['order_id'])['currency'] ?? 'eur'); ?>
                     <?php $invoicePending = isset($rowNext[$r['status']]['refunded']) && !InvoiceService::byOrderId((int)$r['order_id']); // R62 (finding 13): no refund before the invoice (was: "Refunded in full: 0 Ft", refused) ?>
@@ -793,7 +795,7 @@ function handleOrderPaymentTransition(): void {
     if ($shortfall > 0) {
         $currency = (string)$order['currency'];
         setFlash('err', I18n::format('admin.order.msg.paid_partial', ['amount' => I18n::price($amount, $currency),
-            'total' => I18n::price((int)$order['total'], $currency), 'missing' => I18n::price($shortfall, $currency)]));
+            'total' => I18n::price($amount + $shortfall, $currency), 'missing' => I18n::price($shortfall, $currency)]));
         header("Location: admin.php?p=order&id={$orderId}");
         exit;
     }
@@ -978,13 +980,11 @@ function handleOrderInvoiceIssue(): void {
     }
     try {
         $inv = InvoiceService::issue($orderId);
-        // Re-issue: send invoice email immediately (sync)
+        // R72 (review round 31, low 15): the invoice is issued now and mailed by the worker after the order's e-mails
+        // already queued (the confirmation). Was: mailed here at once, so it could reach the customer before the confirmation.
         $order = Orders::byId($orderId);
         if ($order && filter_var($order['customer_email'] ?? '', FILTER_VALIDATE_EMAIL) && !InvoiceService::mailed($inv)) {
-            $abs = InvoiceService::pdfAbsolutePath($inv);
-            $vars = InvoiceService::mailVars($inv, $order);
-            MailService::send('invoice_issued', $order['customer_email'], (string)($inv['locale'] ?? $order['locale'] ?? ''), $vars, $orderId,
-                [['path' => $abs, 'filename' => $inv['number'] . '.pdf', 'content_type' => 'application/pdf']]);
+            JobQueue::push('invoice_issue', ['order_id' => $orderId], OrderWorkflow::INVOICE_PRIORITY);
         }
         setFlash('ok', I18n::format('admin.order.msg.invoice_issued', ['number' => $inv['number']]));
     } catch (\Throwable $e) {

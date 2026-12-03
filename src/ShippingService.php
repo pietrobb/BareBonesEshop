@@ -1494,6 +1494,8 @@ class ShippingService
             'weight_g' => $weightG,
             'price' => $physicalQty > 0 && $selected ? (int)$selected['price'] : 0,
             'delivery_price' => $physicalQty > 0 && $delivery ? (int)$delivery['price'] : 0,
+            // R72 (review round 31, medium 9): goods to send and no method: not "free shipping" (0) but no delivery at all.
+            'deliverable' => $physicalQty === 0 || $rates !== [],
             'free_above' => $delivery && !empty($delivery['free_above']) ? (int)$delivery['free_above'] : null,
             'hint' => self::freeShippingHint(self::unitsToFreeShipping($rates, $physicalQty)),
         ];

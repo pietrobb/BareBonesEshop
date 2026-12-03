@@ -5,32 +5,8 @@
  * of its pick-up points) and the staging copy. Stored by OperationsSettings; run by OperationsTasks and the worker.
  */
 
-/**
- * R68 (review round 27, low L5): the page holds settings of the whole installation (alert addresses, Telegram, the
- * Packeta key, a copy of every store's customers): mail.manage in every store, not only in the store being viewed.
- */
-function integrationsEveryStore(): bool {
-    return AdminStoreScope::canEveryStore('mail.manage', Bootstrap::stores(), $_SESSION);
-}
-
-/** R68 (review round 27, low L5): a secret or a staging copy changes only with the admin's current password (throttled). */
-function integrationsReauthenticated(): bool {
-    // R70 (capability review run 772): signed in with an admin restore's record (the database may be gone): its password.
-    if (AdminRecoveryLogin::signedIn()) {
-        if (AdminRecoveryLogin::confirm((string)($_POST['current_password'] ?? ''))) return true;
-        setFlash('err', I18n::t('admin.users.current_password_invalid'));
-        return false;
-    }
-    if (empty($_SESSION['admin_identity_id'])) return true; // the config admin of a legacy install has no account password
-    $result = AdminIdentity::reauthenticate((int)$_SESSION['admin_identity_id'], (string)($_POST['current_password'] ?? ''), (string)($_SESSION['admin_session_id'] ?? ''));
-    if ($result !== 'ok') setFlash('err', I18n::t($result === 'locked' ? 'admin.users.reauth_locked' : 'admin.users.current_password_invalid'));
-    return $result === 'ok';
-}
-
-function integrationsPasswordField(): string {
-    if (empty($_SESSION['admin_identity_id']) && !AdminRecoveryLogin::signedIn()) return '';
-    return '<div class="form-row"><label>' . esc(I18n::t('admin.users.current_password')) . ' <input type="password" name="current_password" required autocomplete="current-password"></label></div>';
-}
+// integrationsEveryStore(), integrationsReauthenticated() and integrationsPasswordField(): Shared.php (R72: E-mail
+// delivery, the store's bank account and the Packeta account use them too).
 
 function pageIntegrations(): void {
     if (!integrationsEveryStore()) {
@@ -114,8 +90,9 @@ function pageIntegrations(): void {
         <?php if (isset($staging['status'])): ?>
         <p data-integrations-staging-state><?= esc(I18n::format('admin.integrations.staging_status', ['status' => I18n::t('admin.integrations.staging_status.' . $staging['status']),
             'url' => (string)($staging['url'] ?? ''), 'time' => (string)($staging['finished_at'] ?? $staging['started_at'] ?? $staging['queued_at'] ?? '')])) ?></p>
-        <?php if ((string)($staging['error'] ?? '') !== ''): ?><div class="flash flash-err" role="alert"><?= esc((string)$staging['error']) ?></div><?php endif; ?>
-        <?php if ((string)($staging['maintenance_error'] ?? '') !== ''): ?><div class="flash flash-err" role="alert"><?= esc((string)$staging['maintenance_error']) ?></div><?php endif; ?>
+        <?php // R71 (review round 30, low 17): a translated finding; the worker's error text (technical, often English) as its detail.
+        foreach (['error' => 'staging_error', 'maintenance_error' => 'staging_maintenance_error'] as $errorField => $errorKey): if ((string)($staging[$errorField] ?? '') === '') continue; ?>
+        <div class="flash flash-err" role="alert" data-integrations-staging-<?= esc($errorKey) ?>><?= $t($errorKey) ?><details><summary><?= $t('technical_detail') ?></summary><?= esc((string)$staging[$errorField]) ?></details></div><?php endforeach; ?>
         <?php foreach ((array)($staging['warnings'] ?? []) as $warning): ?><p class="muted"><?= esc((string)$warning) ?></p><?php endforeach; ?>
         <?php if ((array)($staging['log'] ?? []) !== []): ?><pre class="muted"><?= esc(implode("\n", (array)$staging['log'])) ?></pre><?php endif; ?>
         <?php endif; ?>

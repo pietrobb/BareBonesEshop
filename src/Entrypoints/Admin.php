@@ -13,7 +13,8 @@ require_once __DIR__ . '/Admin/StoreScope.php';
 Security::adminAuth();
 // R70 (capability review run 770): a window a killed or half-done restore left serves the signed-in admin Admin → Backups
 // and its restore only (sign-in and sign-out above; admin.php itself leads there); every other page and action stays closed (503).
-if (MaintenanceMode::recovery() !== []) {
+$adminRecovery = MaintenanceMode::recovery() !== [];
+if ($adminRecovery) {
     $recoveryPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
     if (!$recoveryPost && !isset($_GET['p'])) { header('Location: admin.php?p=backups'); exit; }
     if (($_GET['p'] ?? null) !== 'backups' || ($recoveryPost ? ($_GET['action'] ?? null) !== 'restore' : isset($_GET['action']))) MaintenanceMode::respond();
@@ -219,13 +220,13 @@ a.kpi:hover{text-decoration:none;border-color:#f3b38a;box-shadow:0 4px 14px rgba
 <div class="wrap">
 <nav>
     <h2><?= esc($adminAppName) ?> <span class="nav-badge"><?= esc(I18n::t('admin.nav.badge')) ?></span></h2>
-    <div class="nav-user"><span class="nav-avatar" aria-hidden="true"><?= esc(mb_substr(Security::adminUser(), 0, 1)) ?></span><span class="nav-who"><b><?= esc(Security::adminUser()) ?></b><?= esc(Security::adminRole()) ?> · <a href="admin.php?p=my_account"><?= esc(I18n::t('admin.title.my_account')) ?></a></span></div>
+    <div class="nav-user"><span class="nav-avatar" aria-hidden="true"><?= esc(mb_substr(Security::adminUser(), 0, 1)) ?></span><span class="nav-who"><b><?= esc(Security::adminUser()) ?></b><?= esc(Security::adminRole()) ?><?php if (!$adminRecovery): ?> · <a href="admin.php?p=my_account"><?= esc(I18n::t('admin.title.my_account')) ?></a><?php endif; ?></span></div>
     <form method="post" action="admin.php" class="nav-out">
         <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
         <button class="btn btn-sm" type="submit" name="admin_logout" value="1"><?= esc(I18n::t('admin.sign_out')) ?></button>
     </form>
     <?php renderStoreSwitcher($adminStores, $storesCfg, $page); ?>
-    <?php $navGroup = null; foreach (require __DIR__ . '/Admin/Navigation.php' as [$navPage, $navPerm, $navKey, $navAlso, $navGroupKey]): if (!Security::adminCan($navPerm)) continue; ?>
+    <?php $navGroup = null; foreach (require __DIR__ . '/Admin/Navigation.php' as [$navPage, $navPerm, $navKey, $navAlso, $navGroupKey]): if (!Security::adminCan($navPerm) || ($adminRecovery && $navPage !== 'backups')) continue; // R71 low 17: a restore's recovery window links Backups only (the rest answers 503) ?>
     <?php if ($navGroupKey !== $navGroup): $navGroup = $navGroupKey; ?><span class="nav-group"><?= esc(I18n::t($navGroupKey)) ?></span><?php endif; ?>
     <a href="admin.php?p=<?= esc($navPage) ?>" class="<?= $page === $navPage || in_array($page, $navAlso, true) ? 'active' : '' ?>"<?= $page === $navPage || in_array($page, $navAlso, true) ? ' aria-current="page"' : '' ?>><?= esc(I18n::t($navKey)) ?></a>
     <?php endforeach; ?>

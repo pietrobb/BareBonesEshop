@@ -10,6 +10,7 @@ final class SetupChecklist
     /** Check-name prefix => admin page that fixes it (longest prefix wins). */
     private const FIX_PAGES = [
         'stores.currency_prices.' => 'price_lists',
+        'stores.provider_prices.' => 'shipping', // R72 (review round 31, low 15): shipping and payment prices in another currency
         'stores.' => 'stores',
         'payment.' => 'payments',
         'admin.' => 'admin_users',
@@ -18,13 +19,14 @@ final class SetupChecklist
         'shipping.' => 'shipping', // R61 (review round 26, low 9): shipping.file_edited, shipping.methods_file
         'provider.mail' => 'mail', // R29: the SMTP server and the sender are set in Admin → E-mail delivery (provider.mail, provider.mail_from)
         'catalog.digital_files' => 'digital_assets',
+        'catalog.products' => 'products',
         'pricing.cart_rules' => 'promotions',
     ];
 
     /**
      * R50 (setup): 'info' items (optional integrations, the VAT regime to confirm) are listed after the problems but not
      * counted: 'ok' is true once nothing fails or warns.
-     * @return array{ok: bool, counts: array{fail: int, warn: int}, items: list<array{status: string, name: string, title: ?string, message: string, action: string, page: ?string}>}
+     * @return array{ok: bool, counts: array{fail: int, warn: int}, items: list<array{status: string, name: string, title: ?string, detail: ?string, message: string, action: string, page: ?string}>}
      */
     public static function summary(?array $doctor = null): array
     {
@@ -47,7 +49,7 @@ final class SetupChecklist
             $name = (string)($check['name'] ?? '');
             if ((!isset($counts[$status]) && $status !== 'info') || !self::concernsCurrentStore($name)) continue;
             if ($status !== 'info') $counts[$status]++;
-            $items[] = ['status' => $status, 'name' => $name, 'title' => self::title($name), 'message' => (string)($check['message'] ?? ''),
+            $items[] = ['status' => $status, 'name' => $name, 'title' => self::title($name), 'detail' => self::detail($check), 'message' => (string)($check['message'] ?? ''),
                 'action' => (string)($check['action'] ?? ''), 'page' => self::fixPage($name)];
         }
         $rank = ['fail' => 0, 'warn' => 1, 'info' => 2];
@@ -58,7 +60,7 @@ final class SetupChecklist
     /** A per-store check (its SKUs, seller data) is shown only in the store the dashboard is switched to. */
     private static function concernsCurrentStore(string $checkName): bool
     {
-        if (!preg_match('/^stores\.(?:legal|currency_prices|oss_threshold|vat)\.(.+)$/', $checkName, $m)) return true;
+        if (!preg_match('/^stores\.(?:legal|currency_prices|provider_prices|oss_threshold|vat)\.(.+)$/', $checkName, $m)) return true;
         return $m[1] === StoreContext::current()->id();
     }
 
@@ -79,14 +81,26 @@ final class SetupChecklist
         if ($item === '' && str_starts_with($checkName, 'runtime.') && !in_array($checkName, ['runtime.php', 'runtime.vendor_bbf'], true)) {
             [$group, $item] = ['runtime.path', substr($checkName, strlen('runtime.'))];
         }
-        if ($group === 'stores.oss_threshold' || $group === 'stores.vat') $item = trim((string)(Bootstrap::stores()['stores'][$item]['name'] ?? '')) ?: $item;
+        if (in_array($group, ['stores.oss_threshold', 'stores.vat', 'stores.provider_prices'], true)) $item = trim((string)(Bootstrap::stores()['stores'][$item]['name'] ?? '')) ?: $item;
         $key = 'admin.doctor.' . str_replace('.', '_', $group);
         $text = I18n::format($key, ['item' => $item]);
         return $text === $key ? null : $text;
     }
 
+    /**
+     * R72 (review round 31, low 16): the check's finding and remedy in the admin's language when the doctor names a text
+     * for it (detail.key); null otherwise, and the doctor's English message and action are the detail.
+     */
+    public static function detail(array $check): ?string
+    {
+        $key = (string)($check['detail']['key'] ?? '');
+        if ($key === '') return null;
+        $text = I18n::format($key, array_map('strval', (array)($check['detail']['vars'] ?? [])));
+        return $text === $key ? null : $text;
+    }
+
     /** Check-name prefixes followed by the store, provider or extension the check is about. */
-    private const ITEM_GROUPS = ['stores.legal.', 'stores.url_prefix.', 'stores.timezone.', 'stores.currency_prices.', 'stores.oss_threshold.', 'stores.vat.', 'payment.provider.', 'runtime.extension.'];
+    private const ITEM_GROUPS = ['stores.legal.', 'stores.url_prefix.', 'stores.timezone.', 'stores.currency_prices.', 'stores.provider_prices.', 'stores.oss_threshold.', 'stores.vat.', 'payment.provider.', 'runtime.extension.'];
 
     public static function fixPage(string $checkName): ?string
     {

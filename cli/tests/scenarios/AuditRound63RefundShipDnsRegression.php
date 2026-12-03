@@ -75,6 +75,13 @@ try {
     $r63rSaved = DataOverrides::shippingMethods($r63rConfig)['methods']['standard'] ?? [];
     assert_true($r63rCode === 0 && ($r63rSaved['rates']['domestic']['base'] ?? null) === 299,
         'R63 shipping-import: the web installer\'s switched-off Standard/Express are replaced without --force (was: "add --force") (' . trim($r63rOut) . ')');
+    $r63rAll = DataOverrides::shippingMethods($r63rConfig)['methods'] ?? [];
+    assert_equals([false, false, true], [$r63rAll['standard']['active'] ?? null, $r63rAll['express']['active'] ?? null, str_contains($r63rOut, 'stays switched off')],
+        'R71 R63 c: the methods the installer switched off stay off after shipping-import, which says so (was: both switched on again)');
+    // R71 R63 a: an emptied delivery time stays empty (was: shipping.json's "5-7" / "1-2" in checkout).
+    $r63rEmptied = Shipping::withSettings(Shipping::fileConfig(), ['methods' => ['express' => ['delivery_days' => ''], 'standard' => ['delivery_days' => ' 2-3 ']]]);
+    assert_equals(['', '2-3'], [$r63rEmptied['methods']['express']['delivery_days'] ?? null, $r63rEmptied['methods']['standard']['delivery_days'] ?? null],
+        'R71 R63 a: an emptied delivery time leaves checkout without one (was: shipping.json\'s "1-2")');
     [$r63rCode, $r63rOut] = $r63rImport();
     assert_true($r63rCode === 1 && str_contains($r63rOut, '--force'), 'R63 shipping-import: settings saved since still need --force');
 } catch (Throwable $e) {

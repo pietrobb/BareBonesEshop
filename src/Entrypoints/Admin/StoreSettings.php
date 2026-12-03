@@ -94,6 +94,7 @@ function pageStoreSettings(): void {
             <?php if ($storeId !== $defaultId): ?>
             <input type="hidden" name="public" value="0"><label style="display:block"><input type="checkbox" name="public" value="1" data-store-public<?= ($draft !== null ? ($draft['public'] ?? '') === '1' : StoreContext::isPublicConfig($store)) ? ' checked' : '' ?>> <?= esc(I18n::t('admin.stores.field.public')) ?></label>
             <?php endif; ?>
+            <?= $seller === null ? integrationsPasswordField(I18n::t('admin.stores.password_needed')) : '' ?>
             <p style="margin-top:.5rem"><button class="btn btn-primary" type="submit"<?= $writable ? '' : ' disabled' ?>><?= esc(I18n::t('admin.btn.save')) ?></button></p>
         </form>
         <?php if (Security::adminRole() === 'owner'): // the host picks the store: only the owner moves it; R55 UX: own form (a sample IBAN blocked the seller form) ?>
@@ -113,6 +114,17 @@ function pageStoreSettings(): void {
     adminStoreManagementCards(is_array($stores) ? $stores : [], $writable);
 }
 
+/** R72 (review round 31, medium 2): whether the posted form changes the store's own IBAN, BIC or bank (spaces and case aside). */
+function adminStoreBankChanged(string $storeId, array $input): bool {
+    $legal = (array)(StoreSettings::load()['stores'][$storeId]['legal'] ?? []);
+    if (isset($legal['seller'])) return false; // invoices as another store: its bank fields are not saved
+    $norm = static fn($v): string => strtoupper((string)preg_replace('/\s+/u', '', is_scalar($v) ? (string)$v : ''));
+    foreach (['iban', 'bic', 'bank'] as $field) {
+        if ($norm($input[$field] ?? '') !== $norm($legal[$field] ?? '')) return true;
+    }
+    return false;
+}
+
 /** $domains (R55): the store's domains and URL prefix from their own form; the owner only (the host picks the store). */
 function handleStoreSettingsSave(bool $domains = false): void {
     $storeId = Security::str($_GET['store'] ?? '');
@@ -122,7 +134,9 @@ function handleStoreSettingsSave(bool $domains = false): void {
     }
     $input = $_POST;
     if (Security::adminRole() !== 'owner') unset($input['domains']);
-    $result = $domains ? StoreSettings::saveDomains($storeId, $_POST['domains'] ?? '', $_POST['url_prefix'] ?? null) : StoreSettings::save($storeId, $input);
+    // R72 (review round 31, medium 2): the account customers pay to by bank transfer only with the current password.
+    $result = !$domains && adminStoreBankChanged($storeId, $input) && !integrationsReauthenticated() ? ['ok' => false, 'errors' => [(string)($_SESSION['flash']['msg'] ?? '')]]
+        : ($domains ? StoreSettings::saveDomains($storeId, $_POST['domains'] ?? '', $_POST['url_prefix'] ?? null) : StoreSettings::save($storeId, $input));
     if (!$result['ok']) {
         setFlash('err', implode(' ', $result['errors']));
         // R58: the ticked languages (languages[]) stay ticked too.

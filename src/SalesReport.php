@@ -20,7 +20,8 @@ final class SalesReport {
     public const PERIODS = [7, 30, 90, 365];
     private const NOT_REVENUE = "('cancelled', 'refunded')";
     public const PAID = "('paid', 'refund_pending', 'partially_refunded', 'disputed')";
-    private const REFUNDED = "('partially_refunded', 'refunded', 'refund_succeeded')";
+    /** R72: and the rest of a part-shipped order cancelled before payment (PaymentService::UNCHARGED), never received. */
+    private const REFUNDED = "('partially_refunded', 'refunded', 'refund_succeeded', 'cancelled_unpaid')";
     /** @var array<string, true> R55: stores whose SalesDaily::refresh() failed in this request */
     public static array $refreshFailed = [];
     /** @var array<string, true> R58: while a page's refreshOnce() is held, the stores its reports refreshed */
@@ -106,9 +107,13 @@ final class SalesReport {
         return [$sql, $params];
     }
 
-    /** WHERE condition of revenue orders `o` of :store. */
+    /**
+     * WHERE condition of revenue orders `o` of :store. R72 (review round 31, low 12): a cancelled order that shipped part of
+     * its goods counts (what was not refunded of it is the shipped part's money); was no revenue at all.
+     */
     public static function revenueCondition(): string {
-        return "o.store_id = :store AND o.is_synthetic = 0 AND o.status NOT IN " . self::NOT_REVENUE . " AND o.payment_status IN " . self::PAID;
+        return "o.store_id = :store AND o.is_synthetic = 0 AND (o.status NOT IN " . self::NOT_REVENUE . " OR (o.status = 'cancelled' AND "
+            . Fulfillment::shippedPartSql('o') . ")) AND o.payment_status IN " . self::PAID;
     }
 
     /**
@@ -122,7 +127,8 @@ final class SalesReport {
         $until = $untilUtc !== null ? ' AND o.created_at < :until' : '';
         $xUntil = $untilUtc !== null ? ' AND x.created_at < :xuntil' : '';
         return ["o.store_id = :store AND o.is_synthetic = 0 AND o.payment_status IN " . self::PAID . " AND o.created_at >= :since{$until}
-            AND o.id NOT IN (SELECT x.id FROM orders x" . Db::forceIndex('orders', 'idx_orders_store_status_created') . " WHERE x.store_id = :xstore AND x.status IN " . self::NOT_REVENUE . " AND x.created_at >= :xsince{$xUntil})",
+            AND o.id NOT IN (SELECT x.id FROM orders x" . Db::forceIndex('orders', 'idx_orders_store_status_created') . " WHERE x.store_id = :xstore AND x.status IN " . self::NOT_REVENUE . " AND x.created_at >= :xsince{$xUntil}
+                AND NOT (x.status = 'cancelled' AND " . Fulfillment::shippedPartSql('x') . "))",
             [':store' => $storeId, ':since' => $sinceUtc, ':xstore' => $storeId, ':xsince' => $sinceUtc] + ($untilUtc !== null ? [':until' => $untilUtc, ':xuntil' => $untilUtc] : [])];
     }
 

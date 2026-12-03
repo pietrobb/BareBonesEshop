@@ -93,7 +93,7 @@ class Rma {
         // R68 (review round 27, low L1): a return no longer takes over the IBAN of the order's withdrawal statements: each
         // statement opens the return of its own lines carrying its IBAN (Withdrawal::openWithdrawnReturn()). Was: the
         // customer's own return opened between delivery and that job took it, and the withdrawn lines got no return.
-        if ($iban === '' && $refundIban !== null && ManualRefundPayout::paidBackByHand($order)) return [false, null, 'iban_required'];
+        if ($iban === '' && $refundIban !== null && ManualRefundPayout::paysOutMoney($order)) return [false, null, 'iban_required'];
         // R68 (review round 27, low L6): where the IBAN came from; one typed on the public withdrawal form is used for a
         // payout only once the customer confirmed it through the e-mailed link (ManualRefundPayout::ibanUsable()).
         $ibanSource = $iban === '' ? null : ($ibanSource ?? ($customerId !== null && $customerId > 0 ? ManualRefundPayout::SOURCE_ACCOUNT : ManualRefundPayout::SOURCE_ADMIN));
@@ -582,7 +582,7 @@ class Rma {
             $order = $rma ? Orders::byId((int)$rma['order_id']) : null;
             $source = $order ? InvoiceService::byOrderId((int)$order['id']) : null;
             $covered = $rma && $rma['status'] === 'received' && $order && $source && $source['type'] === 'invoice' && $source['status'] === 'issued'
-                && (int)$order['total'] > 0 && PaymentService::refundedAmount((int)$order['id']) >= (int)$order['total'];
+                && (int)$order['total'] > 0 && PaymentService::refundedAmount((int)$order['id']) >= PaymentService::chargedTotal($order);
             if ($covered) {
                 $credits = $db->prepare("SELECT COALESCE(SUM(-total_gross),0) FROM invoices WHERE refers_to_invoice_id = ? AND type = 'credit_note' AND status = 'issued' AND store_id = ?");
                 $credits->execute([(int)$source['id'], StoreContext::current()->id()]);

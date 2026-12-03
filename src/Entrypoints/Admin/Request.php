@@ -6,6 +6,7 @@ function handlePost(string $page, string $action): void {
         setFlash('err', I18n::t('admin.msg.csrf_invalid'));
         return;
     }
+    if (!adminCatalogWriteAllowed($page)) return; // R72 (review round 31, medium 3)
 
     match("{$page}:{$action}") {
         'product:save'   => handleProductSave(),
@@ -86,11 +87,27 @@ function handlePost(string $page, string $action): void {
         'integrations:save' => handleIntegrationsSave(), 'integrations:packeta_refresh' => handleIntegrationsPacketaRefresh(),
         'integrations:staging' => handleIntegrationsStaging(), 'integrations:test_alert' => handleIntegrationsTestAlert(),
         'backups:create' => handleBackupsCreate(), 'backups:download' => handleBackupsDownload(),
-        'backups:restore' => handleBackupsRestore(), 'backups:upload' => handleBackupsUpload(),
+        'backups:restore' => handleBackupsRestore(), 'backups:upload' => handleBackupsUpload(), 'backups:leftovers' => handleBackupsLeftovers(),
         'stores:save' => handleStoreSettingsSave(), 'stores:domains' => handleStoreSettingsSave(true),
         'stores:add' => handleStoreAdd(),
         'stores:remove' => handleStoreRemove(),
         'stores:legal_save' => handleStoreLegalSave(),
         default          => null,
     };
+}
+
+/**
+ * R72 (review round 31, medium 3): a POST of a catalog page writes the catalog every store with the same catalog_scope
+ * sells, so it needs the page's permission in each of them (as shipping and payments for their provider scope). Was: the
+ * store being worked in only — a manager of "cz" repriced and archived the default store's products. False: refused (flash).
+ */
+function adminCatalogWriteAllowed(string $page): bool {
+    $permission = [
+        'products' => 'products.edit', 'product' => 'products.edit', 'attributes' => 'products.edit', 'attribute' => 'products.edit',
+        'digital_assets' => 'products.edit', 'categories' => 'categories.edit', 'brands' => 'categories.edit', 'import' => 'import',
+        'warehouses' => 'import', 'warehouse' => 'import', 'suppliers' => 'import', 'purchase_orders' => 'import', 'feeds' => 'import', 'feed' => 'import',
+    ][$page] ?? null;
+    if ($permission === null || AdminStoreScope::canEveryCatalogStore($permission, StoreContext::current()->catalogId(), Bootstrap::stores(), $_SESSION)) return true;
+    setFlash('err', I18n::t('admin.catalog.every_store'));
+    return false;
 }

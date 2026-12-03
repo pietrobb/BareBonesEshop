@@ -15,6 +15,8 @@ class IncidentMonitor {
             }
             // R38 (medium 6): the order number the merchant looks up (a shop-generated reference, no personal data).
             if (isset($context['order_number']) && is_string($context['order_number']) && preg_match('/^[A-Za-z0-9._\/-]{1,64}$/D', $context['order_number'])) $safe['order_number'] = $context['order_number'];
+            // R71 (review round 30, low 16): the parcel number (a carrier reference) the merchant looks the parcel up by.
+            if (isset($context['awb']) && is_string($context['awb']) && preg_match('/^[A-Za-z0-9-]{1,40}$/D', $context['awb'])) $safe['awb'] = $context['awb'];
             // R64: a browser error's script and line (a shop asset file name, never the message or the page URL).
             if (isset($context['location']) && is_string($context['location']) && preg_match('/^[A-Za-z0-9._-]{1,80}:\d{1,7}$/D', $context['location'])) $safe['location'] = $context['location'];
             if (($context['exception'] ?? null) instanceof Throwable) {
@@ -164,7 +166,7 @@ class IncidentMonitor {
             'count' => max(1, (int)$row['occurrences'] - (int)$row['notified_count']),
             'occurred_at' => gmdate('c', (int)$row['window_started_at']),
             'hint' => self::hint((string)$row['code'], (string)$cfg['locale']),
-        ];
+        ] + self::latestReference((string)$row['store_id'], (string)$row['code']);
         $remember = static function (string $hash) use (&$delivered, $db, $fingerprint): void {
             $delivered[] = $hash;
             $db->prepare('UPDATE operational_alert_state SET delivered_hashes = ? WHERE fingerprint = ?')->execute([json_encode($delivered, JSON_THROW_ON_ERROR), $fingerprint]);
@@ -265,6 +267,18 @@ class IncidentMonitor {
     }
 
     /**
+     * R71 (review round 30, low 16): the order and parcel number of the code's latest incident, for the alert. Was: the
+     * alert named the code only, so a parcel coming back had to be looked up on the dashboard first.
+     * @return array{order_number?: string, awb?: string}
+     */
+    private static function latestReference(string $store, string $code): array {
+        $stmt = Db::get()->prepare('SELECT context_json FROM operational_incidents WHERE store_id = ? AND code = ? ORDER BY occurred_at DESC LIMIT 1');
+        $stmt->execute([$store, $code]);
+        $context = json_decode((string)$stmt->fetchColumn(), true);
+        return is_array($context) ? array_map('strval', array_intersect_key($context, ['order_number' => true, 'awb' => true])) : [];
+    }
+
+    /**
      * R69 (review round 28, low): what the merchant does about an incident (incident.hint.<code>), '' for a code without
      * one. Was: a backup stopped by the web worker's time limit raised an incident that only named its code.
      */
@@ -325,9 +339,11 @@ class IncidentMonitor {
      * R70 (review round 29, medium 7): a parcel Packeta reports coming back, returned, refused, cancelled or not collected
      * (PacketaTracking::FLAGGED) is alerted at once: the goods and often the cash on delivery are coming back. Was: a
      * warning on the dashboard only, never alerted.
+     * R71 (review round 30, low 16): so is Packeta tracking or the pick-up point feed failing (every Packeta code): without
+     * the feed checkout offers no point, without tracking no parcel is followed. Was: only on the dashboard.
      */
     private static function digestThreshold(string $code, array $cfg): ?int {
-        if (str_starts_with($code, 'shipping.packeta_parcel_')) return 1;
+        if (str_starts_with($code, 'shipping.packeta_')) return 1;
         return match ($code) {
             'checkout.failed' => $cfg['checkout_failures'],
             'storefront.js_error' => $cfg['browser_errors'],

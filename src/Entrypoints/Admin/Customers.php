@@ -111,7 +111,7 @@ function pageCustomerDetail(): void {
             <tr><th><?= esc(I18n::t('admin.common.type')) ?></th><th><?= esc(I18n::t('admin.customers.name')) ?></th><th><?= esc(I18n::t('admin.customers.address')) ?></th><th><?= esc(I18n::t('admin.customers.city')) ?></th><th><?= esc(I18n::t('admin.common.country')) ?></th></tr>
             <?php foreach ($addresses as $a): ?>
             <tr>
-                <td><?= esc($a['type'] ?? '') ?><?= !empty($a['is_default']) ? ' <span class="muted">' . esc(I18n::t('admin.customers.default')) . '</span>' : '' ?></td>
+                <td><?= esc(in_array($a['type'] ?? '', ['shipping', 'billing'], true) ? I18n::t('account.addr_type_' . $a['type']) : (string)($a['type'] ?? '')) ?><?= !empty($a['is_default']) ? ' <span class="muted">' . esc(I18n::t('admin.customers.default')) . '</span>' : '' ?></td>
                 <td><?= esc($a['name'] ?? '') ?></td>
                 <td><?= esc($a['street'] ?? '') ?></td>
                 <td><?= esc(trim(OrderAddress::displayPostcode((string)($a['zip'] ?? ''), (string)($a['country'] ?? '')) . ' ' . ($a['city'] ?? ''))) ?></td>
@@ -333,8 +333,9 @@ function handleGdprAnonymize(): void {
         setFlash('ok', isset($result['rows']) ? I18n::format('admin.gdpr.anonymized_summary', ['erased' => array_sum($result['rows']), 'retained' => $result['retained_orders']])
             . (($result['retained_refund_ibans'] ?? 0) > 0 ? ' ' . I18n::format('admin.gdpr.refund_iban_kept', ['count' => (string)$result['retained_refund_ibans']]) : '')
             : I18n::t('admin.gdpr.anonymized_ok'));
-    } catch (Throwable $e) {
-        setFlash('err', I18n::t('admin.gdpr.anonymized_failed') . ': ' . $e->getMessage());
+    } catch (Throwable $e) { // R63 (low g, open in R71): translated, the server's paths in the PHP log only (was: the English exception)
+        Logger::phpLog('GDPR anonymize failed [' . ($errorId = bin2hex(random_bytes(6))) . ']: ' . $e->getMessage());
+        setFlash('err', I18n::format($e instanceof GdprSaltPending ? 'admin.gdpr.salt_pending' : 'admin.gdpr.anonymized_failed', ['id' => $errorId]));
     }
     $email = trim((string)($_GET['email'] ?? ''));
     header('Location: admin.php?p=gdpr' . ($email !== '' ? '&email=' . urlencode($email) : ''));

@@ -15,8 +15,8 @@ class EmailTemplates {
         'customer_name' => 'Jana Nováková', 'customer_email' => 'jana.novakova@example.com', 'shop_name' => 'BareBones Shop',
         'order_number' => 'SK-2026-000123', 'order_status' => 'pending', 'order_total' => '59,90 €',
         'items' => [
-            ['name' => 'Tričko Basic', 'sku' => 'TS-001', 'quantity' => 2, 'total' => '39,80 €'],
-            ['name' => 'Šiltovka Classic', 'sku' => 'CAP-002', 'quantity' => 1, 'total' => '20,10 €'],
+            ['name' => 'Tričko Basic', 'sku' => 'TS-001', 'quantity' => 2, 'unit_price' => '19,90 €', 'total' => '39,80 €'],
+            ['name' => 'Šiltovka Classic', 'sku' => 'CAP-002', 'quantity' => 1, 'unit_price' => '20,10 €', 'total' => '20,10 €'],
         ],
         'bank_transfer' => true, 'bank_beneficiary' => 'BareBones s.r.o.', 'bank_iban' => 'SK31 1200 0000 1987 4263 7541',
         'bank_bic' => 'TATRSKBX', 'bank_amount' => '59,90 €', 'bank_vs' => '2026000123', 'bank_message' => 'SK-2026-000123', 'bank_due_date' => '2026-10-27',
@@ -127,6 +127,12 @@ class EmailTemplates {
     /** What MailService renders: the store override (an empty text part is derived from its HTML), else the files. */
     public static function source(string $template, string $locale): array {
         $override = in_array($template, self::LOCKED_TEMPLATES, true) ? null : self::override($template, $locale);
+        // R72 capability review: an override saved under an older, weaker guard is checked again before it is sent; one that
+        // could carry a token elsewhere than a link is not sent (the file template is).
+        if ($override !== null && self::secretLeaks((string)$override['subject'], (string)$override['html'], (string)$override['text']) !== []) {
+            Logger::warning('mail.template_override_refused', ['template' => $template, 'locale' => $locale, 'reason' => 'secret_link']);
+            $override = null;
+        }
         if ($override !== null) return ['subject' => $override['subject'], 'html' => $override['html'], 'text' => $override['text'] === '' ? null : $override['text']];
         return self::fileSource($template, $locale);
     }
@@ -185,31 +191,142 @@ class EmailTemplates {
      * download link, the invoice link with its token): they may only be a whole link (href="{{x}}") or stand alone
      * in the text, never part of another URL or attribute (an image or link that would send the token to a foreign server).
      */
-    public const SECRET_VARIABLES = ['reset_url', 'verify_url', 'unsubscribe_url', 'cart_url', 'url', 'invoice_download_url', 'pay_url', 'iban_url']; // R68: iban_url (refund_account)
+    // R72 (review round 31, high 1): claim_url (guest account claim) and confirm_url (back-in-stock confirmation) carry tokens too.
+    public const SECRET_VARIABLES = ['reset_url', 'verify_url', 'unsubscribe_url', 'cart_url', 'url', 'invoice_download_url', 'pay_url', 'iban_url', 'claim_url', 'confirm_url']; // R68: iban_url (refund_account)
 
     /** Secret variables used anywhere else than as a whole href or a stand-alone text value. */
     public static function secretLeaks(string $subject, string $html, string $text): array {
+        $needles = [];
+        foreach (self::SECRET_VARIABLES as $name) $needles[$name] = '{{' . $name . '}}';
+        return self::leaks($subject, $html, $text, $needles, true);
+    }
+
+    /**
+     * R72 capability review run 780: the secrets of a mail as it is sent (MailService::render: each secret value replaced by
+     * its marker, everything else rendered with the real values), read tag by tag as the mail client reads it. Catches
+     * what the source check cannot see: a variable that renders empty, an {{#if}} branch left out.
+     * @param array{subject:string,html:string,text:string} $rendered @param array<string,string> $markers name => marker
+     */
+    public static function renderedLeaks(array $rendered, array $markers): array {
+        return self::leaks($rendered['subject'], $rendered['html'], $rendered['text'], $markers, false);
+    }
+
+    /** @return array<string,string> a unique marker (letters and digits, unchanged by escaping) for each non-empty secret of $vars */
+    public static function secretMarkers(array $vars): array {
+        $markers = [];
+        foreach (self::SECRET_VARIABLES as $name) {
+            if (is_scalar($vars[$name] ?? null) && (string)$vars[$name] !== '') $markers[$name] = 'bbesecret' . bin2hex(random_bytes(12));
+        }
+        return $markers;
+    }
+
+    /** @param array<string,string> $needles secret name => what stands for its value in $html @param bool $source $html is a template */
+    private static function leaks(string $subject, string $html, string $text, array $needles, bool $source): array {
         $leaks = [];
         $tagSpans = self::tagSpans($html);
         // A style sheet loads url(...) images: a token there reaches a foreign server like an <img src>.
         preg_match_all('~<style\b.*?(?:</style\s*>|$)~is', $html, $styleMatches, PREG_OFFSET_CAPTURE);
         $styleSpans = array_map(static fn(array $m): array => [$m[1], $m[1] + strlen($m[0])], $styleMatches[0]);
-        foreach (self::SECRET_VARIABLES as $name) {
-            $tag = '{{' . $name . '}}';
+        $shiftsTags = $source && self::shiftsTags($html, $tagSpans);
+        foreach ($needles as $name => $tag) {
             if (str_contains($subject, $tag)) $leaks[$name] = true;
             foreach (self::offsets($text, $tag) as $at) {
                 if (!self::standsAlone($text, $at, strlen($tag))) $leaks[$name] = true;
             }
             foreach (self::offsets($html, $tag) as $at) {
-                // Tags are read with their quoted attribute values, so a ">" inside alt=">" does not end the tag.
-                $open = self::spanStart($tagSpans, $at);
-                $ok = $open !== null
-                    ? preg_match('~\shref\s*=\s*(["\'])$~i', substr($html, $open, $at - $open), $quote) === 1 && substr($html, $at + strlen($tag), 1) === $quote[1]
-                    : self::spanStart($styleSpans, $at) === null && self::standsAlone($html, $at, strlen($tag));
+                // R72 (review round 31, high 1): inside a style sheet always a leak (also in what looks like a tag there), inside a
+                // tag only as the whole value of an <a>'s href, read attribute by attribute. Was: the text before it only had to end
+                // in " href='", so <img src="https://x/?c= href='{{reset_url}}'"> sent the token to a foreign server.
+                $span = self::spanAt($tagSpans, $at);
+                $ok = !$shiftsTags && self::spanStart($styleSpans, $at) === null && ($span !== null
+                    ? self::isLinkHref(substr($html, $span[0], $span[1] - $span[0]), $at - $span[0], strlen($tag))
+                    : self::standsAlone($html, $at, strlen($tag)));
                 if (!$ok) $leaks[$name] = true;
             }
         }
         return array_keys($leaks);
+    }
+
+    /**
+     * R72 capability review: the check reads the source, the mail client the rendered HTML. A block tag inside any tag or right
+     * after "<" can drop or add a quote, ">" or "<" when rendered (<img src='x{{#if reset_url}}{{else}}'{{/if}}> keeps the src
+     * open over a following link). Run 780: so can a plain {{var}} that renders empty or as a tag name — right after "<" or
+     * "</" (<{{iban_masked}}img src='…<a href="{{iban_url}}">…'>) or in a tag outside a quoted value (src={{rma_number}}'…).
+     * With a secret in the HTML none may sit there (a secret's own placeholder is checked as itself).
+     * @param list<array{0:int,1:int}> $tagSpans
+     */
+    private static function shiftsTags(string $html, array $tagSpans): bool {
+        preg_match_all('~\{\{([^}]*)\}\}~', $html, $matches, PREG_OFFSET_CAPTURE | PREG_SET_ORDER);
+        foreach ($matches as [[, $at], [$token]]) {
+            $afterOpen = ($at > 0 && $html[$at - 1] === '<') || ($at > 1 && substr($html, $at - 2, 2) === '</');
+            $span = self::spanAt($tagSpans, $at);
+            if ($afterOpen) return true;
+            if ($span === null) continue;
+            if (preg_match('~^\s*(?:[#/]|else\b)~', $token) === 1) return true;
+            if (!in_array(trim($token), self::SECRET_VARIABLES, true) && !self::inQuotedValue(substr($html, $span[0], $span[1] - $span[0]), $at - $span[0])) return true;
+        }
+        return false;
+    }
+
+    /** Whether offset $at of this tag lies inside a quoted attribute value (a quote opens one only right after "=", as in tagSpans()). */
+    private static function inQuotedValue(string $tag, int $at): bool {
+        $lastSignificant = '';
+        for ($i = 1, $size = strlen($tag); $i < $size; $i++) {
+            $char = $tag[$i];
+            if (($char === '"' || $char === "'") && $lastSignificant === '=') {
+                $close = strpos($tag, $char, $i + 1);
+                $close = $close === false ? $size : $close;
+                if ($at > $i && $at < $close) return true;
+                [$i, $lastSignificant] = [$close, $char];
+                continue;
+            }
+            if (!ctype_space($char)) $lastSignificant = $char;
+        }
+        return false;
+    }
+
+    /**
+     * Whether the bytes at $at..$at+$length of this tag are the whole value of its first href and the tag is an <a> (a link
+     * the customer clicks, nothing a mail client loads by itself). Attributes are read as a browser reads them; a block tag
+     * ({{#if}}, {{else}}, {{/if}}, {{#each}}) inside the tag could move the value into another attribute when rendered, so none may be there.
+     */
+    private static function isLinkHref(string $tag, int $at, int $length): bool {
+        if (preg_match('~^<a(?=[\s/>]|$)~i', $tag) !== 1 || preg_match('~\{\{\s*(?:[#/]|else\b)~', $tag) === 1) return false;
+        $size = strlen($tag);
+        $seen = [];
+        $i = 2;
+        while ($i < $size) {
+            while ($i < $size && (ctype_space($tag[$i]) || $tag[$i] === '/')) $i++;
+            if ($i >= $size || $tag[$i] === '>') return false;
+            $nameStart = $i++;
+            while ($i < $size && !ctype_space($tag[$i]) && !in_array($tag[$i], ['/', '>', '='], true)) $i++;
+            $name = strtolower(substr($tag, $nameStart, $i - $nameStart));
+            $valueStart = $valueEnd = -1;
+            $j = $i;
+            while ($j < $size && ctype_space($tag[$j])) $j++;
+            if ($j < $size && $tag[$j] === '=') {
+                for ($j++; $j < $size && ctype_space($tag[$j]); $j++);
+                if ($j < $size && ($tag[$j] === '"' || $tag[$j] === "'")) {
+                    $close = strpos($tag, $tag[$j], $j + 1);
+                    [$valueStart, $valueEnd, $i] = [$j + 1, $close === false ? $size : $close, $close === false ? $size : $close + 1];
+                } else {
+                    for ($valueStart = $j; $j < $size && !ctype_space($tag[$j]) && $tag[$j] !== '>'; $j++);
+                    [$valueEnd, $i] = [$j, $j];
+                }
+            }
+            $first = !isset($seen[$name]);
+            $seen[$name] = true;
+            if ($at < $i) return $name === 'href' && $first && $valueStart === $at && $valueEnd === $at + $length;
+        }
+        return false;
+    }
+
+    /** @param list<array{0:int,1:int}> $spans @return array{0:int,1:int}|null the span containing $at */
+    private static function spanAt(array $spans, int $at): ?array {
+        foreach ($spans as $span) {
+            if ($at > $span[0] && $at < $span[1]) return $span;
+        }
+        return null;
     }
 
     /**

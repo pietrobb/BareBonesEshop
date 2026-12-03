@@ -112,8 +112,9 @@ class Promotions {
     }
 
     /**
-     * Resolve automatic cart actions. Discounts are integer cents; gift actions
-     * are explicit entitlements and never silently mutate stock.
+     * Resolve automatic cart actions. Discounts are integer cents.
+     * R72 (review round 31, low 13): a "gift" rule (no longer offered in the admin) is skipped: nothing ever put the gift
+     * on the order, and as an exclusive rule it switched the shop's other cart discounts off.
      */
     public static function cartActions(
         array $items,
@@ -130,6 +131,7 @@ class Promotions {
             if (!self::matchesCart($items, $subtotal, $conditions, $profile)) continue;
             $actions = self::jsonObject($rule['actions'] ?? '{}');
             $action = (string)($actions['type'] ?? 'discount_fixed');
+            if ($action === 'gift') continue;
             $discount = match ($action) {
                 'discount_fixed' => max(0, (int)($actions['amount'] ?? 0)),
                 'discount_percent' => self::percent(max(0, $subtotal - $discountUsed), (int)($actions['bps'] ?? 0)),
@@ -144,13 +146,6 @@ class Promotions {
                 'discount' => $discount,
             ];
             if ($action === 'buy_x_get_y') $entry['product_id'] = (int)($actions['product_id'] ?? 0);
-            if ($action === 'gift') {
-                $entry['gift'] = [
-                    'product_id' => (int)($actions['product_id'] ?? 0),
-                    'variant_id' => isset($actions['variant_id']) ? (int)$actions['variant_id'] : null,
-                    'qty' => max(1, (int)($actions['qty'] ?? 1)),
-                ];
-            }
             $result[] = $entry;
             $discountUsed += $discount;
             if (($rule['stacking'] ?? 'exclusive') !== 'stack') break;

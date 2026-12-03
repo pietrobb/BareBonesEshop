@@ -232,6 +232,8 @@ try {
             foreach ($a057Actions as $a057Action) {
                 $a057Label = "A05.7 {$a057Driver}/{$a057Store}/{$a057Action}";
                 [$a057Exit, $a057Stdout, $a057Stderr] = $a057Run([$a057Driver, 'run', $a057Store, $a057Action, dirname(TEST_CLI_DIR), $a057Target]);
+                // R71 R63 f: the refused foreign anonymization is logged under the reference the admin's message names.
+                if ($a057Action === 'gdpr_anonymize_foreign' && preg_match('/\AGDPR anonymize failed \[[0-9a-f]{12}\]: Customer #\d+ not found\R\z/', $a057Stderr)) $a057Stderr = '';
                 assert_equals([0, ''], [$a057Exit, $a057Stderr], "{$a057Label}: actual handler exits without errors");
                 $a057Result = json_decode($a057Stdout, true, 512, JSON_THROW_ON_ERROR);
                 assert_true(!preg_match($a057ForeignMarker, $a057Result['output']), "{$a057Label}: no foreign store data disclosed");

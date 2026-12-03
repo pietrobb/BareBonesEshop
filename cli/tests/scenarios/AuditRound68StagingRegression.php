@@ -356,7 +356,8 @@ try {
 
 // L5: the page needs mail.manage in every store; a staging copy, the Telegram and Packeta secrets the current password.
 try {
-    $r68sPage = (string)file_get_contents($r68sRoot . '/src/Entrypoints/Admin/Integrations.php');
+    // R72: integrationsEveryStore() and integrationsReauthenticated() live in Shared.php (E-mail delivery, Stores and Packeta use them too).
+    $r68sPage = (string)file_get_contents($r68sRoot . '/src/Entrypoints/Admin/Integrations.php') . (string)file_get_contents($r68sRoot . '/src/Entrypoints/Admin/Shared.php');
     $r68sStaging = (string)strstr($r68sPage, 'function handleIntegrationsStaging');
     $r68sSave = (string)strstr((string)strstr($r68sPage, 'function handleIntegrationsSave'), 'function integrationsRefused', true);
     assert_true(str_contains($r68sPage, "AdminStoreScope::canEveryStore('mail.manage', Bootstrap::stores(), \$_SESSION)")

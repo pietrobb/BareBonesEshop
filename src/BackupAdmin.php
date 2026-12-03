@@ -157,13 +157,15 @@ final class BackupAdmin
      * Restores the listed backup $remotePath (with its files archive when $withFiles) as cli/restore.php does, in this
      * request: the shop is closed (503) meanwhile, a pre-restore snapshot is taken first, and an older backup's schema
      * is migrated to the code's. Returns the exit code (RestoreRun::run()) and what the run reported.
-     * @return array{code: int, lines: list<string>}
+     * @return array{code: int, lines: list<string>, id: string}
      */
     public static function restore(string $remotePath, bool $withFiles, string $actor): array
     {
         self::init();
         if (!BackupService::isEnabled()) throw new RuntimeException('Backups are switched off (backup.enabled in config.php).');
         if (BackupService::busy()) throw new RuntimeException('Another backup or restore is running; try again in a few minutes.');
+        $space = BackupService::restoreSpaceProblem(BackupService::stored($remotePath) ?? []);
+        if ($space !== null) throw new RuntimeException($space);
         if (function_exists('set_time_limit')) @set_time_limit(0);
         ignore_user_abort(true);
         $lines = [];
@@ -189,7 +191,56 @@ final class BackupAdmin
             $lines[] = 'Audit log not written: ' . $e->getMessage();
         }
         BackupService::log("ADMIN RESTORE path={$remotePath} files=" . ($withFiles ? 'yes' : 'no') . " exit={$code} by={$actor}");
-        return ['code' => $code, 'lines' => $lines];
+        // R71 (review round 30, low 15): the restored database has the sessions of the backup's time, so the admin is signed
+        // out and the session's message with the result and warnings (files set aside) was lost. Kept on disk for the page.
+        $id = bin2hex(random_bytes(8));
+        try {
+            AdminRecoveryLogin::writeJson(self::resultPath(), ['id' => $id, 'time' => time(), 'path' => $remotePath, 'code' => $code,
+                'lines' => array_slice($lines, -self::RESULT_LINES)]);
+        } catch (Throwable $e) {
+            Logger::exception('backup.admin_restore_result_unsaved', $e);
+        }
+        return ['code' => $code, 'lines' => $lines, 'id' => $id];
+    }
+
+    /** Lines of a restore's report kept for the page (lastRestore()); it is shown for RESULT_SHOWN seconds. */
+    public const RESULT_LINES = 40;
+    public const RESULT_SHOWN = 86400;
+
+    private static function resultPath(): string
+    {
+        return dirname(AdminRecoveryLogin::path(self::root(), self::$override === null ? Security::config() : null)) . DIRECTORY_SEPARATOR . 'last-restore.json';
+    }
+
+    /**
+     * The last admin restore of the past day: id, time, path, exit code and report lines; null if none.
+     * @return array{id: string, time: int, path: string, code: int, lines: list<string>}|null
+     */
+    public static function lastRestore(): ?array
+    {
+        $path = self::resultPath();
+        if (is_link($path) || !is_file($path)) return null;
+        $result = json_decode((string)@file_get_contents($path), true);
+        if (!is_array($result) || !is_int($result['time'] ?? null) || $result['time'] < time() - self::RESULT_SHOWN) return null;
+        return ['id' => (string)($result['id'] ?? ''), 'time' => $result['time'], 'path' => (string)($result['path'] ?? ''), 'code' => (int)($result['code'] ?? 1),
+            'lines' => array_values(array_map('strval', (array)($result['lines'] ?? [])))];
+    }
+
+    /** R71 (review round 30, low 15): what killed restores left (BackupService::leftoverFiles()), by file name. @return list<string> */
+    public static function leftovers(): array
+    {
+        self::init();
+        AdminRecoveryLogin::sweep(self::root(), self::$override === null ? Security::config() : null);
+        return array_map('basename', BackupService::leftoverFiles());
+    }
+
+    /** Deletes them; returns how many. */
+    public static function removeLeftovers(string $actor): int
+    {
+        self::init();
+        $removed = BackupService::removeLeftovers();
+        AuditLog::log('backup', 0, null, ['removed' => $removed], 'Restore leftovers deleted in the admin by ' . $actor, 'delete');
+        return $removed;
     }
 
     /** RestoreRun's options of an admin restore (tests: the same run, killed half-way). */
@@ -203,6 +254,8 @@ final class BackupAdmin
     {
         self::init();
         if (!BackupService::isEnabled()) throw new RuntimeException('Backups are switched off (backup.enabled in config.php).');
+        $space = BackupService::uploadSpaceProblem((int)@filesize($tarPath));
+        if ($space !== null) throw new RuntimeException($space);
         $path = BackupBundle::import($tarPath);
         AuditLog::log('backup', 0, null, ['remote_path' => $path], 'Backup uploaded in the admin by ' . $actor, 'upload');
         return $path;

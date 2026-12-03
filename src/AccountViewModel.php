@@ -4,6 +4,14 @@ final class AccountViewModel
 {
     /** Pages account.php renders; any other ?p= is a 404. */
     public const PAGES = ['login', 'register', 'forgot', 'reset', 'dashboard', 'orders', 'order', 'returns', 'downloads', 'addresses', 'profile', 'privacy', 'change-password'];
+    /** Rma::create() error codes the returns page names after its generic error (?msg=). */
+    private const RETURN_ERROR_CODES = ['invalid_order', 'order_not_returnable', 'not_owner', 'reason_required', 'no_items'];
+
+    /** The account erasure is confirmed by the word of the customer's language, in any letter case. */
+    public static function eraseConfirmed(string $typed): bool
+    {
+        return mb_strtoupper(trim($typed)) === mb_strtoupper(I18n::t('account.gdpr_erase_word'));
+    }
 
     public static function build(
         string $page,
@@ -66,7 +74,8 @@ final class AccountViewModel
             $model['profile'] = array_merge($customer, array_intersect_key($fieldValues, ['name' => 1, 'phone' => 1]));
             $model['profile_errors'] = array_map(static fn(mixed $key): string => I18n::t((string)$key), array_intersect_key($fieldErrors, ['name' => 1, 'phone' => 1]));
             $model['locales'] = array_map(static fn(string $locale): array => [
-                'code' => $locale, 'selected' => $locale === (string)$customer['locale'],
+                // R72 (review round 31, low 16): the language by its own name (was: the code only).
+                'code' => $locale, 'name' => I18n::localeName($locale), 'selected' => $locale === (string)$customer['locale'],
             ], $supportedLocales);
         } elseif ($page === 'privacy') {
             // The same cookie (cc_v1, legacy cookie_consent as fallback) the banner and the marketing hooks honour.
@@ -317,7 +326,8 @@ final class AccountViewModel
                 'id' => (int)$order['id'], 'number' => (string)$order['order_number'],
                 'date' => I18n::dateTime((string)$order['created_at'], false),
                 // R65 (review round 25, medium 8): paid back by hand, the return asks where to send the money.
-                'asks_iban' => ManualRefundPayout::paidBackByHand(Orders::byId((int)$order['id']) ?? ['payment_id' => '-']),
+                // R71 (review round 30, medium 11): not for an unpaid purchase on invoice (nothing is paid out).
+                'asks_iban' => ManualRefundPayout::paysOutMoney(Orders::byId((int)$order['id']) ?? ['payment_id' => '-']),
                 'items' => array_map(static fn(array $item): array => [
                     'id' => (int)$item['id'], 'name' => (string)$item['name'], 'maximum' => (int)$item['returnable_quantity'],
                 ], $items),
@@ -335,7 +345,9 @@ final class AccountViewModel
                     'iban_invalid' => I18n::t('account.return_iban_invalid'),
                     // R70 (review round 29, medium 3): the IBAN of the domestic account number typed, for the customer to check.
                     'iban_converted' => (string)($_SESSION['account_iban_check'] ?? I18n::t('account.return_iban_invalid')),
-                    default => I18n::t('account.return_error') . ': ' . $message,
+                    // R72 (review round 31, low 11): only Rma::create()'s own codes; any other msg= is a plain error (was:
+                    // its text printed as the shop's message, ready for a phishing link).
+                    default => I18n::t('account.return_error') . (in_array($message, self::RETURN_ERROR_CODES, true) ? ': ' . $message : ''),
                 },
             ],
         ];

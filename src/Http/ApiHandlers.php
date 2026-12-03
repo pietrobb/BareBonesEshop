@@ -704,7 +704,11 @@ function checkoutExecute(array $input, ?array $runtimeConfig = null): array {
     $paymentMethod = $input['payment_method'] ?? 'stripe';
     $loggedInCustomerId = !empty($_SESSION['customer_id']) ? (int)$_SESSION['customer_id'] : null;
 
-    if (!$name || !$email) return checkoutRefusal('checkout.error.name_email_required');
+    // R72 (review round 31, low 16): the refusal names the field that is wrong (was: "Name and e-mail are required" for
+    // "jana@"), and a phone without digits ("abc") is refused, not printed on the carrier label.
+    if (!$name) return checkoutRefusal('checkout.error.name_required', 422, ['field' => 'name']);
+    if (!$email) return checkoutRefusal(trim(Security::str($input['email'] ?? '')) === '' ? 'checkout.error.email_required' : 'checkout.error.email_invalid', 422, ['field' => 'email']);
+    if ($phone !== '' && !CheckoutService::phoneLooksValid($phone)) return checkoutRefusal('checkout.error.phone_invalid', 422, ['field' => 'phone']);
     // Orders per buyer: 3 placed orders in 30 minutes. Only a created order counts (its slot, reserved before Orders::create, is given back when that fails), and a
     // guest's e-mail is counted per IP: a stranger posting someone's address must not lock that buyer out of checkout.
     $checkoutSubjectIp = empty($_SESSION['customer_id']);

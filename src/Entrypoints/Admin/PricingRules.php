@@ -95,7 +95,7 @@ function pagePromotions(): void {
                 <td><code><?= esc($p['code']) ?></code></td>
                 <td><?= esc(I18n::t($p['scope'] === 'cart' ? 'admin.promo.scope_cart_short' : 'admin.promo.scope_catalog_short')) ?></td>
                 <td><?= $p['coupon_code'] !== null && $p['coupon_code'] !== '' ? '<code>' . esc($p['coupon_code']) . '</code>' : '' ?></td>
-                <td><?= esc(in_array($action['type'] ?? '', PricingAdmin::ACTION_TYPES, true) ? I18n::t('admin.promo.action.' . $action['type']) : (string)($action['type'] ?? '')) ?></td>
+                <td><?= esc(in_array($action['type'] ?? '', [...PricingAdmin::ACTION_TYPES, ...PricingAdmin::RETIRED_ACTION_TYPES], true) ? I18n::t('admin.promo.action.' . $action['type']) : (string)($action['type'] ?? '')) ?></td>
                 <td><?= (int)$p['priority'] ?></td>
                 <td><?= esc(PricingAdmin::listDate($p['valid_from'] ?? null)) ?> – <?= esc(PricingAdmin::listDate($p['valid_to'] ?? null)) ?></td>
                 <td><span class="badge badge-<?= $p['active'] ? 'active' : 'draft' ?>"><?= esc(I18n::t($p['active'] ? 'admin.common.status_active_f' : 'admin.common.status_inactive_f')) ?></span></td>
@@ -161,7 +161,7 @@ function pagePriceLists(): void {
         <form method="post" action="admin.php?p=price_lists&action=prices&id=<?= (int)$edit['id'] ?>">
             <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>"><?= AdminStoreScope::targetField() ?>
             <div class="form-row"><label for="pl-prices"><?= esc(I18n::t('admin.pricelist.prices_hint')) ?></label>
-                <textarea id="pl-prices" name="prices" rows="10" style="width:100%;font-family:monospace"><?= esc(PricingAdmin::priceLines((int)$edit['id'])) ?></textarea>
+                <textarea id="pl-prices" name="prices" rows="10" style="width:100%;font-family:monospace"><?= esc($GLOBALS['adminPriceDraft'] ?? PricingAdmin::priceLines((int)$edit['id'])) ?></textarea>
             </div>
             <button class="btn btn-primary" type="submit"><?= esc(I18n::t('admin.pricelist.save_prices')) ?></button>
         </form>
@@ -209,7 +209,15 @@ function handlePriceListSave(): void {
 }
 
 function handlePriceListPrices(): void {
-    taxonomyRedirect('price_lists', PricingAdmin::savePrices(Security::int($_GET['id'] ?? 0), $_POST));
+    $result = PricingAdmin::savePrices(Security::int($_GET['id'] ?? 0), $_POST);
+    // R72 (review round 31, medium 10): a refused paste comes back as typed, with the reason (was: the saved prices
+    // reloaded into the box, so one bad line lost every line pasted with it).
+    if (!$result['ok'] && $result['id'] && is_string($_POST['prices'] ?? null)) {
+        setFlash('err', $result['message']);
+        $GLOBALS['adminPriceDraft'] = str_replace("\r\n", "\n", $_POST['prices']);
+        return;
+    }
+    taxonomyRedirect('price_lists', $result);
 }
 
 function handlePriceListDelete(): void {

@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="sk"><body style="font-family:Arial,sans-serif;color:#111">
-<!-- R68 the link to give or confirm the IBAN of a return's refund (an order paid back by hand). -->
+<!-- R68 the link to give or confirm the IBAN of a return's refund (an order paid back by hand); R71: or of a withdrawal statement whose goods were not delivered (no rma_number). -->
 <h2>Účet na vrátenie peňazí</h2>
 <p>Dobrý deň {{customer_name}},</p>
-<p>k objednávke <strong>{{order_number}}</strong> sme otvorili vrátenie tovaru <strong>{{rma_number}}</strong>. Peniaze vám vrátime bankovým prevodom.</p>
+{{#if rma_number}}<p>k objednávke <strong>{{order_number}}</strong> sme otvorili vrátenie tovaru <strong>{{rma_number}}</strong>. Peniaze vám vrátime bankovým prevodom.</p>{{else}}<p>prijali sme vaše odstúpenie od zmluvy (objednávka <strong>{{order_number}}</strong>). Peniaze vám vrátime bankovým prevodom.</p>{{/if}}
 {{#if has_iban}}<p>Vo formulári na odstúpenie od zmluvy ste uviedli účet <strong>{{iban_masked}}</strong>. Na ochranu pred zneužitím ho pred vyplatením potvrďte (alebo zadajte iný):</p>{{else}}<p>Zatiaľ nepoznáme účet, na ktorý vám peniaze pošleme. Zadajte ho, prosím:</p>{{/if}}
 <p><a href="{{iban_url}}">Zadať alebo potvrdiť účet</a></p>
 <p>Ak ste o vrátenie nežiadali, tento e-mail ignorujte a ozvite sa nám.</p>

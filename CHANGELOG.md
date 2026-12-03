@@ -307,7 +307,7 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   `Mgr. art.` whole. A Stripe `charge.refunded` whose refunds cannot be listed is explained by an admin refund only once
   its job has reached Stripe; one still queued no longer hides a dashboard refund of the same money.
 - **Admin layout and audit (review round 37):** desktop pages shrink around their scrollable tables instead of widening the window. Checkout radio controls keep their own width. Item-refund audit states describe refunds, not incoming payments, and the checkout-session event has a translated label.
-- **Theme assets:** the default theme is version 2.3.22 (bookshop 1.0.2), so browsers fetch the changed `storefront.css` and
+- **Theme assets:** the default theme is version 2.3.23 (bookshop 1.0.2), so browsers fetch the changed `storefront.css` and
   `storefront.js` (served with a year of cache under `?v=<theme version>`). A theme copied from the default one that
   takes over these changes bumps its own `version`.
 - **Customer sign-in needs a confirmed e-mail address.** A customer who never confirmed the address is sent the
@@ -694,6 +694,14 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   copy to drop live's `operations.json` from it. Delete any local secret files (`auth.json`, `api_keys.php`, …) an
   earlier clone copied into the copy's root by hand. A cron line `--maintain --target=…` keeps working, but the worker's
   cleanup job now does it anyway.
+- **Migration** `20261203090000_withdrawal_iban_link` (review round 30): adds `withdrawal_requests.iban_token` and
+  `iban_confirmed_at`. A withdrawal of goods not yet sent, on an order whose money the shop holds, now e-mails the
+  customer the IBAN link itself (template `refund_account`); the admin sees an IBAN not yet confirmed as such.
+  Existing withdrawals keep NULL.
+- **Migration** `20261203100000_refund_rma_and_waiting_line_indexes` (review rounds 30 and 31): adds the indexes
+  `order_refunds (store_id, rma_id, status)` and `order_items (backordered_qty, order_id)`. On a large MySQL shop the
+  migration may take a minute while the indexes are built. A job that failed for good can now be queued again with
+  `php cli/jobs-requeue.php`.
 
 ### Changes
 
