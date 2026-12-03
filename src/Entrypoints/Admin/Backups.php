@@ -33,6 +33,38 @@ function backupsUploadLimit(): int {
     return $limits === [] ? 0 : min($limits);
 }
 
+/** R71 (review round 30, low 15): the second factor a download asks of an admin who signs in with one (AdminIdentity::confirmMfa()). */
+function backupsMfaField(): string {
+    if (empty($_SESSION['admin_identity_id']) || !AdminIdentity::mfaRequired((int)$_SESSION['admin_identity_id'])) return '';
+    return '<div class="form-row"><label>' . esc(I18n::t('admin.backups.download_mfa')) . ' <input type="text" name="current_mfa" inputmode="numeric" autocomplete="one-time-code"></label>'
+        . '<small class="muted" style="display:block">' . esc(I18n::t('admin.backups.download_mfa_hint')) . '</small></div>';
+}
+
+/**
+ * R71 (review round 30, low 15): the result of the last restore, also after it signed the admin out (sessions restored),
+ * and, outside a restore's window ($open), the database copies a killed restore left, to delete here.
+ */
+function backupsAfterRestore(bool $open, string $csrf, Closure $t): void {
+    $last = BackupAdmin::lastRestore();
+    if ($last !== null && $last['id'] !== ($_SESSION['backups_restore_seen'] ?? null)): ?>
+    <div class="flash flash-<?= $last['code'] === 0 ? 'ok' : 'err' ?>" role="status" data-backups-last-restore>
+        <p><?= esc(I18n::format($last['code'] === 0 ? 'admin.backups.restored' : 'admin.backups.restore_failed', ['path' => $last['path'], 'reason' => (string)end($last['lines'])]))
+            . ' (' . esc(I18n::dateTime(gmdate('Y-m-d H:i:s', $last['time']))) . ')' ?></p>
+        <?php if ($last['lines'] !== []): ?><details><summary><?= $t('restore_report') ?></summary><pre><?= esc(implode("\n", $last['lines'])) ?></pre></details><?php endif; ?>
+    </div>
+    <?php endif;
+    $leftovers = $open ? BackupAdmin::leftovers() : [];
+    if ($leftovers === []) return; ?>
+    <div class="card" data-backups="leftovers">
+        <h3><?= $t('leftovers') ?></h3>
+        <p class="muted"><?= $t('leftovers_hint') ?></p>
+        <ul><?php foreach ($leftovers as $leftover): ?><li><code><?= esc($leftover) ?></code></li><?php endforeach; ?></ul>
+        <form method="post" action="admin.php?p=backups&amp;action=leftovers"><?= $csrf ?><?= integrationsPasswordField() ?>
+            <button class="btn btn-danger" type="submit"><?= $t('leftovers_run') ?></button></form>
+    </div>
+    <?php
+}
+
 function pageBackups(): void {
     $t = static fn(string $key): string => esc(I18n::t('admin.backups.' . $key));
     echo '<h1>' . esc(I18n::t('admin.title.backups')) . '</h1>';
@@ -50,7 +82,7 @@ function pageBackups(): void {
         <?php foreach ($recovery as $failure): ?><p><code><?= esc($failure['reason']) ?></code></p><?php endforeach; ?></div>
     <?php else: ?>
     <p class="muted"><?= $t('intro') ?></p>
-    <?php endif; if ($recovery === []): ?>
+    <?php endif; backupsAfterRestore($recovery === [], $csrf, $t); if ($recovery === []): ?>
     <div class="card" data-backups="create">
         <h3><?= $t('create') ?></h3>
         <?php if ($refusal !== null): ?><div class="flash flash-err" role="alert" data-backups-unavailable><?= esc($refusal) ?></div>
@@ -70,7 +102,7 @@ function pageBackups(): void {
             <td><label for="backup-<?= $i ?>"><?= esc(I18n::dateTime(gmdate('Y-m-d H:i:s', $point['time']))) ?></label></td><td><?= esc(adminCodeLabel('admin.backups.label_', $point['label'])) ?></td>
             <td><?= esc(backupsSize($point['size'])) ?></td><td><?= $point['files'] !== '' ? esc(backupsSize($point['files_size'])) : '—' ?></td></tr>
         <?php endforeach; ?></table></div>
-        <?= integrationsPasswordField() ?><?php if ($recovery === []): ?><button class="btn" type="submit"><?= $t('download') ?></button><?php endif; ?>
+        <?= integrationsPasswordField() ?><?php if ($recovery === []): ?><?= backupsMfaField() ?><button class="btn" type="submit"><?= $t('download') ?></button><?php endif; ?>
         <fieldset class="card" data-backups="restore"><legend><?= $t('restore') ?></legend>
             <p class="muted"><?= $t('restore_hint') ?></p>
             <label><input type="checkbox" name="files" value="1" checked> <?= $t('restore_files') ?></label><br>
@@ -109,6 +141,10 @@ function handleBackupsDownload(): void {
     $path = BackupAdmin::downloadable(is_string($_POST['path'] ?? null) ? $_POST['path'] : '');
     if ($path === null) backupsDone(I18n::t('admin.backups.unknown'));
     if (!Security::rateLimit('admin_backup_download', 10, 3600)) backupsDone(I18n::t('admin.backups.limited'));
+    // R71 (review round 30, low 15): the bundle holds config.php and every admin's TOTP secret: the second factor too.
+    if (!empty($_SESSION['admin_identity_id']) && !AdminIdentity::confirmMfa((int)$_SESSION['admin_identity_id'], (string)($_POST['current_mfa'] ?? ''))) {
+        backupsDone(I18n::t('admin.backups.download_mfa_invalid'));
+    }
     try {
         BackupAdmin::sendBundle($path, Security::adminUser());
     } catch (Throwable $e) {
@@ -133,6 +169,20 @@ function handleBackupsRestore(): void {
     }
     setFlash($result['code'] === 0 ? 'ok' : 'err', I18n::format($result['code'] === 0 ? 'admin.backups.restored' : 'admin.backups.restore_failed',
         ['path' => $path, 'reason' => (string)end($result['lines'])]), $result['lines']);
+    $_SESSION['backups_restore_seen'] = $result['id']; // this session shows it as its message; a new sign-in on the page
+    backupsDone();
+}
+
+function handleBackupsLeftovers(): void {
+    if (!integrationsEveryStore()) backupsDone(I18n::t('admin.backups.every_store'));
+    if (!integrationsReauthenticated()) backupsDone();
+    try {
+        $removed = BackupAdmin::removeLeftovers(Security::adminUser());
+        setFlash('ok', I18n::format('admin.backups.leftovers_removed', ['count' => (string)$removed]));
+    } catch (Throwable $e) {
+        Logger::exception('backup.admin_leftovers_failed', $e);
+        backupsDone(I18n::format('admin.backups.failed', ['reason' => $e->getMessage()]));
+    }
     backupsDone();
 }
 

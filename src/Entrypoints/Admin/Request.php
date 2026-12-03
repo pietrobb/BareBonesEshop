@@ -87,7 +87,7 @@ function handlePost(string $page, string $action): void {
         'integrations:save' => handleIntegrationsSave(), 'integrations:packeta_refresh' => handleIntegrationsPacketaRefresh(),
         'integrations:staging' => handleIntegrationsStaging(), 'integrations:test_alert' => handleIntegrationsTestAlert(),
         'backups:create' => handleBackupsCreate(), 'backups:download' => handleBackupsDownload(),
-        'backups:restore' => handleBackupsRestore(), 'backups:upload' => handleBackupsUpload(),
+        'backups:restore' => handleBackupsRestore(), 'backups:upload' => handleBackupsUpload(), 'backups:leftovers' => handleBackupsLeftovers(),
         'stores:save' => handleStoreSettingsSave(), 'stores:domains' => handleStoreSettingsSave(true),
         'stores:add' => handleStoreAdd(),
         'stores:remove' => handleStoreRemove(),

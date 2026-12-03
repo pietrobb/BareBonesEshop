@@ -45,12 +45,15 @@ final class AdminRecoveryLogin
             if ((int)$account['mfa_required'] === 1) {
                 $record['totp_secret_encrypted'] = (string)($account['totp_secret_encrypted'] ?? '');
                 if ($record['totp_secret_encrypted'] === '') throw new RuntimeException('The signed-in admin account requires MFA but has none enrolled');
+                // R71 (review round 30, low 15): the code used at the last sign-in is spent here too (was: -1, so the code of
+                // the sign-in just before the restore signed in again with the record).
+                if ($account['totp_last_counter'] !== null) $record['totp_counter'] = (int)$account['totp_last_counter'];
             }
         } else {
             $record['password_hash'] = self::legacyHash($record['username']);
         }
         if ($record['password_hash'] === '') throw new RuntimeException('The signed-in admin has no password to sign in with while the restore runs');
-        self::write(self::path($root, $appCfg), $record);
+        self::writeJson(self::path($root, $appCfg), $record);
         $_SESSION['admin_recovery'] = $record['nonce'];
     }
 
@@ -71,8 +74,13 @@ final class AdminRecoveryLogin
         return $record !== null && is_string($nonce) && hash_equals($record['nonce'], $nonce) ? self::identity($record) : null;
     }
 
+    /** TOTP codes checked before the record's sign-in locks (as AdminIdentity::claimMfaAttempt()). */
+    public const MFA_ATTEMPTS = 5;
+
     /**
      * Signs in with the record: its username and password, and with MFA a TOTP code newer than the last one used.
+     * R72 (review round 30, low 11): the codes are counted in the record, as the database sign-in counts them: from the
+     * fifth wrong one on, each locks it for 1, 2, 4 … 60 minutes (was: unlimited, ~9 600 guesses a day with the password).
      * @return array{account_id: int, username: string, role: string, store_permissions: array, nonce: string}|null
      */
     public static function signIn(string $root, string $username, string $password, string $mfaCode, ?array $appCfg = null): ?array
@@ -81,13 +89,33 @@ final class AdminRecoveryLogin
         if ($record === null) return null;
         $valid = password_verify($password, $record['password_hash']);
         if (!$valid || !hash_equals(strtolower((string)$record['username']), strtolower(trim($username)))) return null;
-        if ((string)$record['totp_secret_encrypted'] !== '') {
-            $counter = AdminIdentity::totpCounter((string)$record['totp_secret_encrypted'], $mfaCode);
-            if ($counter === null || $counter <= (int)$record['totp_counter']) return null;
-            $record['totp_counter'] = $counter;
-            self::write(self::path($root, $appCfg), $record);
+        if ((string)$record['totp_secret_encrypted'] === '') return self::identity($record);
+        $path = self::path($root, $appCfg);
+        $lock = @fopen($path . '.lock', 'c');
+        if ($lock === false || is_link($path . '.lock') || !flock($lock, LOCK_EX)) {
+            if ($lock !== false) fclose($lock);
+            return null;
         }
-        return self::identity($record);
+        try {
+            $record = self::record($root, $appCfg); // read again under the lock: concurrent guesses each count
+            if ($record === null || (int)($record['mfa_locked_until'] ?? 0) > time()) return null;
+            $counter = AdminIdentity::totpCounter((string)$record['totp_secret_encrypted'], $mfaCode);
+            if ($counter === null || $counter <= (int)$record['totp_counter']) {
+                $failures = (int)($record['mfa_failures'] ?? 0) + 1;
+                $record['mfa_failures'] = $failures;
+                if ($failures >= self::MFA_ATTEMPTS) $record['mfa_locked_until'] = time() + min(3600, 60 * (2 ** min(6, $failures - self::MFA_ATTEMPTS)));
+                self::writeJson($path, $record);
+                return null;
+            }
+            $record['totp_counter'] = $counter;
+            $record['mfa_failures'] = 0;
+            $record['mfa_locked_until'] = 0;
+            self::writeJson($path, $record);
+            return self::identity($record);
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
     }
 
     /** Whether this admin request signed in with the record (adminAuth() in the window MaintenanceMode::gate() let through). */
@@ -108,8 +136,24 @@ final class AdminRecoveryLogin
     public static function clear(string $root, ?array $appCfg = null): void
     {
         $path = self::path($root, $appCfg);
-        if (is_file($path) && !is_link($path)) @unlink($path);
+        foreach ([$path, $path . '.lock'] as $file) {
+            if (is_file($file) && !is_link($file)) @unlink($file);
+        }
     }
+
+    /**
+     * R71 (review round 30, low 15): the record (password hash, encrypted TOTP secret) of an admin restore killed before its
+     * window opened stayed on disk for good. Removed once no window is open and it is older than any restore's start.
+     */
+    public static function sweep(string $root, ?array $appCfg = null): void
+    {
+        $path = self::path($root, $appCfg);
+        clearstatcache(true, $path);
+        if (is_file($path) && (int)@filemtime($path) < time() - self::SWEEP_AFTER && !MaintenanceMode::active($root)) self::clear($root, $appCfg);
+    }
+
+    /** Seconds between arm() and the restore's window opening, at most (sweep()). */
+    public const SWEEP_AFTER = 600;
 
     /** @return array<string, mixed>|null */
     private static function record(string $root, ?array $appCfg): ?array
@@ -138,12 +182,13 @@ final class AdminRecoveryLogin
         return $username === (string)($cfg['admin_user'] ?? 'admin') ? (string)($cfg['admin_password'] ?? '') : '';
     }
 
-    private static function write(string $path, array $record): void
+    /** A 0600 JSON file in the private restore-recovery directory, replaced at once, never written through a link. */
+    public static function writeJson(string $path, array $record): void
     {
         $dir = dirname($path);
         if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) throw new RuntimeException("Cannot create {$dir}");
-        if (is_link($dir) || is_link($path)) throw new RuntimeException("Refusing to write the admin restore sign-in through a link: {$path}");
-        $temp = $dir . DIRECTORY_SEPARATOR . '.' . self::FILE . '.' . bin2hex(random_bytes(6));
+        if (is_link($dir) || is_link($path)) throw new RuntimeException("Refusing to write through a link: {$path}");
+        $temp = $dir . DIRECTORY_SEPARATOR . '.' . basename($path) . '.' . bin2hex(random_bytes(6));
         $mask = umask(0077);
         try {
             $written = @file_put_contents($temp, json_encode($record, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), LOCK_EX) !== false;
@@ -152,7 +197,7 @@ final class AdminRecoveryLogin
         }
         if (!$written || !@chmod($temp, 0600) || !@rename($temp, $path)) {
             @unlink($temp);
-            throw new RuntimeException("Cannot write the admin restore sign-in {$path}");
+            throw new RuntimeException("Cannot write {$path}");
         }
     }
 }

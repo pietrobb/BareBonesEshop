@@ -581,6 +581,13 @@ final class MaintenanceMode
         self::release($path);
         @unlink($path);
         self::unclaim($root);
+        // R71 (review round 30, low 15): an admin restore's sign-in record serves only a failed window; lifted, it goes too.
+        try {
+            AdminRecoveryLogin::clear($root);
+        } catch (Throwable $e) {
+            // the window is lifted either way; sweep() on Admin → Backups removes the record later
+            Logger::exception('maintenance.recovery_sign_in_not_removed', $e);
+        }
     }
 
     /** @var list<array{reason: string, restore_scope?: string}> the failures of the window this admin request may recover (gate()) */
