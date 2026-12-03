@@ -209,8 +209,8 @@ $architectureBudgets = [
     // R69 (review round 28, low): Admin → Backups, make and download a backup without a command line (BackupAdmin).
     /* R70 (M1): restore a listed backup and upload one in the admin (+57 lines, +3 functions); R70 lows: sizes in B and GB (+4); R70 (capability review run 770): a restore's failed window — its reason, the restore only (+8, +1 coupling) */ 'src/Entrypoints/Admin/Backups.php' => ['lines' => 156, 'functions' => 8, 'max_function_lines' => 55, 'coupling' => 6],
     /* +6 lines, +1 function R70 (review round 29, low): the Packeta refresh flash names the carriers in the admin's language (integrationsPacketaResult()) */
-    /* +6 lines, +1 coupling R70 (capability review run 772): the restore's password check of an admin signed in with AdminRecoveryLogin */ 'src/Entrypoints/Admin/Integrations.php' => ['lines' => 238, 'functions' => 10, 'max_function_lines' => 116, 'coupling' => 15],
-    'src/Entrypoints/Admin/MailDelivery.php' => ['lines' => 138, 'functions' => 3, 'max_function_lines' => 69, 'coupling' => 6],
+    /* +6 lines, +1 coupling R70 (capability review run 772): the restore's password check of an admin signed in with AdminRecoveryLogin */ /* R72: its password and every-store checks moved to Shared.php (-25 lines, -3 functions, -4 coupling) */ 'src/Entrypoints/Admin/Integrations.php' => ['lines' => 214, 'functions' => 7, 'max_function_lines' => 116, 'coupling' => 11],
+    /* R72 (review round 31, medium 2): every store and the current password (+19 lines, mailDeliveryRefused) */ 'src/Entrypoints/Admin/MailDelivery.php' => ['lines' => 157, 'functions' => 4, 'max_function_lines' => 74, 'coupling' => 6],
     // Data files: route => page modules, side menu and page permissions.
     'src/Entrypoints/Admin/Modules.php' => ['lines' => 65, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 0],
     'src/Entrypoints/Admin/Navigation.php' => ['lines' => 45, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 0],
@@ -281,11 +281,11 @@ $architectureBudgets = [
     'src/Entrypoints/Admin/Complaints.php' => ['lines' => 70, 'functions' => 2, 'max_function_lines' => 55, 'coupling' => 4],
     // +1 line R58: shipping:file_method_save.
     // +1 line R65: warehouse:stock_transfer.
-    /* +2 lines R66: integrations actions; +1 R69: backups actions; +1 R70: restore and upload */ 'src/Entrypoints/Admin/Request.php' => ['lines' => 96, 'functions' => 1, 'max_function_lines' => 9, 'coupling' => 2],
+    /* +2 lines R66: integrations actions; +1 R69: backups actions; +1 R70: restore and upload */ /* R72 (review round 31, medium 3): adminCatalogWriteAllowed() before any handler (+17 lines, +3 coupling) */ 'src/Entrypoints/Admin/Request.php' => ['lines' => 113, 'functions' => 2, 'max_function_lines' => 10, 'coupling' => 5],
     // +1 function, +1 coupling: adminCodeLabel shows stored codes (product/page status, attribute type) in the admin language (A15.5).
     // +lines: windowed pagination (first, last and a window around the current page) instead of one link per page.
     // +5 lines R21: a flash message lists its details (the rows an import or feed sync refused, and why).
-    'src/Entrypoints/Admin/Shared.php' => ['lines' => 64, 'functions' => 5, 'max_function_lines' => 17, 'coupling' => 2],
+    /* R72: the every-store and password checks of Integrations, used by E-mail delivery, Stores and Packeta too (+29, +3 functions, +4 coupling) */ 'src/Entrypoints/Admin/Shared.php' => ['lines' => 93, 'functions' => 8, 'max_function_lines' => 17, 'coupling' => 6],
     // R10 UX10: the admin layout script (delegated handlers, moved from Admin.php) + wide tables scroll in their own keyboard-reachable box on a phone.
     'src/Entrypoints/Admin/LayoutScript.php' => ['lines' => 70, 'functions' => 1, 'max_function_lines' => 63, 'coupling' => 1],
     // +1 coupling R8: Logger::phpLog masks e-mail addresses and secrets before the PHP error log.
@@ -294,7 +294,7 @@ $architectureBudgets = [
     // +6 lines, +6 max_function_lines, +1 coupling (DateTimeZone) R18 UX: the store time zone select.
     // +9 lines, +1 function R48: adminStoreIdentityIssue words the seller-identity badge in the admin's language.
     // +6 lines, +4 max_function_lines R58 (review round 23, medium S3): the storefront languages field, a failed save keeps the ticked ones.
-    /* R37: the store form offers cross_border_pricing (Cart::keepsNetAbroad() default, +1 coupling); R54: the owner edits the store's domains (+7, +5 in the page function); R55: domains and URL prefix in a form of their own (+7, +6); R59: the store's country field (hreflang de-AT), a function of its own (+12, +1) */ 'src/Entrypoints/Admin/StoreSettings.php' => ['lines' => 136, 'functions' => 5, 'max_function_lines' => 82, 'coupling' => 7],
+    /* R37: the store form offers cross_border_pricing (Cart::keepsNetAbroad() default, +1 coupling); R54: the owner edits the store's domains (+7, +5 in the page function); R55: domains and URL prefix in a form of their own (+7, +6); R59: the store's country field (hreflang de-AT), a function of its own (+12, +1) */ /* R72 (review round 31, medium 2): the bank account with the current password (adminStoreBankChanged, +14) */ 'src/Entrypoints/Admin/StoreSettings.php' => ['lines' => 150, 'functions' => 6, 'max_function_lines' => 83, 'coupling' => 7],
     // R10 UX5: owner-only store add/remove and legal-text editor, saved to the private data directory when the code is read-only.
     // +2 lines, +1 max_function_lines R11: legal texts are listed and saved per store.
     // +4 lines R18 UX: legal-text buttons named like the storefront footer links, not by page id.
@@ -322,7 +322,7 @@ $architectureBudgets = [
     // Packeta settings card (Admin → Shipping, PacketaSettings) and "Validate with Packeta" (packetAttributesValid dry run).
     // +47 lines, +1 function, +2 max_function_lines, +3 coupling: home delivery (packeta_home) — the carrier per destination
     // country, chosen from the synced Packeta carrier list (renderPacketaHomeCarriers), and validation of home-delivery parcels.
-    'src/Entrypoints/Admin/PacketaAdmin.php' => ['lines' => 186, 'functions' => 8, 'max_function_lines' => 55, 'coupling' => 12],
+    /* R71 (review round 30, medium 8): the API key, password and sender as on Integrations (+10) */ 'src/Entrypoints/Admin/PacketaAdmin.php' => ['lines' => 196, 'functions' => 8, 'max_function_lines' => 56, 'coupling' => 12],
     // A15.3: store switcher and per-request store activation, limited to the admin's granted stores (AdminStoreScope).
     'src/Entrypoints/Admin/StoreScope.php' => ['lines' => 70, 'functions' => 4, 'max_function_lines' => 23, 'coupling' => 5],
     'src/Entrypoints/Admin/Suppliers.php' => ['lines' => 175, 'functions' => 8, 'max_function_lines' => 75, 'coupling' => 5],

@@ -5,32 +5,8 @@
  * of its pick-up points) and the staging copy. Stored by OperationsSettings; run by OperationsTasks and the worker.
  */
 
-/**
- * R68 (review round 27, low L5): the page holds settings of the whole installation (alert addresses, Telegram, the
- * Packeta key, a copy of every store's customers): mail.manage in every store, not only in the store being viewed.
- */
-function integrationsEveryStore(): bool {
-    return AdminStoreScope::canEveryStore('mail.manage', Bootstrap::stores(), $_SESSION);
-}
-
-/** R68 (review round 27, low L5): a secret or a staging copy changes only with the admin's current password (throttled). */
-function integrationsReauthenticated(): bool {
-    // R70 (capability review run 772): signed in with an admin restore's record (the database may be gone): its password.
-    if (AdminRecoveryLogin::signedIn()) {
-        if (AdminRecoveryLogin::confirm((string)($_POST['current_password'] ?? ''))) return true;
-        setFlash('err', I18n::t('admin.users.current_password_invalid'));
-        return false;
-    }
-    if (empty($_SESSION['admin_identity_id'])) return true; // the config admin of a legacy install has no account password
-    $result = AdminIdentity::reauthenticate((int)$_SESSION['admin_identity_id'], (string)($_POST['current_password'] ?? ''), (string)($_SESSION['admin_session_id'] ?? ''));
-    if ($result !== 'ok') setFlash('err', I18n::t($result === 'locked' ? 'admin.users.reauth_locked' : 'admin.users.current_password_invalid'));
-    return $result === 'ok';
-}
-
-function integrationsPasswordField(): string {
-    if (empty($_SESSION['admin_identity_id']) && !AdminRecoveryLogin::signedIn()) return '';
-    return '<div class="form-row"><label>' . esc(I18n::t('admin.users.current_password')) . ' <input type="password" name="current_password" required autocomplete="current-password"></label></div>';
-}
+// integrationsEveryStore(), integrationsReauthenticated() and integrationsPasswordField(): Shared.php (R72: E-mail
+// delivery, the store's bank account and the Packeta account use them too).
 
 function pageIntegrations(): void {
     if (!integrationsEveryStore()) {

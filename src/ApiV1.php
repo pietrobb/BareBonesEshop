@@ -30,6 +30,7 @@ class ApiV1 {
         }
         if ($method === 'POST' && $path === '/products') {
             ApiAuth::requireScope($client, 'products:write');
+            self::requireCatalogHome($store);
             return self::withEtag(self::createProduct($body, $key, $client, $path));
         }
         if ($method === 'GET' && preg_match('#^/products/(\d+)$#', $path, $m)) {
@@ -39,6 +40,7 @@ class ApiV1 {
         }
         if ($method === 'PATCH' && preg_match('#^/products/(\d+)$#', $path, $m)) {
             ApiAuth::requireScope($client, 'products:write');
+            self::requireCatalogHome($store);
             return self::withEtag(self::patchProduct((int)$m[1], $body, $key, $client, $path, self::header($headers, 'if-match')));
         }
         if ($method === 'GET' && $path === '/orders') {
@@ -97,9 +99,21 @@ class ApiV1 {
         }
         if ($method === 'POST' && $path === '/inventory/adjustments') {
             ApiAuth::requireScope($client, 'inventory:write');
+            self::requireCatalogHome($store);
             return self::adjustInventory($body, $key, $client, $path);
         }
         return self::notFound('Unknown API v1 route');
+    }
+
+    /**
+     * R72 (review round 31, medium 3): products and stock are written only by a key of the store the catalog belongs to
+     * (Warehouse::catalogStoreId(): the store whose id is the catalog scope). Was: a key of "cz", which sells the default
+     * store's catalog, repriced and restocked the default store's products. 403 otherwise.
+     */
+    private static function requireCatalogHome(StoreContext $store): void {
+        if (Warehouse::catalogStoreId($store->catalogId()) !== $store->id()) {
+            throw new DomainException('Catalog ' . $store->catalogId() . ' belongs to another store: use that store\'s API key');
+        }
     }
 
     /**
