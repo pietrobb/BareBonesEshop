@@ -61,8 +61,8 @@ class Security {
     // and every inline <script nonce="..."> in the templates.
     // ============================================================
     private static ?string $cspNonce = null;
-    /** Query parameters that carry a bearer token. */
-    private const BEARER_QUERY_KEYS = ['token' => true, 'confirmation_token' => true, 'cart_recover' => true, 'cart_unsubscribe' => true];
+    /** Query parameters that carry a bearer token. R72 (review round 31, low 11): and `t`, the refund-account link's. */
+    private const BEARER_QUERY_KEYS = ['token' => true, 'confirmation_token' => true, 'cart_recover' => true, 'cart_unsubscribe' => true, 't' => true];
 
     public static function cspNonce(): string {
         if (self::$cspNonce === null) {

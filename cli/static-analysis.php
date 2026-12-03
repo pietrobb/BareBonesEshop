@@ -308,7 +308,7 @@ $architectureBudgets = [
     // +2 lines, +1 coupling (ShippingService) R19 low: the carrier field starts with the carrier the customer chose.
     // +16 lines R20: a withdrawn line shipped in part (1 of 3) has its own state and text.
     // +2 lines R65 (review round 25, M2): a shipment change MySQL picked as a deadlock victim runs again (Db::retryDeadlocks()).
-    /* R66: withdrawal refund to an IBAN */ 'src/Entrypoints/Admin/Shipments.php' => ['lines' => 321, 'functions' => 11, 'max_function_lines' => 107, 'coupling' => 15],
+    /* R66: withdrawal refund to an IBAN */ /* R71 (review round 30, medium 3): a statement IBAN not confirmed yet shows masked and marked (+5) */ 'src/Entrypoints/Admin/Shipments.php' => ['lines' => 326, 'functions' => 11, 'max_function_lines' => 107, 'coupling' => 15],
     // R11 H9: carrier label per parcel (create, COD amount from the order, carriers whose API is not connected) and the
     // cash on delivery of every parcel, shown also when no carrier API is connected.
     // +14 lines, +1 function R15: only the carrier the customer chose is offered (adminOrderLabelCarriers).
@@ -371,8 +371,8 @@ $architectureBudgets = [
     'src/Entrypoints/Storefront/GuestPages.php' => ['lines' => 138, 'functions' => 7, 'max_function_lines' => 32, 'coupling' => 10],
     'src/Entrypoints/Storefront/ProductStatusPages.php' => ['lines' => 20, 'functions' => 1, 'max_function_lines' => 18, 'coupling' => 3],
     // R8 withdrawal function: identify → review → confirm; the rules live in Withdrawal.
-    /* R66: the refund IBAN of an offline-paid order; R68 (M7b): a missing required IBAN, the hint (+3); R70 (M3): a domestic account shown as its IBAN to confirm (+5, +1 coupling); R70 (low): units per line (+4) */ 'src/Entrypoints/Storefront/WithdrawalPages.php' => ['lines' => 83, 'functions' => 1, 'max_function_lines' => 81, 'coupling' => 6],
-    /* R68 (M7b + L6): the e-mailed link to give or confirm the refund's IBAN; R69: the IBAN on file retyped in full (+1); R70 (M3): a domestic account shown as its IBAN to confirm (+5) */ 'src/Entrypoints/Storefront/RefundAccountPages.php' => ['lines' => 51, 'functions' => 1, 'max_function_lines' => 43, 'coupling' => 4],
+    /* R66: the refund IBAN of an offline-paid order; R68 (M7b): a missing required IBAN, the hint (+3); R70 (M3): a domestic account shown as its IBAN to confirm (+5, +1 coupling); R70 (low): units per line (+4) */ /* R71 (review round 30, medium 4 / R72 low 11): the form keeps the chosen lines and units after an error (+5) */ 'src/Entrypoints/Storefront/WithdrawalPages.php' => ['lines' => 88, 'functions' => 1, 'max_function_lines' => 86, 'coupling' => 6],
+    /* R68 (M7b + L6): the e-mailed link to give or confirm the refund's IBAN; R69: the IBAN on file retyped in full (+1); R70 (M3): a domestic account shown as its IBAN to confirm (+5) */ /* R71 (review round 30, medium 3): the same link for a withdrawal statement before dispatch (+7, +1 coupling Withdrawal) */ 'src/Entrypoints/Storefront/RefundAccountPages.php' => ['lines' => 58, 'functions' => 1, 'max_function_lines' => 50, 'coupling' => 5],
     // R8 complaint form: identify → line, defect, remedy; the rules live in Complaints (order lookup shared with Withdrawal).
     'src/Entrypoints/Storefront/ComplaintPages.php' => ['lines' => 66, 'functions' => 1, 'max_function_lines' => 64, 'coupling' => 8],
 ];

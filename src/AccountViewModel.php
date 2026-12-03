@@ -4,6 +4,8 @@ final class AccountViewModel
 {
     /** Pages account.php renders; any other ?p= is a 404. */
     public const PAGES = ['login', 'register', 'forgot', 'reset', 'dashboard', 'orders', 'order', 'returns', 'downloads', 'addresses', 'profile', 'privacy', 'change-password'];
+    /** Rma::create() error codes the returns page names after its generic error (?msg=). */
+    private const RETURN_ERROR_CODES = ['invalid_order', 'order_not_returnable', 'not_owner', 'reason_required', 'no_items'];
 
     public static function build(
         string $page,
@@ -317,7 +319,8 @@ final class AccountViewModel
                 'id' => (int)$order['id'], 'number' => (string)$order['order_number'],
                 'date' => I18n::dateTime((string)$order['created_at'], false),
                 // R65 (review round 25, medium 8): paid back by hand, the return asks where to send the money.
-                'asks_iban' => ManualRefundPayout::paidBackByHand(Orders::byId((int)$order['id']) ?? ['payment_id' => '-']),
+                // R71 (review round 30, medium 11): not for an unpaid purchase on invoice (nothing is paid out).
+                'asks_iban' => ManualRefundPayout::paysOutMoney(Orders::byId((int)$order['id']) ?? ['payment_id' => '-']),
                 'items' => array_map(static fn(array $item): array => [
                     'id' => (int)$item['id'], 'name' => (string)$item['name'], 'maximum' => (int)$item['returnable_quantity'],
                 ], $items),
@@ -335,7 +338,9 @@ final class AccountViewModel
                     'iban_invalid' => I18n::t('account.return_iban_invalid'),
                     // R70 (review round 29, medium 3): the IBAN of the domestic account number typed, for the customer to check.
                     'iban_converted' => (string)($_SESSION['account_iban_check'] ?? I18n::t('account.return_iban_invalid')),
-                    default => I18n::t('account.return_error') . ': ' . $message,
+                    // R72 (review round 31, low 11): only Rma::create()'s own codes; any other msg= is a plain error (was:
+                    // its text printed as the shop's message, ready for a phishing link).
+                    default => I18n::t('account.return_error') . (in_array($message, self::RETURN_ERROR_CODES, true) ? ': ' . $message : ''),
                 },
             ],
         ];

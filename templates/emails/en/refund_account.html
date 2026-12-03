@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="en"><body style="font-family:Arial,sans-serif;color:#111">
-<!-- R68 the link to give or confirm the IBAN of a return's refund (an order paid back by hand). -->
+<!-- R68 the link to give or confirm the IBAN of a return's refund (an order paid back by hand); R71: or of a withdrawal statement whose goods were not delivered (no rma_number). -->
 <h2>Account for your refund</h2>
 <p>Hello {{customer_name}},</p>
-<p>we opened the return <strong>{{rma_number}}</strong> for order <strong>{{order_number}}</strong>. We will refund you by bank transfer.</p>
+{{#if rma_number}}<p>we opened the return <strong>{{rma_number}}</strong> for order <strong>{{order_number}}</strong>. We will refund you by bank transfer.</p>{{else}}<p>we received your withdrawal from order <strong>{{order_number}}</strong>. We will refund you by bank transfer.</p>{{/if}}
 {{#if has_iban}}<p>On the withdrawal form you gave the account <strong>{{iban_masked}}</strong>. To protect you from misuse, please confirm it before we pay out (or enter another one):</p>{{else}}<p>We do not know the account to send your money to yet. Please enter it:</p>{{/if}}
 <p><a href="{{iban_url}}">Enter or confirm the account</a></p>
 <p>If you did not ask for a refund, ignore this e-mail and let us know.</p>

@@ -19,7 +19,7 @@
       <dt>{{email_label}}</dt><dd>{{values.email}}</dd>
     </dl>
     <fieldset><legend>{{items_label}}</legend>
-      {{#each items}}<p class="withdrawal-item"><label><input type="checkbox" name="items[]" value="{{id}}" checked> {{name}}</label> <input type="number" name="qty[{{id}}]" value="{{quantity}}" min="1" max="{{quantity}}" class="qty-input" aria-label="{{../qty_label}}: {{name}}"> / {{quantity}}</p>{{/each}}
+      {{#each items}}<p class="withdrawal-item"><label><input type="checkbox" name="items[]" value="{{id}}"{{#if checked}} checked{{/if}}> {{name}}</label> <input type="number" name="qty[{{id}}]" value="{{chosen}}" min="1" max="{{quantity}}" class="qty-input" aria-label="{{../qty_label}}: {{name}}"> / {{quantity}}</p>{{/each}}
     </fieldset>
     {{#if asks_iban}}<label for="withdrawal-iban">{{iban_label}}</label>
     <input id="withdrawal-iban" name="refund_iban" value="{{values.refund_iban}}" maxlength="42" autocomplete="off" spellcheck="false" aria-describedby="withdrawal-iban-hint">

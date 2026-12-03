@@ -49,9 +49,14 @@ function renderOrderWithdrawals(array $order, array $withdrawals): void {
                     <?php endforeach; ?>
                 </ul></td>
                 <td><?= esc((string)($withdrawal['reason'] ?? '')) ?: '—' ?>
-                    <?php /* R66: the refund's IBAN until a return takes it over, whole only for whoever may refund it. */
-                    if (BankTransferInstructions::validIban((string)($withdrawal['refund_iban'] ?? ''))): ?>
-                    <br><span class="muted"><?= esc(I18n::t('account.refund_iban')) ?>:</span> <code data-withdrawal-iban><?= esc(Security::adminCan('orders.refund') ? ManualRefundPayout::formatIban((string)$withdrawal['refund_iban']) : ManualRefundPayout::maskIban((string)$withdrawal['refund_iban'])) ?></code>
+                    <?php /* R66: the refund's IBAN until a return takes it over, whole only for whoever may refund it.
+                       R71 (review round 30, medium 3): and only once the customer confirmed it through the e-mailed link —
+                       anyone knowing the order number and e-mail can type one on the public form; until then masked and
+                       marked unconfirmed (was: shown whole as the account to refund to). */
+                    if (BankTransferInstructions::validIban((string)($withdrawal['refund_iban'] ?? ''))):
+                        $ibanConfirmed = ManualRefundPayout::statementIbanConfirmed($withdrawal); ?>
+                    <br><span class="muted"><?= esc(I18n::t('account.refund_iban')) ?>:</span> <code data-withdrawal-iban><?= esc($ibanConfirmed && Security::adminCan('orders.refund') ? ManualRefundPayout::formatIban((string)$withdrawal['refund_iban']) : ManualRefundPayout::maskIban((string)$withdrawal['refund_iban'])) ?></code>
+                    <?php if (!$ibanConfirmed): ?><br><span class="muted" data-withdrawal-iban-unconfirmed style="color:#c62828"><?= esc(I18n::t('admin.withdrawal.iban_unconfirmed')) ?></span><?php endif; ?>
                     <?php endif; ?></td>
                 <td class="muted"><?= ($withdrawal['confirmation_status'] ?? '') !== '' ? esc(adminCodeLabel('admin.email.status.', (string)$withdrawal['confirmation_status'])) : '—' ?></td>
             </tr>

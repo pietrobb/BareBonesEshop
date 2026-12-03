@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="hu"><body style="font-family:Arial,sans-serif;color:#111">
-<!-- R68 the link to give or confirm the IBAN of a return's refund (an order paid back by hand). -->
+<!-- R68 the link to give or confirm the IBAN of a return's refund (an order paid back by hand); R71: or of a withdrawal statement whose goods were not delivered (no rma_number). -->
 <h2>Számla a visszatérítéshez</h2>
 <p>Kedves {{customer_name}}!</p>
-<p>A(z) <strong>{{order_number}}</strong> rendeléshez megnyitottuk a(z) <strong>{{rma_number}}</strong> visszaküldést. Az összeget banki átutalással térítjük vissza.</p>
+{{#if rma_number}}<p>A(z) <strong>{{order_number}}</strong> rendeléshez megnyitottuk a(z) <strong>{{rma_number}}</strong> visszaküldést. Az összeget banki átutalással térítjük vissza.</p>{{else}}<p>Megkaptuk a(z) <strong>{{order_number}}</strong> rendeléstől való elállását. Az összeget banki átutalással térítjük vissza.</p>{{/if}}
 {{#if has_iban}}<p>Az elállási űrlapon a(z) <strong>{{iban_masked}}</strong> számlát adta meg. A visszaélések elleni védelem érdekében kérjük, a kifizetés előtt erősítse meg (vagy adjon meg másikat):</p>{{else}}<p>Még nem ismerjük a számlát, amelyre a pénzt küldhetjük. Kérjük, adja meg:</p>{{/if}}
 <p><a href="{{iban_url}}">Számla megadása vagy megerősítése</a></p>
 <p>Ha nem kért visszatérítést, hagyja figyelmen kívül ezt az e-mailt, és jelezze nekünk.</p>

@@ -1225,7 +1225,8 @@ class PaymentService {
     public static function adminPaymentShortfall(array $order, string $newStatus, int $amount): int {
         if ($newStatus !== 'paid' || $amount <= 0) return 0;
         if ((string)($order['status'] ?? '') === 'cancelled') return max(0, self::owedAfterCancel($order) - $amount);
-        return max(0, (int)$order['total'] - $amount);
+        // R71 (review round 30, medium 11): returns credited on the unpaid invoice lowered what it owes (InvoiceService::credit()).
+        return max(0, (int)$order['total'] - self::offLedgerCredits($order) - $amount);
     }
 
     /** R19: what an amount recorded as "paid" by hand exceeds the order total by (it passed without a word). */

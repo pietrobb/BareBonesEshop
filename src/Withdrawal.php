@@ -19,6 +19,9 @@ class Withdrawal {
 
     public const PERIOD_DAYS = 14;
 
+    /** R71 (review round 30, low 13): withdrawal statements one order takes in 24 hours (submit()). */
+    public const STATEMENTS_PER_DAY = 5;
+
     /** Orders a consumer can no longer withdraw from: nothing left to withdraw from. */
     private const CLOSED_STATUSES = ['cancelled', 'refunded', 'returned'];
 
@@ -257,8 +260,12 @@ class Withdrawal {
      * A company name in the delivery address alone (goods sent to a workplace) does not make the buyer a business.
      */
     public static function businessPurchase(array $order): bool {
+        // R71 (review round 30, medium 11): a purchase on invoice is one — it is offered only to an approved company account
+        // (was: such an order with the company fields left empty was withdrawn from, unpaid, and its payout awaited).
+        if (OrderWorkflow::isInvoicePurchase($order)) return true;
+        // R71 (review round 30, low 14): a company or VAT ID, not a company name alone (a consumer who typed one was refused).
         $billing = OrderAddress::billing($order);
-        foreach (OrderAddress::COMPANY_KEYS as $key) {
+        foreach (array_diff(OrderAddress::COMPANY_KEYS, ['company']) as $key) {
             if (trim((string)($billing[$key] ?? '')) !== '') return true;
         }
         return false;
@@ -273,7 +280,7 @@ class Withdrawal {
         // R68 (review round 27, medium M7b): whatever the payment's state now. Cash on delivery withdrawn from on its way is
         // still unpaid (the carrier collects it at the door) and owed back afterwards. Was: asked only while paid, so that
         // withdrawal gave no IBAN and its return never opened.
-        return ManualRefundPayout::paidBackByHand($order) && !in_array((string)($order['status'] ?? ''), self::CLOSED_STATUSES, true)
+        return ManualRefundPayout::paysOutMoney($order) && !in_array((string)($order['status'] ?? ''), self::CLOSED_STATUSES, true)
             && (string)($order['payment_status'] ?? '') !== 'refunded';
     }
 
@@ -353,13 +360,15 @@ class Withdrawal {
         foreach ((array)(json_decode((string)$statement['items'], true) ?: []) as $itemId => $qty) $items[(int)$itemId] = (int)$qty;
         $iban = (string)($statement['refund_iban'] ?? '');
         $iban = BankTransferInstructions::validIban($iban) ? $iban : '';
+        // R71 (review round 30, medium 3): an IBAN the customer confirmed through the statement's link stays confirmed.
+        $source = $iban !== '' && ManualRefundPayout::statementIbanConfirmed($statement) ? ManualRefundPayout::SOURCE_LINK : ManualRefundPayout::SOURCE_WITHDRAWAL_FORM;
         // R70 (review round 29, low): in the order's language (was: English whatever the order's).
         $locale = (string)($order['locale'] ?? '') ?: StoreContext::current()->defaultLocale();
         $reason = trim((string)$statement['reason']) !== '' ? (string)$statement['reason']
             : I18n::tIn('withdrawal.title', $locale) . ', ' . ShopTime::stamp((string)$statement['received_at'], $locale, (string)($order['store_id'] ?? '') ?: null);
         try {
             [$created, $rmaId, $error] = $items === [] ? [false, null, 'no_items']
-                : Rma::create((int)$order['id'], null, $reason, $items, $iban !== '' ? $iban : null, (int)($order['customer_id'] ?? 0) ?: null, ManualRefundPayout::SOURCE_WITHDRAWAL_FORM);
+                : Rma::create((int)$order['id'], null, $reason, $items, $iban !== '' ? $iban : null, (int)($order['customer_id'] ?? 0) ?: null, $source);
         } catch (Throwable $e) {
             // R70 (review round 29, low open from round 28): a failing Rma::create released no claim, so no later run
             // opened the statement's return. Released, the next run (the delivery job's retry) tries again.
@@ -392,17 +401,16 @@ class Withdrawal {
      */
     public static function refundAccountMail(array $order, int $rmaId): string {
         $rma = Rma::byId($rmaId);
-        if ($rma === null || ManualRefundPayout::ibanUsable($rma)) return 'skipped';
+        // R71 (review round 30, medium 11): nothing is paid out for an unpaid purchase on invoice, so no IBAN is asked for.
+        if ($rma === null || ManualRefundPayout::ibanUsable($rma) || !ManualRefundPayout::paysOutMoney($order)) return 'skipped';
         $previous = (string)($rma['iban_token'] ?? '');
         $token = ManualRefundPayout::issueIbanToken($rmaId);
         if ($token === '') return 'skipped';
-        $seller = InvoiceService::sellerIdentity($order);
-        $iban = (string)($rma['refund_iban'] ?? '');
         // R70 (review round 29, low): the new link replaces the old one only once its e-mail went out (was: the old one
         // stopped working even when the new one was never sent).
         $sent = false;
         try {
-            $result = self::sendRefundAccountMail($order, $rma, $token, $iban, $seller);
+            $result = self::sendRefundAccountMail($order, (string)$rma['rma_number'], $token, (string)($rma['refund_iban'] ?? ''));
             $sent = in_array(MailService::shownStatus($result), ['sent', 'logged'], true);
             return MailService::shownStatus($result);
         } finally {
@@ -410,11 +418,37 @@ class Withdrawal {
         }
     }
 
-    private static function sendRefundAccountMail(array $order, array $rma, string $token, string $iban, array $seller): array {
+    /**
+     * R71 (review round 30, medium 3): the statement of goods not delivered yet on an order whose money the shop holds
+     * e-mails the link to give or confirm the refund's IBAN at once (refundAccountMail() of a return only follows a
+     * delivery; a cancelled order never had one, so the IBAN typed on the public form was never confirmed, and a customer
+     * who gave none was never asked). Nothing once the IBAN is confirmed or a return took the statement over.
+     */
+    public static function statementAccountMail(array $order, int $statementId): string {
+        $stmt = Db::get()->prepare('SELECT * FROM withdrawal_requests WHERE id = ? AND store_id = ?');
+        $stmt->execute([$statementId, StoreContext::current()->id()]);
+        $statement = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+        if ($statement === null || ManualRefundPayout::statementIbanConfirmed($statement) || !self::holdsPayment($order)) return 'skipped';
+        $previous = (string)($statement['iban_token'] ?? '');
+        $token = ManualRefundPayout::issueStatementToken($statementId);
+        if ($token === '') return 'skipped';
+        $sent = false;
+        try {
+            $iban = (string)($statement['refund_iban'] ?? '');
+            $result = self::sendRefundAccountMail($order, '', $token, BankTransferInstructions::validIban($iban) ? $iban : '');
+            $sent = in_array(MailService::shownStatus($result), ['sent', 'logged'], true);
+            return MailService::shownStatus($result);
+        } finally {
+            if (!$sent) ManualRefundPayout::restoreIbanToken($statementId, $token, $previous, 'withdrawal_requests');
+        }
+    }
+
+    private static function sendRefundAccountMail(array $order, string $rmaNumber, string $token, string $iban): array {
+        $seller = InvoiceService::sellerIdentity($order);
         return MailService::send('refund_account', (string)$order['customer_email'], (string)($order['locale'] ?? ''), [
             'customer_name' => (string)$order['customer_name'],
             'order_number' => (string)$order['order_number'],
-            'rma_number' => (string)$rma['rma_number'],
+            'rma_number' => $rmaNumber,
             'has_iban' => $iban !== '',
             'iban_masked' => ManualRefundPayout::maskIban($iban),
             'iban_url' => self::absoluteUrl('/?page=refund-account&t=' . rawurlencode($token)),
@@ -457,6 +491,14 @@ class Withdrawal {
                 $db->rollBack();
                 return ['ok' => false, 'error' => $refusal, 'id' => 0, 'received_at' => '', 'confirmation' => '', 'rma_id' => 0];
             }
+            // R71 (review round 30, low 13): each statement mails its acknowledgement (with the sender's name and reason) and
+            // may open a return and mail its link; one unit per statement flooded the order's address. A few a day per order.
+            $recent = $db->prepare('SELECT COUNT(*) FROM withdrawal_requests WHERE order_id = ? AND store_id = ? AND received_at >= ?');
+            $recent->execute([(int)$order['id'], StoreContext::current()->id(), gmdate('Y-m-d H:i:s', time() - 86400)]);
+            if ((int)$recent->fetchColumn() >= self::STATEMENTS_PER_DAY) {
+                $db->rollBack();
+                return ['ok' => false, 'error' => 'throttled', 'id' => 0, 'received_at' => '', 'confirmation' => '', 'rma_id' => 0];
+            }
             $wanted = array_flip(array_map('intval', $itemIds));
             $lines = [];
             // R70 (review round 29, low): $quantities (order_item id => units) withdraws part of a line, at most what is
@@ -464,6 +506,8 @@ class Withdrawal {
             foreach (self::openItems($order) as $item) {
                 if (!isset($wanted[(int)$item['id']])) continue;
                 $asked = (int)($quantities[(int)$item['id']] ?? 0);
+                // R71 (review round 30, low 13): a quantity given but not positive withdraws nothing (was: the whole line).
+                if (array_key_exists((int)$item['id'], $quantities) && $asked <= 0) continue;
                 if ($asked > 0) $item['quantity'] = min($asked, (int)$item['quantity']);
                 $lines[(int)$item['id']] = $item;
             }
@@ -501,6 +545,13 @@ class Withdrawal {
                 if ($row) $rmaId = self::openStatementReturn($order, $row);
             } catch (Throwable $e) {
                 Logger::warning('withdrawal.return_not_opened', ['order_id' => (int)$order['id'], 'statement_id' => $id, 'exception_type' => get_class($e)]);
+            }
+        } else {
+            // R71 (review round 30, medium 3): goods not delivered yet, money held: the IBAN link goes out now.
+            try {
+                self::statementAccountMail($order, $id);
+            } catch (Throwable $e) {
+                Logger::warning('withdrawal.account_mail_failed', ['order_id' => (int)$order['id'], 'statement_id' => $id, 'exception_type' => get_class($e)]);
             }
         }
         return ['ok' => true, 'error' => null, 'id' => $id, 'received_at' => $receivedAt, 'confirmation' => $confirmation, 'rma_id' => $rmaId];

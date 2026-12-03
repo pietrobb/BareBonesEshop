@@ -20,9 +20,21 @@ final class ManualRefundPayout {
     public const SOURCE_ADMIN = 'admin';
     public const SOURCE_LINK = 'link';
 
+    /** R71 (review round 30, medium 11): payment reference of an item refund set against an unpaid invoice (no payout). */
+    public const RECEIVABLE_REFERENCE = 'unpaid-invoice';
+
     /** Whether the order's item refunds are paid back by hand (no payment id: no provider refund job pays them). */
     public static function paidBackByHand(array $order): bool {
         return trim((string)($order['payment_id'] ?? '')) === '';
+    }
+
+    /**
+     * R71 (review round 30, medium 11): whether a return of the order pays money back by hand: paid back by hand, and not a
+     * purchase on invoice whose invoice is unpaid (its credit note lowers what the company owes; nothing is paid out, no
+     * IBAN is asked for). Was: a payout awaited and the customer was told "money sent" for money the shop never got.
+     */
+    public static function paysOutMoney(array $order): bool {
+        return self::paidBackByHand($order) && !OrderWorkflow::isUnpaidInvoicePurchase($order);
     }
 
     /** R69 (review round 28, low): days an e-mailed IBAN link stays valid; the admin may send a new one (resendIbanLink()). */
@@ -162,9 +174,7 @@ final class ManualRefundPayout {
      */
     public static function issueIbanToken(int $rmaId, ?int $now = null): string {
         if ($rmaId <= 0 || !Db::hasColumn('rma_requests', 'iban_token')) return '';
-        // R69 (review round 28, low): the issue time rides in the token (its hash covers it, so it cannot be changed):
-        // returnByIbanToken() refuses it after IBAN_LINK_DAYS. Was: valid until used.
-        $token = bin2hex(random_bytes(24)) . sprintf('%08x', $now ?? time());
+        $token = self::newLinkToken($now);
         // R70 (review round 29, low): only while the IBAN may not be paid to yet (ibanUsable(), checked in the same
         // statement) — one confirmed after the caller read the return gets no new link that could replace it.
         // R71 (review round 30, high 1): iban_confirmed_at is NULL or a time, never compared with '' — MySQL in strict mode
@@ -177,11 +187,47 @@ final class ManualRefundPayout {
     }
 
     /**
+     * A new IBAN link token. R69 (review round 28, low): the issue time rides in the token (its hash covers it, so it cannot
+     * be changed): a token is refused after IBAN_LINK_DAYS. Was: valid until used.
+     */
+    private static function newLinkToken(?int $now = null): string {
+        return bin2hex(random_bytes(24)) . sprintf('%08x', $now ?? time());
+    }
+
+    /**
+     * R71 (review round 30, medium 3): a new link token for the customer to give or confirm the refund's IBAN of a withdrawal
+     * statement no return took over yet (goods not delivered: none opens until they are, and none ever when the merchant
+     * cancels). Only while its IBAN is not confirmed. '' without the columns (migration window) or once a return took it.
+     */
+    public static function issueStatementToken(int $statementId, ?int $now = null): string {
+        if ($statementId <= 0 || !Db::hasColumn('withdrawal_requests', 'iban_token')) return '';
+        $token = self::newLinkToken($now);
+        $stmt = Db::get()->prepare('UPDATE withdrawal_requests SET iban_token = ? WHERE id = ? AND store_id = ? AND rma_id IS NULL AND iban_confirmed_at IS NULL');
+        $stmt->execute([hash('sha256', $token), $statementId, StoreContext::current()->id()]);
+        return $stmt->rowCount() === 1 ? $token : '';
+    }
+
+    /** R71: the withdrawal statement a link token belongs to, while no return took it over (null: unknown, used or expired). */
+    public static function statementByIbanToken(string $token, ?int $now = null): ?array {
+        if (!preg_match('/^[a-f0-9]{48}([a-f0-9]{8})$/', $token, $m) || !Db::hasColumn('withdrawal_requests', 'iban_token')) return null;
+        $stmt = Db::get()->prepare('SELECT * FROM withdrawal_requests WHERE iban_token = ? AND store_id = ? AND rma_id IS NULL LIMIT 1');
+        $stmt->execute([hash('sha256', $token), StoreContext::current()->id()]);
+        $statement = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+        if ($statement === null || !hash_equals((string)$statement['iban_token'], hash('sha256', $token))) return null;
+        return ($now ?? time()) - (int)hexdec($m[1]) <= self::IBAN_LINK_DAYS * 86400 ? $statement : null;
+    }
+
+    /** R71: whether a withdrawal statement's IBAN (typed on the public form) was confirmed through the e-mailed link. */
+    public static function statementIbanConfirmed(array $statement): bool {
+        return BankTransferInstructions::validIban((string)($statement['refund_iban'] ?? '')) && trim((string)($statement['iban_confirmed_at'] ?? '')) !== '';
+    }
+
+    /**
      * R70 (review round 29, low): the link $token replaced ($previousHash: the stored hash before it) is put back — its
      * e-mail did not go out, so the customer still has only the old link. Nothing when the token was used or replaced since.
      */
-    public static function restoreIbanToken(int $rmaId, string $token, string $previousHash): void {
-        Db::get()->prepare('UPDATE rma_requests SET iban_token = ? WHERE id = ? AND store_id = ? AND iban_token = ?')
+    public static function restoreIbanToken(int $rmaId, string $token, string $previousHash, string $table = 'rma_requests'): void {
+        Db::get()->prepare('UPDATE ' . ($table === 'withdrawal_requests' ? 'withdrawal_requests' : 'rma_requests') . ' SET iban_token = ? WHERE id = ? AND store_id = ? AND iban_token = ?')
             ->execute([$previousHash !== '' ? $previousHash : null, $rmaId, StoreContext::current()->id(), hash('sha256', $token)]);
     }
 
@@ -217,7 +263,7 @@ final class ManualRefundPayout {
      */
     public static function confirmIbanByToken(string $token, string $iban): array {
         $rma = self::returnByIbanToken($token);
-        if ($rma === null) return ['ok' => false, 'error' => 'invalid_link', 'rma_id' => 0];
+        if ($rma === null) return self::confirmStatementIban($token, $iban);
         $iban = self::ibanFromInput($iban);
         if ($iban !== '' && !BankTransferInstructions::validIban($iban)) return ['ok' => false, 'error' => 'iban_invalid', 'rma_id' => (int)$rma['id']];
         $kept = self::normalizeIban((string)($rma['refund_iban'] ?? ''));
@@ -232,6 +278,28 @@ final class ManualRefundPayout {
         AuditLog::log('rma_refund_iban', (int)$rma['id'], null, null, 'Refund IBAN ' . ($iban !== $kept ? 'given' : 'confirmed')
             . ' by the customer through the e-mailed link: ' . self::maskIban($iban));
         return ['ok' => true, 'error' => null, 'rma_id' => (int)$rma['id']];
+    }
+
+    /**
+     * R71 (review round 30, medium 3): confirmIbanByToken() for the link of a withdrawal statement (statementByIbanToken()):
+     * the IBAN given or typed again in full is stored on the statement as confirmed; the return opened for its goods later
+     * carries it confirmed (Withdrawal::openStatementReturn()), and the admin sees it as confirmed.
+     * @return array{ok: bool, error: ?string, rma_id: int}
+     */
+    private static function confirmStatementIban(string $token, string $iban): array {
+        $statement = self::statementByIbanToken($token);
+        if ($statement === null) return ['ok' => false, 'error' => 'invalid_link', 'rma_id' => 0];
+        $iban = self::ibanFromInput($iban);
+        if ($iban === '') return ['ok' => false, 'error' => 'iban_required', 'rma_id' => 0];
+        if (!BankTransferInstructions::validIban($iban)) return ['ok' => false, 'error' => 'iban_invalid', 'rma_id' => 0];
+        $stmt = Db::get()->prepare('UPDATE withdrawal_requests SET refund_iban = ?, iban_confirmed_at = ?, iban_token = NULL
+            WHERE id = ? AND store_id = ? AND iban_token = ? AND rma_id IS NULL');
+        $stmt->execute([$iban, gmdate('Y-m-d H:i:s'), (int)$statement['id'], StoreContext::current()->id(), hash('sha256', $token)]);
+        if ($stmt->rowCount() !== 1) return ['ok' => false, 'error' => 'invalid_link', 'rma_id' => 0];
+        $kept = self::normalizeIban((string)($statement['refund_iban'] ?? ''));
+        AuditLog::log('withdrawal', (int)$statement['id'], null, null, 'Refund IBAN ' . ($iban !== $kept ? 'given' : 'confirmed')
+            . ' by the customer through the e-mailed link: ' . self::maskIban($iban));
+        return ['ok' => true, 'error' => null, 'rma_id' => 0];
     }
 
     /**

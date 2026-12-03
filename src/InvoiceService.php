@@ -1495,6 +1495,14 @@ final class InvoiceService
                     ':gross' => $line['gross'], ':net' => $line['net'], ':vat' => $line['vat'], ':rate' => $line['rate_basis_points'],
                 ]);
             }
+            // R71 (review round 30, medium 11): an order paid back by hand whose payment never came in (an unpaid invoice)
+            // owes that much less; nothing is paid out. Was: the item refund awaited a payout and, confirmed, the customer
+            // was told the money was sent — money the shop never got.
+            if (ManualRefundPayout::paidBackByHand($lockedOrder) && in_array((string)($lockedOrder['payment_status'] ?? ''), ['pending', 'authorized', ''], true)) {
+                Rma::completeRefund($refundId, ManualRefundPayout::RECEIVABLE_REFERENCE);
+                AuditLog::log('order_refund', (int)$order['id'], 'pending', 'succeeded', 'Item credit of '
+                    . AuditLogLabels::amount($totals['gross'], (string)$source['currency']) . ' set against the unpaid invoice (no payout)');
+            }
             if (trim((string)($order['payment_id'] ?? '')) !== '') {
                 $db->prepare("UPDATE orders SET payment_status='refund_pending', updated_at=" . Db::now() . "
                     WHERE id=:id AND store_id=:store AND payment_status IN ('paid','partially_refunded','disputed')")
