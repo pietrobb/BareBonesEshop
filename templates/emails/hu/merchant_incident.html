@@ -3,6 +3,7 @@
 <p>Fázis: {{phase}}</p>
 <p>Súlyosság: {{severity}}</p>
 <p>Bolt: {{store_id}}</p>
+{{#if order_number}}<p>Rendelés: {{order_number}}</p>{{/if}}{{#if awb}}<p>Csomag: {{awb}}</p>{{/if}}
 <p>Előfordulások a figyelési ablakban: {{count}}</p>
 <p>Az ablak kezdete (UTC): {{occurred_at}}</p>
 <p>Korrelációs azonosító: {{correlation_id}}</p>

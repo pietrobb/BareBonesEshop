@@ -791,6 +791,10 @@ class CheckoutService {
                 'point' => preg_match('/^\d{1,12}$/', $postedPoint) ? $postedPoint : '', 'chosen' => preg_match('/^\d{1,12}$/', $postedPoint) ? $postedLabel : '',
             ],
             'pickup_show' => $options['points'] || $options['required'] || $offerRefresh || $widget !== null,
+            // R71 (review round 30, low 16): the methods delivering to a point; storefront.js hides the block for the others
+            // (was: under an address delivery the block's label and refresh button stayed).
+            'pickup_methods' => implode(' ', array_values(array_unique(array_filter(array_map(
+                static fn(array $rate): string => $capable($rate) ? (string)($rate['method_code'] ?? $rate['key'] ?? '') : '', $rates))))),
             'pickup_points' => array_map(static fn(array $p): array => [
                 'id' => $p['id'], 'label' => $p['name'] . ($p['address'] !== '' ? ' — ' . $p['address'] : ''), 'selected' => $p['id'] === $postedPoint,
             ], $options['points']),

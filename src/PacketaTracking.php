@@ -124,7 +124,7 @@ final class PacketaTracking
         // Pick-up point and home-delivery packets alike: both are tracked by packetStatus.
         $limit = max(1, min(1000, $limit));
         $select = static function (string $age, int $count) use ($db, $codes, $join, $state, $shipped, $store): array {
-            $stmt = $db->prepare("SELECT l.id, l.order_id, l.awb, l.status, l.carrier" . ($codes ? ', l.carrier_status_code, l.carrier_returning' : '') . " FROM shipping_labels l
+            $stmt = $db->prepare("SELECT l.id, l.order_id, o.order_number, l.awb, l.status, l.carrier" . ($codes ? ', l.carrier_status_code, l.carrier_returning' : '') . " FROM shipping_labels l
                 JOIN orders o ON o.id = l.order_id AND o.store_id = l.store_id{$join}
                 WHERE l.store_id = ? AND l.carrier IN ('packeta', 'packeta_home') AND {$state} AND {$shipped} AND COALESCE(l.created_at, '') {$age} ?
                 ORDER BY l.updated_at, l.id LIMIT {$count}");
@@ -163,7 +163,8 @@ final class PacketaTracking
                     if ($codes) $db->prepare('UPDATE shipping_labels SET carrier_status_code = ? WHERE id = ?')->execute([self::UNKNOWN_CODE, (int)$label['id']]);
                     $counts['flagged']++;
                     IncidentMonitor::report('shipping.packeta_parcel_unknown', 'shipping', 'warning', [
-                        'order_id' => (int)$label['order_id'], 'awb' => (string)$label['awb'], 'fault' => $e instanceof PacketaApiException ? $e->fault : 'invalid_awb',
+                        'order_id' => (int)$label['order_id'], 'order_number' => (string)$label['order_number'], 'awb' => (string)$label['awb'],
+                        'fault' => $e instanceof PacketaApiException ? $e->fault : 'invalid_awb',
                     ]);
                     continue;
                 }
@@ -178,15 +179,21 @@ final class PacketaTracking
             $returning = !empty($tracking['returning']);
             $previousCode = $codes && $label['carrier_status_code'] !== null ? (int)$label['carrier_status_code'] : null;
             $wasReturning = $codes && (int)$label['carrier_returning'] === 1;
-            if ($codes && ($code !== $previousCode || $returning !== $wasReturning)) {
-                $db->prepare('UPDATE shipping_labels SET carrier_status_code = ?, carrier_returning = ? WHERE id = ?')->execute([$code, $returning ? 1 : 0, (int)$label['id']]);
-            }
             $status = PacketaShipping::trackingStatus($code);
             $handled = false;
             if ($status !== null && $status !== (string)$label['status']) {
                 $event = $code . "\0" . (string)($tracking['events'][0]['timestamp'] ?? '');
-                $result = ShippingService::applyPolledTracking((string)$label['carrier'], (string)$label['awb'], $status, $event);
-                $handled = !empty($result['handled']);
+                // R71 (review round 30, low 16): a parcel whose status cannot be applied now is still reported below and the
+                // run goes on (the label keeps its status, so the next run applies it again). Was: the exception ended the
+                // store's run after the new code was stored, so the next run saw no new code and the incident was lost.
+                try {
+                    $result = ShippingService::applyPolledTracking((string)$label['carrier'], (string)$label['awb'], $status, $event);
+                    $handled = !empty($result['handled']);
+                } catch (JobLeaseLost $e) {
+                    throw $e;
+                } catch (Throwable $e) {
+                    Logger::exception('packeta.tracking_apply_failed', $e, ['label_id' => (int)$label['id']]);
+                }
                 if ($handled) {
                     $counts['updated']++;
                     AuditLog::log('shipping_label', (int)$label['id'], (string)$label['status'], $status . ' (Packeta ' . $code . ')', 'Packeta tracking');
@@ -202,12 +209,17 @@ final class PacketaTracking
             } elseif ($returning && !$wasReturning) {
                 $flag = 'returning';
             }
-            if ($flag === null || ($flag === 'returning' && $wasReturning)) continue;
-            $counts['flagged']++;
-            IncidentMonitor::report('shipping.packeta_parcel_' . $flag, 'shipping', 'warning', [
-                'order_id' => (int)$label['order_id'], 'awb' => (string)$label['awb'], 'status_code' => $code,
-                'status_text' => (string)($tracking['status_text'] ?? ''),
-            ]);
+            if ($flag !== null && !($flag === 'returning' && $wasReturning)) {
+                $counts['flagged']++;
+                IncidentMonitor::report('shipping.packeta_parcel_' . $flag, 'shipping', 'warning', [
+                    'order_id' => (int)$label['order_id'], 'order_number' => (string)$label['order_number'], 'awb' => (string)$label['awb'],
+                    'status_code' => $code, 'status_text' => (string)($tracking['status_text'] ?? ''),
+                ]);
+            }
+            // The code is stored once reported: what decides "new" is never recorded before its incident.
+            if ($codes && ($code !== $previousCode || $returning !== $wasReturning)) {
+                $db->prepare('UPDATE shipping_labels SET carrier_status_code = ?, carrier_returning = ? WHERE id = ?')->execute([$code, $returning ? 1 : 0, (int)$label['id']]);
+            }
         }
         $counts['stopped'] = $run['stopped'];
         return $counts;

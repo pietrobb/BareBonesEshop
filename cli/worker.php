@@ -79,6 +79,7 @@ $handlers = [
     'merchant_notify'   => [WorkerJobs::class, 'handleMerchantNotify'],
     SalesDaily::JOB     => [SalesDaily::class, 'handleJob'],
     PacketaTracking::JOB => [PacketaTracking::class, 'handleJob'],
+    OperationsTasks::PACKETA_POINTS_JOB => [OperationsTasks::class, 'handlePickupPointsJob'],
     'incident_notify'   => static fn(array $payload): int => IncidentMonitor::notify((string)($payload['fingerprint'] ?? '')),
     OperationsTasks::STAGING_JOB => [OperationsTasks::class, 'handleStagingJob'],
     ScheduledMaintenance::BACKUP_JOB => static fn(array $payload, array $job): string => ScheduledMaintenance::handleBackupJob($payload, $job),
@@ -151,10 +152,9 @@ try {
 }
 
 // R66: the Packeta pick-up point feed 4 times a day once an API key is set (no cron line for
-// cli/packeta-pickup-points.php needed: hosting without a command line could not add one).
+// cli/packeta-pickup-points.php needed: hosting without a command line could not add one). R71: queued, not downloaded here.
 try {
-    $pickupPoints = OperationsTasks::refreshPickupPoints();
-    if ($verbose && $pickupPoints !== null) echo 'Packeta pick-up points: ' . json_encode($pickupPoints) . "\n";
+    if (OperationsTasks::enqueuePickupPointsIfDue() && $verbose) echo "Packeta pick-up point refresh queued\n";
 } catch (\Throwable $e) {
     Logger::exception('worker.packeta_points_failed', $e);
 }

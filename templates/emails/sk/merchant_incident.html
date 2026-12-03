@@ -3,6 +3,7 @@
 <p>Fáza: {{phase}}</p>
 <p>Závažnosť: {{severity}}</p>
 <p>Obchod: {{store_id}}</p>
+{{#if order_number}}<p>Objednávka: {{order_number}}</p>{{/if}}{{#if awb}}<p>Zásielka: {{awb}}</p>{{/if}}
 <p>Počet výskytov v monitorovacom okne: {{count}}</p>
 <p>Začiatok okna (UTC): {{occurred_at}}</p>
 <p>Korelačné ID: {{correlation_id}}</p>

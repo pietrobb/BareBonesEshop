@@ -3,6 +3,7 @@
 <p>Phase: {{phase}}</p>
 <p>Schweregrad: {{severity}}</p>
 <p>Shop: {{store_id}}</p>
+{{#if order_number}}<p>Bestellung: {{order_number}}</p>{{/if}}{{#if awb}}<p>Paket: {{awb}}</p>{{/if}}
 <p>Vorkommen im Überwachungsfenster: {{count}}</p>
 <p>Fensterbeginn (UTC): {{occurred_at}}</p>
 <p>Korrelations-ID: {{correlation_id}}</p>

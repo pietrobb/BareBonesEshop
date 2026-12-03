@@ -3,6 +3,7 @@
 <p>Phase: {{phase}}</p>
 <p>Severity: {{severity}}</p>
 <p>Store: {{store_id}}</p>
+{{#if order_number}}<p>Order: {{order_number}}</p>{{/if}}{{#if awb}}<p>Parcel: {{awb}}</p>{{/if}}
 <p>Occurrences in the monitoring window: {{count}}</p>
 <p>Window started (UTC): {{occurred_at}}</p>
 <p>Correlation ID: {{correlation_id}}</p>
