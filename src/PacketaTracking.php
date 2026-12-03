@@ -18,6 +18,8 @@ final class PacketaTracking
     public const INTERVAL_SECONDS = 3 * 3600;
     /** Labels asked about per store and run (the least recently checked first). */
     public const BATCH = 100;
+    /** R71: a parcel labelled within this many days is asked about before the older open ones. */
+    public const RECENT_DAYS = 30;
     /** Label statuses still worth asking about. */
     private const OPEN_STATUSES = ['created', 'in_transit', 'out_for_delivery', 'ready_for_pickup'];
     /** Packeta codes the admin must act on: code => what happened. */
@@ -120,12 +122,23 @@ final class PacketaTracking
         $state = $codes ? "(l.status IN ({$open}) OR (l.status = 'failed' AND (l.carrier_status_code IS NULL OR l.carrier_status_code NOT IN (" . implode(',', self::FINAL_CODES) . '))))'
             : "l.status IN ({$open})";
         // Pick-up point and home-delivery packets alike: both are tracked by packetStatus.
-        $stmt = $db->prepare("SELECT l.id, l.order_id, l.awb, l.status, l.carrier" . ($codes ? ', l.carrier_status_code, l.carrier_returning' : '') . " FROM shipping_labels l
-            JOIN orders o ON o.id = l.order_id AND o.store_id = l.store_id{$join}
-            WHERE l.store_id = ? AND l.carrier IN ('packeta', 'packeta_home') AND {$state} AND {$shipped}
-            ORDER BY l.updated_at, l.id LIMIT " . max(1, min(1000, $limit)));
-        $stmt->execute([$store, ...self::OPEN_STATUSES]);
-        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $label) {
+        $limit = max(1, min(1000, $limit));
+        $select = static function (string $age, int $count) use ($db, $codes, $join, $state, $shipped, $store): array {
+            $stmt = $db->prepare("SELECT l.id, l.order_id, l.awb, l.status, l.carrier" . ($codes ? ', l.carrier_status_code, l.carrier_returning' : '') . " FROM shipping_labels l
+                JOIN orders o ON o.id = l.order_id AND o.store_id = l.store_id{$join}
+                WHERE l.store_id = ? AND l.carrier IN ('packeta', 'packeta_home') AND {$state} AND {$shipped} AND COALESCE(l.created_at, '') {$age} ?
+                ORDER BY l.updated_at, l.id LIMIT {$count}");
+            $stmt->execute([$store, ...self::OPEN_STATUSES, gmdate('Y-m-d H:i:s', time() - self::RECENT_DAYS * 86400)]);
+            return $stmt->fetchAll(PDO::FETCH_ASSOC);
+        };
+        // R71 (review round 30, medium 7): the parcels of the last RECENT_DAYS first (three quarters of the batch), the older
+        // open ones (a backlog of parcels never closed) in the rest, each part least recently checked first and filling what
+        // the other leaves. Was: oldest check first over all, so behind 28 000 old open parcels a new one waited ~36 days.
+        [$recent, $older] = [$select('>=', $limit), $select('<', $limit)];
+        $recentTake = max(min(count($recent), $limit - intdiv($limit, 4)), $limit - count($older));
+        $labels = array_slice($recent, 0, $recentTake);
+        $labels = array_merge($labels, array_slice($older, 0, $limit - count($labels)));
+        foreach ($labels as $label) {
             if ($run['deadline'] !== null && microtime(true) >= $run['deadline']) {
                 Logger::info('packeta.tracking_budget_spent', ['store' => $store, 'polled' => $counts['polled']]);
                 $run['stopped'] = true;

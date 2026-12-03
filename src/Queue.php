@@ -162,6 +162,16 @@ class DatabaseQueue implements DelayedQueueBackend {
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
+    /** R72: a failed job runs again with a fresh set of attempts (JobQueue::requeueFailed()). */
+    public function requeueFailed(string $id): bool {
+        if (!preg_match('/^[a-f0-9]{32}$/', $id)) return false;
+        $now = gmdate('Y-m-d H:i:s');
+        $stmt = $this->db->prepare("UPDATE queue_jobs SET state='pending', attempts=0, available_at=:available, updated_at=:updated
+            WHERE id=:id AND state='failed'");
+        $stmt->execute([':available' => $now, ':updated' => $now, ':id' => $id]);
+        return $stmt->rowCount() === 1;
+    }
+
     /** R48: a store's waiting (pending or in backoff) and failed jobs; stats() counts the whole queue. */
     public function storeCounts(string $store): array {
         $stmt = $this->db->prepare("SELECT SUM(CASE WHEN state IN ('pending', 'retry') THEN 1 ELSE 0 END) AS pending,
@@ -405,6 +415,19 @@ class RedisQueue implements DelayedQueueBackend {
             ];
         }
         return $failures;
+    }
+
+    /** R72: a failed job runs again with a fresh set of attempts; atomic, so it is queued once. */
+    public function requeueFailed(string $id): bool {
+        if (!preg_match('/^[a-f0-9]{32}$/', $id)) return false;
+        $priority = (int)($this->redis->hGet($this->jobKey($id), 'priority') ?: 5);
+        $script = "if redis.call('zrem', KEYS[1], ARGV[1]) == 0 then return 0 end "
+            . "redis.call('hmset', KEYS[2], 'state','pending','attempts','0','available_at',ARGV[2],'updated_at',ARGV[3]) "
+            . "redis.call('zadd', KEYS[3], ARGV[4], ARGV[1]) return 1";
+        return (int)$this->redis->eval($script, [
+            $this->key('failed'), $this->jobKey($id), $this->key('pending'),
+            $id, (string)time(), gmdate('c'), (string)self::readyScore($priority, time()),
+        ], 3) === 1;
     }
 
     /** R48: a store's waiting (pending or delayed) and failed jobs; stats() counts the whole queue. */

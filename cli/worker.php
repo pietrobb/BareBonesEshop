@@ -280,7 +280,10 @@ do {
         } catch (\Throwable $e) {
             $rollBackOpenJob();
             try {
-                JobQueue::fail($procFile, $job, 'worker.job_failed');
+                // R72 (review round 31, medium 7): the exception class and a code-like message (mail.delivery_failed) say why
+                // (was: always worker.job_failed); free-text messages stay out, they may carry personal data.
+                $reason = preg_match('/^[a-z][a-z0-9_.]{2,80}$/', $e->getMessage()) === 1 ? ': ' . $e->getMessage() : '';
+                JobQueue::fail($procFile, $job, 'worker.job_failed (' . get_class($e) . $reason . ')');
             } catch (Throwable $retryError) {
                 if ($type !== 'incident_notify') IncidentMonitor::report('worker.retry_failed', 'worker', 'critical', ['exception' => $retryError]);
             }

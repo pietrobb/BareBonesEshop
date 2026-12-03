@@ -378,6 +378,30 @@ class JobQueue {
     }
 
     /**
+     * R72 (review round 31, medium 7): queue a failed (dead-lettered) job again with a fresh set of attempts, e.g. the
+     * e-mails of an SMTP outage once the server is back (cli/jobs-requeue.php). False when $id is no failed job here.
+     */
+    public static function requeueFailed(string $id): bool {
+        $backend = self::backend();
+        if ($backend instanceof DatabaseQueue || $backend instanceof RedisQueue) return $backend->requeueFailed($id);
+        if ($backend !== null || !preg_match('/^[0-9]+_[0-9a-f]{8}$/', $id)) return false;
+        $found = null;
+        self::eachJobFileName(self::dir() . '/failed', static function (string $name) use (&$found, $id): void {
+            if (preg_match('/^[0-9]{10}_' . preg_quote($id, '/') . '\.json$/', $name)) $found = $name;
+        });
+        if ($found === null) return false;
+        $file = self::assertQueueFile(self::dir() . '/failed/' . $found, 'failed');
+        $job = self::readJobFile($file);
+        if ($job === null) return false;
+        $job['attempts'] = 0;
+        unset($job['retry_after']);
+        $job['requeued_at'] = date('c');
+        self::ensureDirectory(self::dir() . '/pending');
+        self::writeJson($file, $job);
+        return rename($file, self::dir() . '/pending/' . $found);
+    }
+
+    /**
      * The payloads of the active store's jobs of $type still waiting or running (pending, in backoff, processing), or
      * null when the backend cannot list them (none of the configurable ones: file, database, redis).
      *
