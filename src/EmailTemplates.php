@@ -196,21 +196,39 @@ class EmailTemplates {
 
     /** Secret variables used anywhere else than as a whole href or a stand-alone text value. */
     public static function secretLeaks(string $subject, string $html, string $text): array {
+        $needles = [];
+        foreach (self::SECRET_VARIABLES as $name) $needles[$name] = '{{' . $name . '}}';
+        return self::leaks($subject, $html, $text, $needles, true);
+    }
+
+    /**
+     * R72 capability review run 780: the secrets of a mail as it is sent (MailService::render: each secret value replaced by
+     * its marker, everything else rendered with the real values), read tag by tag as the mail client reads it. Catches
+     * what the source check cannot see: a variable that renders empty, an {{#if}} branch left out.
+     * @param array{subject:string,html:string,text:string} $rendered @param array<string,string> $markers name => marker
+     */
+    public static function renderedLeaks(array $rendered, array $markers): array {
+        return self::leaks($rendered['subject'], $rendered['html'], $rendered['text'], $markers, false);
+    }
+
+    /** @return array<string,string> a unique marker (letters and digits, unchanged by escaping) for each non-empty secret of $vars */
+    public static function secretMarkers(array $vars): array {
+        $markers = [];
+        foreach (self::SECRET_VARIABLES as $name) {
+            if (is_scalar($vars[$name] ?? null) && (string)$vars[$name] !== '') $markers[$name] = 'bbesecret' . bin2hex(random_bytes(12));
+        }
+        return $markers;
+    }
+
+    /** @param array<string,string> $needles secret name => what stands for its value in $html @param bool $source $html is a template */
+    private static function leaks(string $subject, string $html, string $text, array $needles, bool $source): array {
         $leaks = [];
         $tagSpans = self::tagSpans($html);
         // A style sheet loads url(...) images: a token there reaches a foreign server like an <img src>.
         preg_match_all('~<style\b.*?(?:</style\s*>|$)~is', $html, $styleMatches, PREG_OFFSET_CAPTURE);
         $styleSpans = array_map(static fn(array $m): array => [$m[1], $m[1] + strlen($m[0])], $styleMatches[0]);
-        // R72 capability review: the check reads the source, the mail client the rendered HTML. A block tag inside any tag or
-        // right after "<" can drop or add a quote, ">" or "<" when rendered (<img src='x{{#if reset_url}}{{else}}'{{/if}}> keeps
-        // the src open over a following link), so with a secret in the HTML no block tag may sit there.
-        preg_match_all('~\{\{\s*(?:[#/]|else\b)~', $html, $blockMatches, PREG_OFFSET_CAPTURE);
-        $shiftsTags = false;
-        foreach ($blockMatches[0] as [, $blockAt]) {
-            if (self::spanAt($tagSpans, $blockAt) !== null || ($blockAt > 0 && $html[$blockAt - 1] === '<')) $shiftsTags = true;
-        }
-        foreach (self::SECRET_VARIABLES as $name) {
-            $tag = '{{' . $name . '}}';
+        $shiftsTags = $source && self::shiftsTags($html, $tagSpans);
+        foreach ($needles as $name => $tag) {
             if (str_contains($subject, $tag)) $leaks[$name] = true;
             foreach (self::offsets($text, $tag) as $at) {
                 if (!self::standsAlone($text, $at, strlen($tag))) $leaks[$name] = true;
@@ -227,6 +245,44 @@ class EmailTemplates {
             }
         }
         return array_keys($leaks);
+    }
+
+    /**
+     * R72 capability review: the check reads the source, the mail client the rendered HTML. A block tag inside any tag or right
+     * after "<" can drop or add a quote, ">" or "<" when rendered (<img src='x{{#if reset_url}}{{else}}'{{/if}}> keeps the src
+     * open over a following link). Run 780: so can a plain {{var}} that renders empty or as a tag name — right after "<" or
+     * "</" (<{{iban_masked}}img src='…<a href="{{iban_url}}">…'>) or in a tag outside a quoted value (src={{rma_number}}'…).
+     * With a secret in the HTML none may sit there (a secret's own placeholder is checked as itself).
+     * @param list<array{0:int,1:int}> $tagSpans
+     */
+    private static function shiftsTags(string $html, array $tagSpans): bool {
+        preg_match_all('~\{\{([^}]*)\}\}~', $html, $matches, PREG_OFFSET_CAPTURE | PREG_SET_ORDER);
+        foreach ($matches as [[, $at], [$token]]) {
+            $afterOpen = ($at > 0 && $html[$at - 1] === '<') || ($at > 1 && substr($html, $at - 2, 2) === '</');
+            $span = self::spanAt($tagSpans, $at);
+            if ($afterOpen) return true;
+            if ($span === null) continue;
+            if (preg_match('~^\s*(?:[#/]|else\b)~', $token) === 1) return true;
+            if (!in_array(trim($token), self::SECRET_VARIABLES, true) && !self::inQuotedValue(substr($html, $span[0], $span[1] - $span[0]), $at - $span[0])) return true;
+        }
+        return false;
+    }
+
+    /** Whether offset $at of this tag lies inside a quoted attribute value (a quote opens one only right after "=", as in tagSpans()). */
+    private static function inQuotedValue(string $tag, int $at): bool {
+        $lastSignificant = '';
+        for ($i = 1, $size = strlen($tag); $i < $size; $i++) {
+            $char = $tag[$i];
+            if (($char === '"' || $char === "'") && $lastSignificant === '=') {
+                $close = strpos($tag, $char, $i + 1);
+                $close = $close === false ? $size : $close;
+                if ($at > $i && $at < $close) return true;
+                [$i, $lastSignificant] = [$close, $char];
+                continue;
+            }
+            if (!ctype_space($char)) $lastSignificant = $char;
+        }
+        return false;
     }
 
     /**

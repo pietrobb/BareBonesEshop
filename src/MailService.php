@@ -225,21 +225,28 @@ class MailService {
     public static function render(string $template, string $locale, array $vars): array {
         // The active store's admin override for this exact locale wins; otherwise the files with their locale fallback.
         $source  = EmailTemplates::source($template, $locale);
-        $html    = $source['html'] ?? "<p>{$template}</p>";
-        $subject = $source['subject'] ?? $template;
-        $text    = $source['text'] ?? '';
-
-        // Render order: each → if/else → vars
-        $html    = self::renderString($html, $vars);
-        // Subject and plain-text body are not HTML: values go in verbatim (no &amp; in links).
-        $subject = trim(str_replace(["\r", "\n"], ' ', self::renderString($subject, $vars, false)));
-        if ($text !== '') {
-            $text = self::renderString($text, $vars, false);
-        } else {
-            $text = self::textFromHtml($html);
+        // R72 capability review run 780: checked as it is sent — each secret value as a marker, the rest with the real values,
+        // read tag by tag. A mail that would carry a token elsewhere than a link (a variable rendering empty right after "<")
+        // is not sent from this source; the file template is.
+        $markers = EmailTemplates::secretMarkers($vars);
+        if ($markers !== [] && EmailTemplates::renderedLeaks(self::renderSource($template, $source, array_replace($vars, $markers)), $markers) !== []) {
+            Logger::warning('mail.template_override_refused', ['template' => $template, 'locale' => $locale, 'reason' => 'secret_link_rendered']);
+            $source = EmailTemplates::fileSource($template, $locale);
         }
+        $mail = self::renderSource($template, $source, $vars);
+        if ((string)($source['text'] ?? '') === '') $mail['text'] = self::textFromHtml($mail['html']);
+        return $mail;
+    }
 
-        return ['subject' => $subject, 'html' => $html, 'text' => $text];
+    /** Render order: each → if/else → vars. An empty text part stays '' here (render() derives it from the HTML). */
+    private static function renderSource(string $template, array $source, array $vars): array {
+        $text = (string)($source['text'] ?? '');
+        return [
+            // Subject and plain-text body are not HTML: values go in verbatim (no &amp; in links).
+            'subject' => trim(str_replace(["\r", "\n"], ' ', self::renderString($source['subject'] ?? $template, $vars, false))),
+            'html' => self::renderString($source['html'] ?? "<p>{$template}</p>", $vars),
+            'text' => $text !== '' ? self::renderString($text, $vars, false) : '',
+        ];
     }
 
     /** Plain-text part derived from rendered HTML; the HTML escaping is decoded so links survive (p=reset&token=..., not &amp;token=). */
