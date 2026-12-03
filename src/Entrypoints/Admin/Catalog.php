@@ -291,7 +291,7 @@ function pageProduct(): void {
             $shown = (int)(PriceHistory::capCompare($product, (int)$product['price'], PriceHistory::latestMany([(int)$product['id']])[(int)$product['id']] ?? null)['compare_price'] ?? 0);
             if ($shown < (int)$product['compare_price']) {
                 $currency = adminProductCurrency($product);
-                echo '<p class="flash flash-err" role="status" data-compare-capped>' . esc($shown > 0
+                echo '<p class="flash flash-warn" role="status" data-compare-capped>' . esc($shown > 0
                     ? I18n::format('admin.product.compare_capped', ['price' => Money::adminValue($shown, $currency) . ' ' . $currency])
                     : I18n::t('admin.product.compare_hidden')) . '</p>';
             }

@@ -127,6 +127,8 @@ try {
     assert_true(str_contains($r72aHidden, 'data-compare-capped>' . esc(I18n::t('admin.product.compare_hidden')))
         && str_contains($r72aCapped, 'data-compare-capped>' . esc(I18n::format('admin.product.compare_capped', ['price' => Money::adminValue(1200, adminProductCurrency(Products::byId($r72aId))) . ' ' . adminProductCurrency(Products::byId($r72aId))]))),
         'R72 low 15: the product page says the storefront hides the compare-at price, or shows it only up to the 30-day low (was: silently not shown)');
+    assert_true(str_contains($r72aCapped, '<p class="flash flash-warn" role="status" data-compare-capped>') && !str_contains($r72aCapped, 'flash-err" role="status" data-compare-capped'),
+        'R72 low 15: the compare-at notice is a warning, not an error, so a save error stays the only error message on the product page (was: a second .flash-err broke the admin product e2e test)');
     $r72aField = array_values(array_filter(AdminForm::definition('admin-product')['fields'], static fn(array $f): bool => ($f['name'] ?? '') === 'compare_price'))[0] ?? [];
     assert_equals(I18n::t('admin.form.admin_product.compare_price.description'), (string)($r72aField['description'] ?? ''),
         'R72 low 15: the compare-at price field explains the 30-day rule in the admin language');
