@@ -140,4 +140,33 @@ if (!$r71rCan) {
     } else {
         assert_true(false, 'R71 high 2: StagingClone::foreignWritable() refuses a copy another account may change');
     }
+
+    // 5. FileSystem::removeTree (backups, updater, themes): a sub-directory swapped for a link to live's directory just
+    //    before it is removed loses only the link; the tree goes, nothing named .removing-* stays.
+    $r71rFsHook = method_exists(FileSystem::class, 'setRaceHook');
+    assert_true($r71rFsHook, 'R71 high 2: FileSystem::removeTree has a hook before it renames an entry (the swap below lands exactly there)');
+    if ($r71rFsHook) {
+        $r71rTree = $r71rBase . '/fs-tree';
+        @mkdir($r71rTree . '/sub', 0700, true);
+        file_put_contents($r71rTree . '/sub/own.txt', 'own');
+        file_put_contents($r71rTree . '/top.txt', 'top');
+        $r71rFired = [];
+        FileSystem::setRaceHook(static function (string $path) use (&$r71rFired, $r71rSwap, $r71rLivePrivate): void {
+            // The tree itself is renamed first, so sub/ is reached as .removing-*/sub.
+            if (basename($path) === 'sub' && $r71rFired === []) {
+                $r71rFired[] = 'sub';
+                $r71rSwap($path, $r71rLivePrivate . '/backups');
+            }
+        });
+        FileSystem::removeTree($r71rTree);
+        FileSystem::setRaceHook(null);
+        clearstatcache();
+        // The swap set the real sub/ aside after the listing, so the tree keeps that one entry and gets its name back.
+        assert_equals([['sub'], false, false, $r71rIntact, []],
+            [$r71rFired, file_exists($r71rTree . '/top.txt'), is_link($r71rTree . '/sub') || file_exists($r71rTree . '/sub'), $r71rLiveState(), glob($r71rBase . '/.removing-*') ?: []],
+            'R71 high 2: removeTree with sub/ swapped for a link to live\'s backups removes only the link and the listed files (live\'s backup kept, the tree\'s name back)');
+        FileSystem::removeTree($r71rTree);
+        clearstatcache();
+        assert_true(!file_exists($r71rTree), 'R71 high 2: ... and a second removeTree removes the rest');
+    }
 }
