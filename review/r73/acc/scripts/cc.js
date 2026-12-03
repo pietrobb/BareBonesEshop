@@ -1,0 +1,11 @@
+const L = require('./lib.js');
+(async () => { const b = await L.chromium.launch(); const ctx = await b.newContext({baseURL:L.BASE}); const p = await ctx.newPage(); const log=[]; L.watch(p,log); p.setDefaultTimeout(10000);
+ const resps=[]; p.on('response', async r=>{ if (r.url().includes('cookie_consent')) resps.push(r.status()+' '+(await r.text().catch(()=>'')).slice(0,300)); });
+ const r = await p.goto('/'); console.log('HOME', r.status());
+ const btn = p.locator('#cc-banner button[value=banner_accept_all], #cc-banner button').filter({hasText: process.env.BTN || /akzept|accept|elfogad|prijať/i}).first();
+ console.log('BTN', await btn.evaluate(e=>e.outerHTML.slice(0,200)));
+ await btn.click({noWaitAfter:true}).catch(e=>console.log('click err', e.message)); await p.waitForTimeout(2500);
+ console.log('URL', p.url(), 'BANNER still visible', await p.locator('#cc-banner').isVisible().catch(()=>false), 'text:', (await p.locator('#cc-banner').innerText().catch(()=>'')).replace(/\s+/g,' ').slice(0,300));
+ console.log('CONSENT RESP', JSON.stringify(resps)); console.log('cookies', JSON.stringify((await ctx.cookies()).map(c=>c.name+'='+c.value.slice(0,40))));
+ await p.reload(); console.log('BANNER after reload', await p.locator('#cc-banner').isVisible().catch(()=>false));
+ console.log(log.join('\n')); await b.close(); })();

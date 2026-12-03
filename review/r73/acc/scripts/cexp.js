@@ -1,0 +1,3 @@
+const L = require('./lib.js');
+(async () => { const b = await L.chromium.launch(); const ctx = await b.newContext({baseURL:L.BASE, storageState:L.S+'/cust-'+L.INST+'.json'}); const p = await ctx.newPage(); await p.goto('/account.php?p=privacy');
+ const r = await p.evaluate(async () => { const f = [...document.querySelectorAll('main form')].find(f=>f.querySelector('[value=data_export]')); const res = await fetch(f.getAttribute('action')||'/account.php', {method:'POST', body:new URLSearchParams(new FormData(f))}); return res.status+' '+res.headers.get('content-type')+' '+f.getAttribute('action')+' '+(await res.text()).slice(0,300).replace(/\s+/g,' '); }); console.log('CUST EXPORT', r); await b.close(); })();

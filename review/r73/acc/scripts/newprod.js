@@ -1,0 +1,13 @@
+const L = require('./lib.js');
+(async () => { const b = await L.chromium.launch(); const ctx = await L.adminContext(b); const p = await ctx.newPage(); const log=[]; L.watch(p,log);
+ p.on('dialog', d => { log.push('DIALOG ' + d.message()); d.accept(); });
+ await p.goto('/admin.php?p=product');
+ await p.fill('[name=sku]', 'MIK-ZEL'); await p.fill('[name=name]', 'Zelená mikina Ľahká'); await p.selectOption('[name=category_id]', {label:'oblecenie/mikiny'});
+ await p.selectOption('[name=product_type]', 'clothing'); await p.fill('[name=price]', '29.90'); await p.fill('[name=compare_price]', '39.90'); await p.fill('[name=stock]', '10');
+ await p.fill('[name=summary]', 'Ľahká mikina na jar & jeseň <b>bold</b>'); await p.fill('[name=weight_g]', '400'); await p.fill('[name=tags]', 'jar, novinka');
+ await p.setInputFiles('input[name="image_upload[]"]', [L.S+'/tmp/red.jpg', L.S+'/tmp/blue.png']);
+ await Promise.all([p.waitForLoadState(), p.click('main form button[type=submit]:has-text("Uložiť")')]); await p.waitForTimeout(800);
+ console.log('URL', p.url(), 'FLASH', await L.flash(p));
+ console.log((await p.innerText('main')).slice(0, 6000));
+ await p.screenshot({path:L.S+'/shots/sk-product-saved.png',fullPage:true});
+ console.log(log.join('\n')); await b.close(); })();

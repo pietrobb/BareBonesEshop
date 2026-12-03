@@ -1,0 +1,14 @@
+== php emailleak.php <tree at ffbe94e>
+plain img (expected: refused)                 => REFUSED: Links with a one-time token (reset_url) may only be a whole link (href="{{…}}") or stand alone in the text, not part of another address.
+img with " href='" inside src (bypass)        => REFUSED: Links with a one-time token (reset_url) may only be a whole link (href="{{…}}") or stand alone in the text, not part of another address.
+css url in style block (bypass)               => REFUSED: Links with a one-time token (reset_url) may only be a whole link (href="{{…}}") or stand alone in the text, not part of another address.
+== php emailleak_all.php <tree at ffbe94e>
+account_email_verification   verify_url             plain:refused  bypass:refused (Links with a one-time token (verify_url) may only be a whole link (href="{{…}}") or stand alone in the text, not part of another address.)
+account_offer                claim_url              plain:refused  bypass:refused (Links with a one-time token (claim_url) may only be a whole link (href="{{…}}") or stand alone in the text, not part of another address.)
+account_password_reset       reset_url              plain:refused  bypass:refused (Links with a one-time token (reset_url) may only be a whole link (href="{{…}}") or stand alone in the text, not part of another address.)
+back_in_stock_confirm        confirm_url            plain:refused  bypass:refused (Links with a one-time token (confirm_url) may only be a whole link (href="{{…}}") or stand alone in the text, not part of another address.)
+cart_reminder                unsubscribe_url        plain:refused  bypass:refused (Links with a one-time token (unsubscribe_url) may only be a whole link (href="{{…}}") or stand alone in the text, not part of another address.)
+cart_reminder                cart_url               plain:refused  bypass:refused (Links with a one-time token (cart_url) may only be a whole link (href="{{…}}") or stand alone in the text, not part of another address.)
+invoice_issued               invoice_download_url   plain:refused  bypass:refused (Links with a one-time token (invoice_download_url) may only be a whole link (href="{{…}}") or stand alone in the text, not part of another address.)
+order_payment_link           pay_url                plain:refused  bypass:refused (Links with a one-time token (pay_url) may only be a whole link (href="{{…}}") or stand alone in the text, not part of another address.)
+refund_account               iban_url               plain:refused  bypass:refused (Links with a one-time token (iban_url) may only be a whole link (href="{{…}}") or stand alone in the text, not part of another address.)

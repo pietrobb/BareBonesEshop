@@ -1,0 +1,9 @@
+php-l rc=0
+phpstan rc=0
+static-analysis rc=0
+i18n-parity rc=0
+quality-gates rc=0
+eslint rc=0
+npm-audit rc=0
+crlf=0
+DONE
