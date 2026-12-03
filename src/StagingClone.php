@@ -56,6 +56,84 @@ final class StagingClone
     private static bool $localized = false;
     /** The table that marks a MySQL database as this staging copy's: a refresh replaces no other database. */
     public const DB_MARKER_TABLE = 'bbe_staging_copy';
+    /** R71 (review round 30, high 2): tests only — called between a path's check and its use (point, path). */
+    private static ?Closure $raceHook = null;
+
+    public static function setRaceHook(?Closure $hook): void
+    {
+        self::$raceHook = $hook;
+    }
+
+    private static function race(string $point, string $path): void
+    {
+        if (self::$raceHook !== null) (self::$raceHook)($point, $path);
+    }
+
+    /**
+     * R71 (review round 30, high 2): why another account could swap entries of $dir (for a link to live's directory) while
+     * this process deletes or opens files there by path; null when none can. $dir (when it exists) must be a real directory
+     * of this process's account that neither its group nor others may write; every directory above it root's or this
+     * account's, writable by others only with the sticky bit. Was: the path was checked, then used — the staging account,
+     * owner of the copy's private directory, swapped db/ for a link in between, and live's database was deleted or
+     * detached. Without POSIX (Windows) nothing is checked.
+     */
+    public static function foreignWritable(string $dir): ?string
+    {
+        if (!function_exists('posix_geteuid')) return null;
+        $euid = posix_geteuid();
+        $own = true;
+        for ($path = self::normal($dir); ; $path = dirname($path)) {
+            clearstatcache(true, $path);
+            $s = @lstat($path);
+            if (is_array($s)) {
+                $mode = (int)$s['mode'];
+                if (($mode & 0170000) !== 0040000) return self::say('foreign_link', '{path} is not a real directory (a symbolic link?): refused', ['path' => $path]);
+                $foreign = $own ? (int)$s['uid'] !== $euid || ($mode & 0022) !== 0
+                    : !in_array((int)$s['uid'], [0, $euid], true) || (($mode & 0022) !== 0 && ($mode & 01000) === 0);
+                if ($foreign) {
+                    return self::say('foreign_writable', '{path} (owner {owner}, mode {mode}) can be changed by another account than this one (uid {uid}): refused.'
+                        . ' Run it as the account that owns the staging directories, and let only that account write them (chmod go-w)',
+                        ['path' => $path, 'owner' => (int)$s['uid'], 'mode' => sprintf('%04o', $mode & 07777), 'uid' => $euid]);
+                }
+            }
+            $own = false;
+            if (dirname($path) === $path) return null;
+        }
+    }
+
+    /** Throws when foreignWritable() refuses one of $dirs. */
+    private static function assertOwnDirs(string ...$dirs): void
+    {
+        foreach ($dirs as $dir) {
+            if (($why = self::foreignWritable($dir)) !== null) throw new RuntimeException($why);
+        }
+    }
+
+    /**
+     * R71 (review round 30, high 2): removes the entry $name of $parent (a directory this account alone may write) without
+     * following a link put there after it was checked: the entry is first renamed (which moves a link, never its target),
+     * and only what was renamed is looked at. Returns false when it was a link (removed as a link).
+     */
+    private static function discard(string $parent, string $name): bool
+    {
+        $path = $parent . '/' . $name;
+        self::race('discard', $path);
+        if (!is_link($path) && !file_exists($path)) return true;
+        $moved = $parent . '/.staging-discard-' . bin2hex(random_bytes(8));
+        if (!rename($path, $moved)) throw new RuntimeException("Cannot remove {$path}");
+        clearstatcache(true, $moved);
+        if (is_link($moved) || !is_dir($moved)) {
+            $link = is_link($moved);
+            unlink($moved);
+            return !$link;
+        }
+        self::assertOwnDirs($moved);
+        foreach ((array)scandir($moved) as $entry) {
+            if ($entry !== '.' && $entry !== '..') self::discard($moved, (string)$entry);
+        }
+        rmdir($moved);
+        return true;
+    }
 
     /**
      * Gateway settings kept only when they are test-mode ones (staging never charges real money). R66 (review 26,
@@ -302,6 +380,9 @@ final class StagingClone
             'nginx_prefix' => $prefix, 'status' => 'cloning'];
         StagingRegistry::save($plan['live_private'], $record, $plan['config']);
         self::notAsRootThere($plan, $log);
+        // R71 (review round 30, high 2): this process deletes, writes and opens there by path — only where no other account
+        // can swap an entry for a link meanwhile (the copy's directories this account's alone).
+        self::assertOwnDirs($target, $private);
         $within = [$target, $private];
         self::ensureDir($target, 0755, [$target]);
         self::ensureDir($private, 0700, [$private]);
@@ -345,18 +426,24 @@ final class StagingClone
         }
 
         $config = $plan['config'];
+        $fresh = '';
         if ($plan['driver'] === 'sqlite') {
             $db = (string)$config['db_sqlite_path'];
             if (!str_starts_with(self::normal($db), $private . '/')) throw new RuntimeException('The staging SQLite database is not inside the staging private directory');
+            // R71 (review round 30, high 2): the old database goes with its directory (discardSqlite()); the snapshot is
+            // written under a new random name, opened without being created, checked to be that file, and only then
+            // renamed to the database's name. A directory swapped for a link to live's meanwhile has no such file: no
+            // open, no detach() on live's database (was: unlink()/VACUUM INTO/open, each by path).
+            self::discardSqlite(self::normal($db), $private);
             self::ensureDir(dirname($db), 0700, $within);
-            // is_file() follows a link: a dangling one left there made VACUUM INTO write wherever it pointed.
-            foreach (['', '-wal', '-shm', '-journal'] as $suffix) if (is_link($db . $suffix) || file_exists($db . $suffix)) unlink($db . $suffix);
+            $fresh = dirname($db) . '/.' . basename($db) . '.' . bin2hex(random_bytes(8)) . '.staging-new';
             $liveDb = new PDO('sqlite:' . $plan['live_sqlite'], null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
             // One consistent snapshot of the live database while the shop keeps running.
-            $liveDb->exec('VACUUM INTO ' . $liveDb->quote($db));
+            $liveDb->exec('VACUUM INTO ' . $liveDb->quote($fresh));
             $liveDb = null;
-            @chmod($db, 0600);
-            $staging = new PDO('sqlite:' . $db, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            @chmod($fresh, 0600);
+            self::race('open', $fresh);
+            $staging = self::openOwnSqlite($fresh, $private, (string)$plan['live_sqlite']);
         } else {
             $live = $plan['live_db'];
             $mysql = new MysqlUpdateDatabaseBackup((string)$live['db_host'], (int)($live['db_port'] ?? 3306), (string)$live['db_name'], (string)$live['db_user'],
@@ -376,6 +463,12 @@ final class StagingClone
         $log(self::say('log_detached', 'cleared on staging: {list}', ['list' => implode(', ', self::detach($staging))]));
         $erasureCursor = (int)$record['erasures_after_id'];
         $staging = null;
+        if ($plan['driver'] === 'sqlite') {
+            // Only a file of that random name moves: in a directory swapped for a link meanwhile there is none to move.
+            $db = (string)$config['db_sqlite_path'];
+            self::race('rename', $fresh);
+            if (!rename($fresh, $db)) throw new RuntimeException("Cannot move the staging database to {$db}");
+        }
 
         $configFile = $target . '/config.php';
         self::writeFile($configFile, "<?php\n// Staging copy of {$root} (cli/staging-clone.php, " . gmdate('c') . "). Never point it at the live database.\nreturn "
@@ -747,12 +840,7 @@ final class StagingClone
             }
         } else {
             $db = self::normal((string)$record['db_sqlite_path']);
-            foreach (['', '-wal', '-shm', '-journal'] as $suffix) {
-                if (is_link($db . $suffix) || file_exists($db . $suffix)) {
-                    unlink($db . $suffix);
-                    if ($suffix === '') $lines[] = self::say('m_sqlite_deleted', 'SQLite copy {path} deleted', ['path' => $db]);
-                }
-            }
+            if (self::discardSqlite($db, $private)) $lines[] = self::say('m_sqlite_deleted', 'SQLite copy {path} deleted', ['path' => $db]);
         }
         // Invoices, mails in the log sink, queued jobs and sessions name customers too.
         foreach (['invoices', 'logs', 'jobs', 'sessions', 'cache', 'backups', 'updates', 'restore-recovery'] as $dir) {
@@ -1153,17 +1241,57 @@ final class StagingClone
             . ' directory to the account the web server runs as (chown -R) before you use it');
     }
 
+    /**
+     * R71 (review round 30, high 2): deletes the copy's SQLite database with its -wal/-shm/-journal. Its directory (unless it
+     * is the private directory itself) goes as a whole through discard(), so a db/ swapped for a link to live's directory
+     * loses only the link (was: unlink() of each file by path). Returns whether the database file was there.
+     */
+    private static function discardSqlite(string $db, string $private): bool
+    {
+        $dir = dirname($db);
+        self::assertOwnDirs($private, $dir);
+        $existed = is_link($db) || file_exists($db);
+        if ($dir !== $private && str_starts_with($dir, $private . '/')) {
+            self::assertOwnDirs(dirname($dir));
+            self::discard(dirname($dir), basename($dir));
+        } else {
+            foreach (['', '-wal', '-shm', '-journal'] as $suffix) self::discard($dir, basename($db) . $suffix);
+        }
+        return $existed;
+    }
+
+    /**
+     * R71 (review round 30, high 2): opens the copy's SQLite file $file without creating it (a directory swapped for a link
+     * meanwhile has no file of that name) and checks that what is open is a file inside the copy's private directory and
+     * not live's database.
+     */
+    private static function openOwnSqlite(string $file, string $private, string $liveSqlite): PDO
+    {
+        $options = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION];
+        if (defined('PDO::SQLITE_ATTR_OPEN_FLAGS')) $options[PDO::SQLITE_ATTR_OPEN_FLAGS] = PDO::SQLITE_OPEN_READWRITE;
+        $db = new PDO('sqlite:' . $file, null, null, $options);
+        $opened = '';
+        foreach ($db->query('PRAGMA database_list')->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            if (($row['name'] ?? '') === 'main') $opened = (string)$row['file'];
+        }
+        $real = self::normal((string)realpath($opened));
+        $home = self::normal((string)realpath($private));
+        $a = $opened !== '' ? @stat($opened) : false;
+        $b = $liveSqlite !== '' ? @stat($liveSqlite) : false;
+        $isLive = is_array($a) && is_array($b) && (int)$a['ino'] !== 0 && $a['dev'] === $b['dev'] && $a['ino'] === $b['ino'];
+        if ($opened === '' || $home === '' || !str_starts_with($real, $home . '/') || $isLive) {
+            $db = null;
+            throw new RuntimeException(self::say('opened_foreign', 'The staging database {path} opened as {opened}, which is not the copy\'s: refused, nothing was changed there',
+                ['path' => $file, 'opened' => $opened]));
+        }
+        return $db;
+    }
+
+    /** R71 (review round 30, high 2): through discard() in a parent only this account may write (was: is_link(), then scandir() by path). */
     private static function removeTree(string $path): void
     {
-        if (is_link($path) || is_file($path)) {
-            unlink($path);
-            return;
-        }
-        if (!is_dir($path)) return;
-        foreach ((array)scandir($path) as $entry) {
-            if ($entry !== '.' && $entry !== '..') self::removeTree($path . '/' . $entry);
-        }
-        rmdir($path);
+        self::assertOwnDirs(dirname($path));
+        self::discard(dirname($path), basename($path));
     }
 
     private static function absolute(string $path, string $name): string
