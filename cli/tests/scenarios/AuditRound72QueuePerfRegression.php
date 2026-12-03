@@ -10,16 +10,23 @@ $pdo ??= test_commerce_fixture();
 echo "\n--- R71 medium 5/6/7, R72 medium 6/7: migration and list reads by index, new parcels first, mail retried, failed jobs requeued ---\n";
 $r72qRoot = dirname(TEST_CLI_DIR);
 $r72qMysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
-// SQLite: the plan's details. MySQL (a few test rows may make any plan cheapest): the read order and the dependent subqueries.
-$r72qPlan = static function (string $sql) use ($pdo, $r72qMysql): string {
+// SQLite: the plan's details, on a freshly migrated database (the suite's has ANALYZE statistics of a few rows, with which
+// a scan is rightly cheapest). MySQL (a few test rows may make any plan cheapest): the read order and the dependent subqueries.
+$r72qPlanDb = $pdo;
+if (!$r72qMysql) {
+    $r72qPlanPath = test_fixture_path('r72q-plan');
+    $r72qPlanDb = new PDO('sqlite:' . $r72qPlanPath, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+    (new Migrator($r72qPlanDb, $r72qRoot . '/migrations', $r72qPlanPath . '.lock'))->apply(static fn($m) => null);
+}
+$r72qPlan = static function (string $sql) use ($r72qPlanDb, $r72qMysql): string {
     $sql = preg_replace('/:[a-z]+/', '?', $sql);
-    $stmt = $pdo->prepare(($r72qMysql ? 'EXPLAIN ' : 'EXPLAIN QUERY PLAN ') . $sql);
+    $stmt = $r72qPlanDb->prepare(($r72qMysql ? 'EXPLAIN ' : 'EXPLAIN QUERY PLAN ') . $sql);
     $stmt->execute(array_fill(0, substr_count($sql, '?'), 'default'));
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
     return implode(' | ', $r72qMysql ? array_map(static fn(array $r): string => "{$r['select_type']} {$r['table']}", $rows) : array_column($rows, 'detail'));
 };
-$r72qIndex = static function (string $table, string $index) use ($pdo, $r72qMysql): bool {
-    $stmt = $pdo->prepare($r72qMysql ? 'SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?'
+$r72qIndex = static function (string $table, string $index) use ($r72qPlanDb, $r72qMysql): bool {
+    $stmt = $r72qPlanDb->prepare($r72qMysql ? 'SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?'
         : "SELECT 1 FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND name = ?");
     $stmt->execute([$table, $index]);
     return (bool)$stmt->fetchColumn();

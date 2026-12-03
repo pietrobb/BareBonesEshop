@@ -190,7 +190,8 @@ StockAlerts::setConfigForTesting($cfg);
         static fn(?array $job): bool => ($job['type'] ?? '') === 'fault_fixture_unknown' && !JobQueue::isReady($job)
     );
     assert_equals(1, count($imRetryJobs), 'Incident: real worker fault remains queued for retry');
-    assert_equals('worker.job_failed', array_values($imRetryJobs)[0]['last_error'], 'Incident: worker retry error is stable and contains no raw exception');
+    // R72 medium 7: the exception class is kept (a code-like message would be too); the free-text message is not.
+    assert_equals('worker.job_failed (RuntimeException)', array_values($imRetryJobs)[0]['last_error'], 'Incident: worker retry error is stable and contains no raw exception message');
     assert_equals('incident-regression-correlation', array_values($imRetryJobs)[0]['correlation_id'], 'Incident: worker preserves correlation across retry');
     JobQueue::setDir($imRoot . '/jobs');
     $imLog = (string)file_get_contents($imRoot . '/application.jsonl');
