@@ -522,6 +522,10 @@ class ApiV1 {
         if ($to === 'refunded' || ($current && OrderWorkflow::returnsMoney($current, $to))) ApiAuth::requireScope($client, 'refunds:write');
 
         return self::idempotentWrite($client, $key, 'POST', $path, $body, static function() use ($orderId, $to, $note, $client, $acknowledged): array {
+            // R71 (review round 30, medium 12): the order row lock comes before the first read. MySQL's REPEATABLE READ fixes the
+            // snapshot at the first plain read; read before a concurrent edit committed, the cancellation released the lines
+            // the edit had already replaced and the new lines' reservations stayed held for ever.
+            Orders::lockWithin($orderId);
             $order = self::externalOrder($orderId);
             $mayRefund = (bool)array_intersect(['refunds:write', '*'], $client['scopes'] ?? []);
             $reason = OrderWorkflow::adminRejection($order, $to, $mayRefund, $acknowledged);
