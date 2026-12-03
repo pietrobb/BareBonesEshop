@@ -297,7 +297,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     elseif ($action === 'erase_account' && Customers::isLoggedIn()) {
         $cid = (int)$_SESSION['customer_id'];
         $confirm = (string)($_POST['confirm'] ?? '');
-        if (strtoupper(trim($confirm)) !== 'DELETE') {
+        if (!AccountViewModel::eraseConfirmed($confirm)) { // R72 (review round 31, low 16): the word of the customer's language (was: "DELETE")
             $flash = $t('account.gdpr_erase_confirm_required');
             $flashType = 'error';
             $p = 'privacy';
@@ -318,7 +318,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } catch (Throwable $ex) {
                 $errorId = bin2hex(random_bytes(6));
                 Logger::phpLog("GDPR erase failed [{$errorId}] for customer #{$cid}: " . $ex->getMessage());
-                $flash = $t('account.gdpr_erase_failed') . " ({$errorId})";
+                $flash = I18n::format($ex instanceof GdprSaltPending ? 'account.gdpr_erase_pending' : 'account.gdpr_erase_failed', ['id' => $errorId]); // R63 g (R71): was "Erasure failed (id)"
                 $flashType = 'error';
                 $p = 'privacy';
             }

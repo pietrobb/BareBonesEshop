@@ -15,8 +15,8 @@ class EmailTemplates {
         'customer_name' => 'Jana Nováková', 'customer_email' => 'jana.novakova@example.com', 'shop_name' => 'BareBones Shop',
         'order_number' => 'SK-2026-000123', 'order_status' => 'pending', 'order_total' => '59,90 €',
         'items' => [
-            ['name' => 'Tričko Basic', 'sku' => 'TS-001', 'quantity' => 2, 'total' => '39,80 €'],
-            ['name' => 'Šiltovka Classic', 'sku' => 'CAP-002', 'quantity' => 1, 'total' => '20,10 €'],
+            ['name' => 'Tričko Basic', 'sku' => 'TS-001', 'quantity' => 2, 'unit_price' => '19,90 €', 'total' => '39,80 €'],
+            ['name' => 'Šiltovka Classic', 'sku' => 'CAP-002', 'quantity' => 1, 'unit_price' => '20,10 €', 'total' => '20,10 €'],
         ],
         'bank_transfer' => true, 'bank_beneficiary' => 'BareBones s.r.o.', 'bank_iban' => 'SK31 1200 0000 1987 4263 7541',
         'bank_bic' => 'TATRSKBX', 'bank_amount' => '59,90 €', 'bank_vs' => '2026000123', 'bank_message' => 'SK-2026-000123', 'bank_due_date' => '2026-10-27',

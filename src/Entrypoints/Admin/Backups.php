@@ -13,6 +13,17 @@ function backupsDone(?string $error = null): never {
     exit;
 }
 
+/**
+ * R71 (review round 30, low 17): a failed backup action in the admin's language; the error (technical, English) is the
+ * detail line, with the shop's and its private directory's absolute paths shortened (was: the bare message with them).
+ */
+function backupsFailed(string $key, Throwable $e): never {
+    $config = Security::config();
+    $paths = array_filter([(string)($config['private_runtime_dir'] ?? '') => '<private>', dirname(__DIR__, 3) => '<shop>'], static fn(string $to, string $from): bool => $from !== '', ARRAY_FILTER_USE_BOTH);
+    setFlash('err', I18n::format($key, ['reason' => I18n::t('admin.backups.reason_detail')]), [strtr($e->getMessage(), $paths)]);
+    backupsDone();
+}
+
 /** R70 (review round 29, low): B, kB, MB and GB (was: kB and MB only — 3 GB read "3072,0 MB", 512 B "1 kB"). */
 function backupsSize(int $bytes): string {
     $decimal = I18n::locale() === 'en' ? '.' : ',';
@@ -130,7 +141,7 @@ function handleBackupsCreate(): void {
         setFlash('ok', I18n::format('admin.backups.created', ['path' => (string)$meta['remote_path']]));
     } catch (Throwable $e) {
         Logger::exception('backup.admin_failed', $e);
-        backupsDone(I18n::format('admin.backups.failed', ['reason' => $e->getMessage()]));
+        backupsFailed('admin.backups.failed', $e);
     }
     backupsDone();
 }
@@ -165,7 +176,7 @@ function handleBackupsRestore(): void {
         $result = BackupAdmin::restore($path, ($_POST['files'] ?? '') === '1', Security::adminUser());
     } catch (Throwable $e) {
         Logger::exception('backup.admin_restore_failed', $e);
-        backupsDone(I18n::format('admin.backups.restore_failed', ['reason' => $e->getMessage()]));
+        backupsFailed('admin.backups.restore_failed', $e);
     }
     setFlash($result['code'] === 0 ? 'ok' : 'err', I18n::format($result['code'] === 0 ? 'admin.backups.restored' : 'admin.backups.restore_failed',
         ['path' => $path, 'reason' => (string)end($result['lines'])]), $result['lines']);
@@ -181,7 +192,7 @@ function handleBackupsLeftovers(): void {
         setFlash('ok', I18n::format('admin.backups.leftovers_removed', ['count' => (string)$removed]));
     } catch (Throwable $e) {
         Logger::exception('backup.admin_leftovers_failed', $e);
-        backupsDone(I18n::format('admin.backups.failed', ['reason' => $e->getMessage()]));
+        backupsFailed('admin.backups.failed', $e);
     }
     backupsDone();
 }
@@ -200,7 +211,7 @@ function handleBackupsUpload(): void {
         setFlash('ok', I18n::format('admin.backups.uploaded', ['path' => $path]));
     } catch (Throwable $e) {
         Logger::exception('backup.admin_upload_failed', $e);
-        backupsDone(I18n::format('admin.backups.upload_failed', ['reason' => $e->getMessage()]));
+        backupsFailed('admin.backups.upload_failed', $e);
     }
     backupsDone();
 }

@@ -7,6 +7,23 @@ class CheckoutService {
     /** Longest contact and address fields a checkout accepts (characters); customer_name/email/phone are VARCHAR(191) on MySQL. */
     public const FIELD_MAX_LENGTH = ['name' => 191, 'email' => 191, 'phone' => 40, 'street' => 200, 'city' => 100, 'zip' => 20, 'company' => 255]
         + OrderAddress::BILLING_FIELDS;
+    /** HTML checkout fields a refusal code points at when the refusal names no field itself (aria-invalid + focus). */
+    public const ERROR_FIELDS = ['checkout.error.name_required' => 'name', 'checkout.error.email_required' => 'email', 'checkout.error.email_invalid' => 'email',
+        'checkout.error.phone_invalid' => 'phone', 'checkout.error.phone_required_home' => 'phone', 'checkout.error.phone_country_home' => 'phone',
+        'checkout.error.phone_invalid_home' => 'phone', 'checkout.error.address_required' => 'street', 'checkout.error.house_number_home' => 'street',
+        'checkout.error.street_too_long_home' => 'street', 'checkout.error.city_too_long_home' => 'city', 'checkout.error.name_too_long_home' => 'name',
+        'checkout.error.zip_invalid' => 'zip'];
+
+    /** The HTML checkout field a refused order marks aria-invalid and focuses: [field => true], or [] when it names none. */
+    public static function invalidFields(array $placed): array {
+        $field = (string)($placed['field'] ?? '') ?: (self::ERROR_FIELDS[(string)($placed['error_code'] ?? '')] ?? '');
+        return $field === '' ? [] : [$field => true];
+    }
+
+    /** R72 (review round 31, low 16): a phone number is digits (at least six) with spaces, dashes, brackets, dots, a slash and a leading "+". */
+    public static function phoneLooksValid(string $phone): bool {
+        return preg_match('~^\+?[0-9 ()./-]+$~', $phone) === 1 && preg_match_all('/[0-9]/', $phone) >= 6;
+    }
 
     /**
      * R51 (low): Unicode bidi controls (U+202E RIGHT-TO-LEFT OVERRIDE and the other embeddings, overrides, isolates and
@@ -453,6 +470,21 @@ class CheckoutService {
         return ['methods' => $methods, 'selected' => $selected, 'shipping' => $shipping];
     }
 
+    /**
+     * R72 (review round 31, low 16): why purchase on invoice is not offered to a company buyer whose order exceeds the
+     * credit it has left ('' when it is offered or never would be). Was: the method silently missing from the list.
+     */
+    public static function invoiceOverLimitNotice(array $methods, ?int $customerId, string $country, string $currency, string $shippingMethod, int $amount, Closure $price): string {
+        if ($customerId === null || $shippingMethod === '') return '';
+        foreach ($methods as $method) if (($method['service_type'] ?? '') === 'invoice') return '';
+        $left = Customers::invoiceCreditLeft($customerId);
+        if ($left === null || $amount <= $left) return '';
+        foreach (PaymentService::availableMethods($country, $currency, $left, $shippingMethod, $customerId) as $method) {
+            if (($method['service_type'] ?? '') === 'invoice') return I18n::format('checkout.invoice_over_limit', ['credit' => $price($left)]);
+        }
+        return '';
+    }
+
     /** A payment quote whose fee includes the carrier's COD surcharge (already charged under the order's VAT scenario). */
     public static function withCodSurcharge(array $payment, int $surcharge): array {
         if ($surcharge <= 0) return $payment;
@@ -539,7 +571,9 @@ class CheckoutService {
         $typed = array_map('strval', array_keys($typed));
         usort($typed, static fn(string $a, string $b): int => strlen($b) <=> strlen($a));
         // R65: case-insensitive for every letter (str_ireplace() folds ASCII only: "JÁN NOVÁK" passed for "Ján Novák").
-        foreach ($typed as $value) $message = (string)(preg_replace('/' . preg_quote($value, '/') . '/iu', '[input]', $message) ?? str_ireplace($value, '[input]', $message));
+        // R63 (low f, open in R71): whole words and numbers only (was: inside them, "Str" of a street made "Integrity
+        // con[input]aint" and a zip "101" took a piece of an order number).
+        foreach ($typed as $value) $message = (string)(preg_replace('/(?<![\p{L}\p{N}])' . preg_quote($value, '/') . '(?![\p{L}\p{N}])/iu', '[input]', $message) ?? str_ireplace($value, '[input]', $message));
         // R65: the phone in another format: national (0905 123 456) for an international one typed (+421 905 123 456), or back.
         if ($phones !== []) {
             $message = (string)preg_replace_callback('/(?<![\w+])\+?\d[\d \-\/.()]{5,}\d(?!\w)/', static function (array $m) use ($phones): string {

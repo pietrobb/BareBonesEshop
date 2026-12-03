@@ -95,6 +95,7 @@ class Import {
         $imported = 0;
         $errors = [];
         $noDownload = [];
+        $missingImages = [];
         $batchSize = 500;
         $batch = 0;
         $limitExceeded = false;
@@ -123,12 +124,12 @@ class Import {
                 $lineNum++;
                 // Commit in batches for performance (counting every row, so a run of bad rows heartbeats too)
                 if (++$batch > $batchSize) {
-                    self::flushBatch($pending, $imported, $errors, $noDownload, $db, $productTypeOverride);
+                    self::flushBatch($pending, $imported, $errors, $noDownload, $missingImages, $db, $productTypeOverride);
                     $heartbeat();
                     $batch = 1;
                 }
                 if ($lineNum > self::MAX_ROWS + 1) {
-                    self::flushBatch($pending, $imported, $errors, $noDownload, $db, $productTypeOverride);
+                    self::flushBatch($pending, $imported, $errors, $noDownload, $missingImages, $db, $productTypeOverride);
                     $errors[] = 'CSV exceeds the 100000 row limit; earlier committed batches remain imported';
                     $limitExceeded = true;
                     break;
@@ -138,7 +139,7 @@ class Import {
                 // that variant (importVariantRow()). Was (R65): skipped without a word, so its edited price and stock were lost.
                 $pending[] = [$lineNum, $fields];
             }
-            self::flushBatch($pending, $imported, $errors, $noDownload, $db, $productTypeOverride);
+            self::flushBatch($pending, $imported, $errors, $noDownload, $missingImages, $db, $productTypeOverride);
         } catch (Throwable $e) {
             // R66 (review round 26, low): the batches before the failing one stay committed: their pages must not stay cached.
             fclose($handle);
@@ -160,6 +161,7 @@ class Import {
             'encoding' => $encoding, // 'windows-1250' when the file was converted
             'delimiter' => $delimiter,
             'no_download' => $noDownload, // downloadable SKUs imported without an active file (first 50)
+            'missing_images' => $missingImages, // SKUs imported with an image file the shop does not have (first 50)
         ];
     }
 
@@ -168,16 +170,18 @@ class Import {
      * @param list<array{0:int,1:?array}> $pending emptied
      * @param list<string> $errors
      * @param list<string> $noDownload
+     * @param list<string> $missingImages
      */
-    private static function flushBatch(array &$pending, int &$imported, array &$errors, array &$noDownload, PDO $db, ?string $productTypeOverride): void {
+    private static function flushBatch(array &$pending, int &$imported, array &$errors, array &$noDownload, array &$missingImages, PDO $db, ?string $productTypeOverride): void {
         if ($pending === []) return;
         $rows = $pending;
         $room = 50 - count($noDownload);
-        [$batchImported, $batchErrors, $batchNoDownload] = Db::retryDeadlocks(
+        [$batchImported, $batchErrors, $batchNoDownload, $batchMissingImages] = Db::retryDeadlocks(
             static fn(): array => self::importBatch($rows, $db, $productTypeOverride, $room), $db);
         $imported += $batchImported;
         array_push($errors, ...$batchErrors);
         array_push($noDownload, ...$batchNoDownload);
+        array_push($missingImages, ...array_slice($batchMissingImages, 0, max(0, 50 - count($missingImages))));
         $pending = [];
         Db::yieldWriteLock();
     }
@@ -186,12 +190,13 @@ class Import {
      * One batch of import() rows ([line, data], data null for a row of the wrong column count) in the open transaction.
      * A row that fails rolls back to its savepoint and is reported; a deadlock ends the whole transaction and is thrown.
      * @param list<array{0:int,1:?array}> $rows
-     * @return array{0:int,1:list<string>,2:list<string>} rows imported, errors, downloadable SKUs without a file
+     * @return array{0:int,1:list<string>,2:list<string>,3:list<string>} rows imported, errors, downloadable SKUs without a file, SKUs with a missing image
      */
     private static function importBatch(array $rows, PDO $db, ?string $productTypeOverride, int $noDownloadRoom): array {
         $imported = 0;
         $errors = [];
         $noDownload = [];
+        $missingImages = [];
         $skus = [];
         foreach ($rows as [, $data]) {
             if ($data !== null && is_string($data['sku'] ?? null) && trim($data['sku']) !== '') $skus[] = trim($data['sku']);
@@ -217,13 +222,33 @@ class Import {
                 // R57 (review round 22, low): a downloadable product without its file is "sold out" until one is uploaded.
                 $rowSku = trim((string)($data['sku'] ?? ''));
                 if ($rowType === 'downloadable' && count($noDownload) < $noDownloadRoom && !VariantAvailability::hasDownload($rowSku)) $noDownload[] = $rowSku;
+                // R72 (review round 31, low 15): an image named by a file the shop does not have is reported (was: imported
+                // as a broken image without a word).
+                if (array_key_exists('image', $data) && self::missingImages((string)$data['image']) !== []) $missingImages[] = $rowSku;
             } catch (\Throwable $e) {
                 if (Db::deadlocked($e)) throw $e; // the savepoint went with the transaction: Db::retryDeadlocks() runs the batch again
                 $db->exec('ROLLBACK TO SAVEPOINT row_import');
                 $errors[] = Str::clip("Line {$lineNum} (SKU: " . Str::clip((string)($data['sku'] ?? '?'), 64) . "): " . $e->getMessage());
             }
         }
-        return [$imported, $errors, $noDownload];
+        return [$imported, $errors, $noDownload, $missingImages];
+    }
+
+    /**
+     * The images of an image cell that point at a local file the shop does not have: a bare name (uploads/full/<name>,
+     * StorefrontViewModel::imageUrl()) or an /uploads/ path. URLs are not fetched.
+     * @return list<string>
+     */
+    public static function missingImages(string $cell): array {
+        $root = dirname(__DIR__);
+        $missing = [];
+        foreach (self::pipeList($cell) as $image) {
+            $image = trim((string)$image);
+            if ($image === '' || preg_match('#^https?://#i', $image)) continue;
+            $path = str_starts_with($image, '/') ? $root . $image : $root . '/uploads/full/' . ltrim(str_replace('\\', '/', $image), '/');
+            if (str_contains($image, '..') || !is_file($path)) $missing[] = $image;
+        }
+        return $missing;
     }
 
     /**

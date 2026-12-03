@@ -58,10 +58,9 @@ class Shipping {
                 if (is_int($own['free_above']) && $own['free_above'] >= 0) $method['free_above'] = $own['free_above'];
                 elseif ($own['free_above'] === null) unset($method['free_above']);
             }
-            if (is_string($own['delivery_days'] ?? null)) {
-                if (trim($own['delivery_days']) === '') unset($method['delivery_days']);
-                else $method['delivery_days'] = $own['delivery_days'];
-            }
+            // R63 (low a, open in R71): an emptied field means "no delivery time" (was: unset, so checkout showed
+            // shipping.json's "5-7" / "1-2" the merchant had just removed).
+            if (is_string($own['delivery_days'] ?? null)) $method['delivery_days'] = trim($own['delivery_days']);
             foreach (is_array($own['rates'] ?? null) ? $own['rates'] : [] as $zone => $rate) {
                 if (!isset($zones[$zone])) continue;
                 if ($rate === null) {

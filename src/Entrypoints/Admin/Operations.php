@@ -145,6 +145,8 @@ function handleImportUpload(): void {
     };
     // R57 (review round 22, low): downloadable products imported without their file are "sold out" until one is uploaded.
     if (!empty($result['no_download'])) $encodingNote .= ' ' . strtr(I18n::t('admin.import.no_download'), ['{skus}' => implode(', ', $result['no_download'])]);
+    // R72 (review round 31, low 15): products imported with an image file the shop does not have.
+    if (!empty($result['missing_images'])) $encodingNote .= ' ' . strtr(I18n::t('admin.import.missing_images'), ['{skus}' => implode(', ', $result['missing_images'])]);
     if ($result['success'] && $errCount === 0) {
         setFlash('ok', strtr(I18n::t('admin.import.done'), ['{count}' => (string)$result['imported']]) . $encodingNote);
     } else {

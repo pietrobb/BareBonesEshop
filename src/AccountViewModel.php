@@ -7,6 +7,12 @@ final class AccountViewModel
     /** Rma::create() error codes the returns page names after its generic error (?msg=). */
     private const RETURN_ERROR_CODES = ['invalid_order', 'order_not_returnable', 'not_owner', 'reason_required', 'no_items'];
 
+    /** The account erasure is confirmed by the word of the customer's language, in any letter case. */
+    public static function eraseConfirmed(string $typed): bool
+    {
+        return mb_strtoupper(trim($typed)) === mb_strtoupper(I18n::t('account.gdpr_erase_word'));
+    }
+
     public static function build(
         string $page,
         ?array $customer,
@@ -68,7 +74,8 @@ final class AccountViewModel
             $model['profile'] = array_merge($customer, array_intersect_key($fieldValues, ['name' => 1, 'phone' => 1]));
             $model['profile_errors'] = array_map(static fn(mixed $key): string => I18n::t((string)$key), array_intersect_key($fieldErrors, ['name' => 1, 'phone' => 1]));
             $model['locales'] = array_map(static fn(string $locale): array => [
-                'code' => $locale, 'selected' => $locale === (string)$customer['locale'],
+                // R72 (review round 31, low 16): the language by its own name (was: the code only).
+                'code' => $locale, 'name' => I18n::localeName($locale), 'selected' => $locale === (string)$customer['locale'],
             ], $supportedLocales);
         } elseif ($page === 'privacy') {
             // The same cookie (cc_v1, legacy cookie_consent as fallback) the banner and the marketing hooks honour.

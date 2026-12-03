@@ -32,7 +32,8 @@ try {
         . "    public static function guarded(): void { if (method_exists('DataOverrides', 'readStores')) DataOverrides::readStores(); }\n}\n");
     file_put_contents($r62uRoot . '/tree/migrations/20991231000000_r62_probe.php',
         "<?php\nreturn new class { public function up(PDO \$db, bool \$isSqlite): void { R62Probe::outer(); R62Probe::guarded(); } };\n");
-    $r62uProbe = (new UpdaterCompat($r62uRoot . '/tree'))->findings($r62uReleases['2.1.2'] ?? ['migrations' => [], 'classes' => []]);
+    // The probe tree has no Migrator or Logger: the after-the-swap entries (R63 h) are checked against the real tree above.
+    $r62uProbe = (new UpdaterCompat($r62uRoot . '/tree'))->findings(array_diff_key($r62uReleases['2.1.2'] ?? ['migrations' => [], 'classes' => []], ['after_entries' => true]));
     assert_true(count($r62uProbe) === 1 && str_contains($r62uProbe[0], 'src/R62Probe.php:4 DataOverrides::readStores via R62Probe::inner <- R62Probe::outer <- migration 20991231000000_r62_probe::up'),
         'R62 compat: an unguarded readStores() two calls below a new migration is reported with its chain, a method_exists() guard and storesPath() are not (' . implode(' | ', $r62uProbe) . ')');
 } catch (Throwable $e) {

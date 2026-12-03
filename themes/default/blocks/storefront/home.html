@@ -6,6 +6,6 @@
     <a href="{{hero_url}}" class="btn-hero">{{hero_label}}</a>
   </div>
 </div>
-<h2 class="section-title" style="margin-bottom:16px;font-size:1.4em">{{categories_label}}</h2>
-<div class="grid grid-3">{{#each categories}}<a href="{{url}}" class="cat-card"><span style="flex:1;font-weight:600">{{name}}</span><span class="count">{{count}}</span></a>{{/each}}</div>
+{{#if categories}}<h2 class="section-title" style="margin-bottom:16px;font-size:1.4em">{{categories_label}}</h2>
+<div class="grid grid-3">{{#each categories}}<a href="{{url}}" class="cat-card"><span style="flex:1;font-weight:600">{{name}}</span><span class="count">{{count}}</span></a>{{/each}}</div>{{/if}}
 {{#if latest_html}}<h2 class="section-title" style="margin:32px 0 16px;font-size:1.4em">{{latest_label}}</h2>{{{latest_html}}}{{/if}}

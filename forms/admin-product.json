@@ -79,6 +79,7 @@
             "name": "compare_price",
             "type": "number",
             "label": "Pôvodná cena",
+            "description": "Preškrtnutá cena sa ukáže len do výšky najnižšej ceny za 30 dní pred zľavou (pravidlo EÚ o zľavách); nový produkt bez predchádzajúcej ceny ju neukáže.",
             "min": 0,
             "step": 0.01,
             "size": "half"

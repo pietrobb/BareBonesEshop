@@ -177,6 +177,7 @@ function dashboardChecklist(): void {
             <li data-check="<?= esc($item['name']) ?>"><span class="badge badge-<?= ['fail' => 'failed', 'warn' => 'pending'][$item['status']] ?? 'draft' ?>"><?= esc(I18n::t('admin.dashboard.checklist_' . $item['status'])) ?></span>
             <?php if ($item['title'] !== null): ?><strong><?= esc($item['title']) ?></strong>
             <?php if ($item['page'] !== null): ?><a class="btn btn-sm" href="admin.php?p=<?= esc($item['page']) ?>"><?= esc(I18n::t('admin.dashboard.checklist_fix')) ?></a><?php endif; ?>
+            <?php if (($item['detail'] ?? null) !== null): ?><span class="muted check-text"><?= esc($item['detail']) ?></span><?php endif; ?>
             <details><summary class="muted"><?= esc(I18n::t('admin.dashboard.checklist_detail')) ?></summary><span lang="en"><?= esc($item['message']) ?><?php if ($item['action'] !== ''): ?><br><span class="muted"><?= esc($item['action']) ?></span><?php endif; ?></span></details>
             <?php else: ?><span class="check-text"><?= esc($item['message']) ?></span>
             <?php if ($item['page'] !== null): ?><a class="btn btn-sm" href="admin.php?p=<?= esc($item['page']) ?>"><?= esc(I18n::t('admin.dashboard.checklist_fix')) ?></a>

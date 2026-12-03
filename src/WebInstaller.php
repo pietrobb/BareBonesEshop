@@ -550,9 +550,14 @@ final class WebInstaller
                 Logger::phpLog('BareBonesEshop install.php check title ' . (string)$check['name'] . ': ' . self::describe($e));
                 $title = null;
             }
+            // R72 (review round 31, low 16): the finding and remedy in the installer's language where the doctor names one;
+            // the English text is kept folded as the technical detail (was: the English detail only, e.g. backup, Packeta).
+            $translated = $title !== null ? SetupChecklist::detail($check) : null;
             $detail = trim($check['message'] . ($check['action'] !== '' ? ' ' . $check['action'] : ''));
             $rows .= '<tr><td>' . self::h(I18n::t($check['status'] === 'fail' ? 'install.ready.status_fail' : 'install.ready.status_warn')) . '</td><td>'
-                . self::h($title ?? $check['message']) . '<p class="hint">' . self::h($title !== null ? $detail : $check['action']) . '</p></td></tr>';
+                . self::h($title ?? $check['message']) . ($translated !== null
+                    ? '<p class="hint">' . self::h($translated) . '</p><details><summary>' . self::h(I18n::t('admin.dashboard.checklist_detail')) . '</summary><p class="hint" lang="en">' . self::h($detail) . '</p></details>'
+                    : '<p class="hint">' . self::h($title !== null ? $detail : $check['action']) . '</p>') . '</td></tr>';
         }
         $leftover = $result['leftover'] !== null ? substr(str_replace('\\', '/', $result['leftover']), strlen(str_replace('\\', '/', $root)) + 1) : null;
         return '<p>' . self::h($result['starter'] !== null ? I18n::format('install.ready.starter', ['name' => $result['starter']]) : I18n::t('install.ready.plain')) . '</p>'

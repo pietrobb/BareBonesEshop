@@ -519,7 +519,9 @@ function pageOrder(): void {
         <?php else: ?>
         <p class="muted"><?= esc(I18n::t('admin.order.no_invoices')) ?></p>
         <?php endif; ?>
-        <?php if (InvoiceService::canIssue($order)): ?>
+        <?php // R72 (review round 31, low 15): only while the order has no invoice in force (issue() would return that one). ?>
+        <?php if (InvoiceService::canIssue($order) && (($invCurrent = InvoiceService::byOrderId($id)) === null
+            || ((string)($invCurrent['type'] ?? 'invoice') === 'invoice' && (string)($invCurrent['status'] ?? '') === InvoiceService::STATUS_CANCELLED))): ?>
         <form method="post" action="admin.php?p=order&id=<?= $id ?>&action=invoice_issue" style="display:inline;margin-top:.5rem">
             <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
             <button class="btn btn-primary btn-sm" type="submit"><?= esc(I18n::t('admin.order.issue_invoice')) ?></button>
@@ -978,13 +980,11 @@ function handleOrderInvoiceIssue(): void {
     }
     try {
         $inv = InvoiceService::issue($orderId);
-        // Re-issue: send invoice email immediately (sync)
+        // R72 (review round 31, low 15): the invoice is issued now and mailed by the worker after the order's e-mails
+        // already queued (the confirmation). Was: mailed here at once, so it could reach the customer before the confirmation.
         $order = Orders::byId($orderId);
         if ($order && filter_var($order['customer_email'] ?? '', FILTER_VALIDATE_EMAIL) && !InvoiceService::mailed($inv)) {
-            $abs = InvoiceService::pdfAbsolutePath($inv);
-            $vars = InvoiceService::mailVars($inv, $order);
-            MailService::send('invoice_issued', $order['customer_email'], (string)($inv['locale'] ?? $order['locale'] ?? ''), $vars, $orderId,
-                [['path' => $abs, 'filename' => $inv['number'] . '.pdf', 'content_type' => 'application/pdf']]);
+            JobQueue::push('invoice_issue', ['order_id' => $orderId], OrderWorkflow::INVOICE_PRIORITY);
         }
         setFlash('ok', I18n::format('admin.order.msg.invoice_issued', ['number' => $inv['number']]));
     } catch (\Throwable $e) {

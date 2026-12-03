@@ -285,6 +285,17 @@ function pageProduct(): void {
         </div>
         <?php
         $attrSection = (string)ob_get_clean();
+        // R72 (review round 31, low 15): the admin learns when the storefront hides or lowers the compare-at price
+        // (Omnibus: at most the lowest price of the 30 days before the reduction). Was: silently not shown.
+        if ($product && (int)($product['compare_price'] ?? 0) > (int)$product['price']) {
+            $shown = (int)(PriceHistory::capCompare($product, (int)$product['price'], PriceHistory::latestMany([(int)$product['id']])[(int)$product['id']] ?? null)['compare_price'] ?? 0);
+            if ($shown < (int)$product['compare_price']) {
+                $currency = adminProductCurrency($product);
+                echo '<p class="flash flash-err" role="status" data-compare-capped>' . esc($shown > 0
+                    ? I18n::format('admin.product.compare_capped', ['price' => Money::adminValue($shown, $currency) . ' ' . $currency])
+                    : I18n::t('admin.product.compare_hidden')) . '</p>';
+            }
+        }
         echo AdminForm::render('admin-product', 'admin.php?p=product&action=save' . ($product ? '&id=' . (int)$product['id'] : ''),
             adminFormValues('admin-product', $product ?: null), $attrSection);
         echo adminRichTextScript() . adminImageOrderScript();

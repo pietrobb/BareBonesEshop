@@ -16,6 +16,7 @@ function pageMyAccount(): void {
     unset($_SESSION['admin_my_account_enrollment']);
     if (is_array($enrollment)) {
         echo '<div class="card" data-my-account-enrollment><h2>TOTP</h2><p class="flash flash-err">' . esc(I18n::t('admin.users.enrollment_once')) . '</p>'
+            . QrCode::svg((string)$enrollment['uri'], 'TOTP')
             . '<p><code>' . esc((string)$enrollment['secret']) . '</code></p><p class="muted"><code>' . esc((string)$enrollment['uri']) . '</code></p>'
             . '<p><code>' . esc(implode('  ', array_map('strval', (array)$enrollment['recovery_codes']))) . '</code></p></div>';
     }

@@ -13,6 +13,8 @@ function pageAdminUsers(): void {
     if (is_array($enrollment)) {
         echo '<div class="card"><h2>' . esc((string)$enrollment['username']) . ' — TOTP</h2>'
             . '<p class="flash flash-err">' . esc(I18n::t('admin.users.enrollment_once')) . '</p>'
+            // R72 (review round 31, low 15): the QR code the authenticator app scans (was: the secret and its URI as text only).
+            . QrCode::svg((string)$enrollment['uri'], 'TOTP ' . (string)$enrollment['username'])
             . '<p><code>' . esc((string)$enrollment['secret']) . '</code></p>'
             . '<p class="muted"><code>' . esc((string)$enrollment['uri']) . '</code></p>'
             . '<p><code>' . esc(implode('  ', array_map('strval', (array)$enrollment['recovery_codes']))) . '</code></p></div>';
@@ -25,6 +27,8 @@ function pageAdminUsers(): void {
     }
     ?>
     <div class="card table-scroll">
+        <?php // R72 (review round 31, low 15): roles by name and what the store permissions field takes (was: codes, free text). ?>
+        <p class="muted" id="au-permissions-help"><?= esc(I18n::t('admin.users.store_permissions_help')) ?></p>
         <table>
             <tr><th><?= esc(I18n::t('admin.users.username')) ?></th><th><?= esc(I18n::t('admin.users.role')) ?></th><th><?= esc(I18n::t('admin.users.status')) ?></th>
                 <th>MFA</th><th><?= esc(I18n::t('admin.users.last_login')) ?></th><th><?= esc(I18n::t('admin.users.store_permissions')) ?> (<?= esc($storeId) ?>)</th><th></th></tr>
@@ -32,14 +36,14 @@ function pageAdminUsers(): void {
                 $currentPassword = adminUsersIsSelf($a) || $a['role'] === 'owner' ? '<input type="password" name="current_password" required autocomplete="current-password" placeholder="' . esc(I18n::t('admin.users.current_password')) . '" aria-label="' . esc(I18n::t('admin.users.current_password')) . '">' : ''; ?>
             <tr>
                 <td><?= esc((string)$a['username']) ?></td>
-                <td><?= esc((string)$a['role']) ?></td>
+                <td><?= esc(adminCodeLabel('admin.user.role.', (string)$a['role'])) ?></td>
                 <td><span class="badge badge-<?= $a['status'] === 'active' ? 'active' : 'draft' ?>"><?= esc(adminCodeLabel('admin.user.status.', (string)$a['status'])) ?></span></td>
                 <td><?= !empty($a['mfa_required']) ? '✓' : '—' ?></td>
                 <td class="muted"><?= esc(I18n::dateTime((string)($a['last_login_at'] ?? ''))) ?></td>
                 <td>
                     <form method="post" action="admin.php?p=admin_users&amp;action=grant" style="display:flex;flex-wrap:wrap;gap:.25rem">
                         <input type="hidden" name="csrf_token" value="<?= esc($csrf) ?>"><input type="hidden" name="account_id" value="<?= $id ?>">
-                        <input name="permissions" value="<?= esc(implode(',', adminUsersStoreGrant($id, $storeId))) ?>" aria-label="<?= esc(I18n::t('admin.users.store_permissions')) ?>">
+                        <input name="permissions" value="<?= esc(implode(',', adminUsersStoreGrant($id, $storeId))) ?>" aria-label="<?= esc(I18n::t('admin.users.store_permissions')) ?>" aria-describedby="au-permissions-help">
                         <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.users.save')) ?></button>
                     </form>
                 </td>
@@ -73,7 +77,7 @@ function pageAdminUsers(): void {
             <input type="hidden" name="csrf_token" value="<?= esc($csrf) ?>">
             <div class="form-row"><label for="au-username"><?= esc(I18n::t('admin.users.username')) ?></label><input id="au-username" name="username" required pattern="[a-z0-9][a-z0-9_.\-]{2,63}" autocomplete="off"></div>
             <div class="form-row"><label for="au-role"><?= esc(I18n::t('admin.users.role')) ?></label><select id="au-role" name="role">
-                <?php foreach ($roles as $role): ?><option value="<?= esc($role) ?>"<?= $role === 'viewer' ? ' selected' : '' ?>><?= esc($role) ?></option><?php endforeach; ?>
+                <?php foreach ($roles as $role): ?><option value="<?= esc($role) ?>"<?= $role === 'viewer' ? ' selected' : '' ?>><?= esc(adminCodeLabel('admin.user.role.', $role)) ?></option><?php endforeach; ?>
             </select></div>
             <div class="form-row"><label for="au-password"><?= esc(I18n::t('admin.users.password')) ?></label><input id="au-password" type="password" name="password" minlength="12" required autocomplete="new-password"></div>
             <div class="form-row"><label for="au-current"><?= esc(I18n::t('admin.users.current_password')) ?></label><input id="au-current" type="password" name="current_password" autocomplete="current-password"></div>
@@ -169,6 +173,7 @@ function adminUsersLegacyHandoff(): never {
         . '<h1>' . esc(I18n::t('admin.users.saved')) . '</h1><p>' . esc(I18n::t('admin.users.legacy_handoff')) . '</p>';
     if (is_array($enrollment)) {
         echo '<h2>' . esc((string)$enrollment['username']) . ' — TOTP</h2><p><strong>' . esc(I18n::t('admin.users.enrollment_once')) . '</strong></p>'
+            . QrCode::svg((string)$enrollment['uri'], 'TOTP ' . (string)$enrollment['username'])
             . '<p><code>' . esc((string)$enrollment['secret']) . '</code></p><p><code>' . esc((string)$enrollment['uri']) . '</code></p>'
             . '<p><code>' . esc(implode('  ', array_map('strval', (array)$enrollment['recovery_codes']))) . '</code></p>';
     }

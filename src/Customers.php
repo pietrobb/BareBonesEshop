@@ -880,6 +880,14 @@ class Customers {
         return self::companyOpenTotal((int)$profile['company_id']) + $amount <= $creditLimit;
     }
 
+    /** Credit the customer's company has left for purchases on invoice (cents), or null when it buys on invoice without a limit or not at all. */
+    public static function invoiceCreditLeft(int $customerId): ?int {
+        if (!self::canInvoicePurchase($customerId, 0)) return null;
+        $profile = (array)self::commerceProfile($customerId);
+        $creditLimit = max(0, (int)($profile['credit_limit'] ?? 0));
+        return $creditLimit === 0 ? null : max(0, $creditLimit - self::companyOpenTotal((int)$profile['company_id']));
+    }
+
     /**
      * R50: the credit limit again inside the order transaction, under the company's row lock, so concurrent orders on
      * invoice of one company cannot together pass the limit (the payment offer checked each against the old total).

@@ -35,15 +35,33 @@ final class BoundedDns
      */
     public static function unavailable(): ?string
     {
+        $why = self::unavailableWhy();
+        return $why === null ? null : str_replace('{detail}', $why[1], self::UNAVAILABLE_EN[$why[0]]);
+    }
+
+    /** unavailable()'s English (the class is used without I18n too); lang/*.php 'dns.unavailable.*' translate it. */
+    private const UNAVAILABLE_EN = ['disabled' => 'disable_functions turns off {detail}', 'open_basedir' => 'open_basedir hides {detail}',
+        'unreadable' => '{detail} cannot be read'];
+
+    /** The reason of unavailable() in the admin's language (R63 low g, open in R71: was English inside a translated message). */
+    public static function unavailableLocalized(): ?string
+    {
+        $why = self::unavailableWhy();
+        return $why === null ? null : I18n::format('dns.unavailable.' . $why[0], ['detail' => $why[1]]);
+    }
+
+    /** @return array{0: 'disabled'|'open_basedir'|'unreadable', 1: string}|null  reason code and its detail */
+    private static function unavailableWhy(): ?array
+    {
         if (self::$nameservers !== null) return null;
         if (PHP_OS_FAMILY === 'Windows') {
-            return function_exists('dns_get_record') && function_exists('gethostbynamel') ? null : 'disable_functions turns off dns_get_record/gethostbynamel';
+            return function_exists('dns_get_record') && function_exists('gethostbynamel') ? null : ['disabled', 'dns_get_record/gethostbynamel'];
         }
         if (self::resolvConf() === null) {
-            return ini_get('open_basedir') ? 'open_basedir hides /etc/resolv.conf' : '/etc/resolv.conf cannot be read';
+            return [ini_get('open_basedir') ? 'open_basedir' : 'unreadable', '/etc/resolv.conf'];
         }
         $off = array_values(array_filter(self::SOCKET_FUNCTIONS, static fn(string $f): bool => !function_exists($f)));
-        return $off === [] ? null : 'disable_functions turns off ' . implode('/', $off);
+        return $off === [] ? null : ['disabled', implode('/', $off)];
     }
 
     /**

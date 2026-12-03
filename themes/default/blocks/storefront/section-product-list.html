@@ -1,4 +1,4 @@
-<section id="{{id}}" class="section section--products section--{{settings.variant}}">
+{{#if data.items}}<section id="{{id}}" class="section section--products section--{{settings.variant}}">
   <h2 class="section-title">{{#if content.heading}}{{content.heading}}{{else}}{{t.latest}}{{/if}}</h2>
   {{#if content.body_html}}<div>{{{content.body_html}}}</div>{{/if}}
   <div class="grid grid-4">
@@ -14,4 +14,4 @@
     </article>
     {{/each}}
   </div>
-</section>
+</section>{{/if}}

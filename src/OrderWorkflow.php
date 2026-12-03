@@ -4,6 +4,12 @@
  * State machine for order status transitions with side effects.
  */
 class OrderWorkflow {
+    /**
+     * R72 (review round 31, low 15): an invoice job runs after the e-mails queued with it (priority 5: the order's
+     * confirmation or payment mail), so the invoice never reaches the customer before the confirmation. Was: 3, first.
+     */
+    public const INVOICE_PRIORITY = 6;
+
     /** Allowed state transitions */
     private const TRANSITIONS = [
         'pending'    => ['paid', 'cancelled'],
@@ -249,7 +255,7 @@ class OrderWorkflow {
             ], 5],
             ['invoice_issue', [
                 'order_id' => $order['id'],
-            ], 3],
+            ], self::INVOICE_PRIORITY],
             ['erp_order_update', [
                 'order_id' => $order['id'],
                 'status'   => 'paid',
@@ -303,7 +309,7 @@ class OrderWorkflow {
 
         // A cash-on-delivery order or a purchase on invoice never passed 'paid': its invoice is issued now (idempotent
         // when accepting the invoice purchase already issued it) and travels with the parcel.
-        $invoice = self::paidAfterFulfillment($order) ? [['invoice_issue', ['order_id' => $order['id']], 3]] : [];
+        $invoice = self::paidAfterFulfillment($order) ? [['invoice_issue', ['order_id' => $order['id']], self::INVOICE_PRIORITY]] : [];
         return [...$invoice,
             ['email_send', [
                 'template' => 'order_shipped',
@@ -326,7 +332,7 @@ class OrderWorkflow {
     private static function handleAccepted(array $order): array {
         if (($order['status'] ?? '') !== 'pending' || !self::isUnpaidInvoicePurchase($order)) return [];
         return [
-            ['invoice_issue', ['order_id' => $order['id']], 3],
+            ['invoice_issue', ['order_id' => $order['id']], self::INVOICE_PRIORITY],
             ['erp_order_update', ['order_id' => $order['id'], 'status' => 'processing'], 5],
         ];
     }

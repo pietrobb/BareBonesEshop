@@ -112,6 +112,7 @@ function renderCheckout(): string {
     $selectedShipping = (string)($selectedRate['method_code'] ?? '');
     $payment = CheckoutService::paymentPreview($goods, $subtotal - $discount, $country, (string)$cartData['currency'], $selectedShipping, $preview['free_shipping'] ? 0 : $quote['price'], $preview['free_shipping'], $form('payment'), $customerId ?: null, $vat);
     [$paymentMethods, $selectedPayment, $shipping] = [$payment['methods'], $payment['selected'], $payment['shipping']];
+    $invoiceOverLimit = CheckoutService::invoiceOverLimitNotice($paymentMethods, $customerId ?: null, $country, (string)$cartData['currency'], $selectedShipping, $subtotal - $discount + $shipping, $price);
     $paymentFee = $selectedPayment ? (int)$selectedPayment['fee'] : 0;
     $shownVat = CheckoutService::shownVat($vat, $goods, $subtotal, $preview, $shipping, $paymentFee, $customerId ?: null);
     // R37: lines that keep their net abroad (Cart::keepsNetAbroad()) change their gross when the sale that passes the OSS
@@ -144,7 +145,7 @@ function renderCheckout(): string {
             'fee' => (int)$method['fee'] === 0 ? $freeFeeLabel : $price((int)$method['fee']), 'checked' => (string)$method['code'] === (string)($selectedPayment['code'] ?? ''),
             'online' => !empty($method['requires_online']),
         ], $paymentMethods, array_keys($paymentMethods)),
-        'submitting_label' => $t('checkout_submitting'), 'redirecting_label' => $t('checkout_redirecting'),
+        'invoice_over_limit' => $invoiceOverLimit, 'submitting_label' => $t('checkout_submitting'), 'redirecting_label' => $t('checkout_redirecting'),
         'payment_unavailable' => $paymentMethods ? '' : CheckoutService::paymentUnavailableMessage($goods, $subtotal - $discount, $country, (string)$cartData['currency'], $selectedShipping, $customerId ?: null), 'notes_label' => $t('notes'), 'notes_placeholder' => $t('notes_placeholder'),
         'submit_label' => $t('submit_order'), 'your_order_label' => $t('your_order'),
         'items' => array_map(static fn(array $item): array => ['name' => (string)$item['name'] . (($item['variant_name'] ?? '') !== '' ? ' (' . $item['variant_name'] . ')' : ''), 'quantity' => (int)$item['qty'], 'total' => $price((int)$item['total'])], $cart),
@@ -153,6 +154,8 @@ function renderCheckout(): string {
         'discount_cents' => $discount, 'discount_label' => $t('discount'), 'discount' => $discount > 0 ? $price(-$discount) : '',
         'total_price_label' => $t('total_price'), 'total' => $price($subtotal - $discount + $shipping + $paymentFee), 'total_cents' => $subtotal - $discount + $shipping + $paymentFee,
         'values' => $state['values'], 'checkout_error' => $checkoutError, 'saved_addresses' => $state['addresses'],
+        // R72 (review round 31, low 16): the refused contact or address field is marked invalid and gets the focus.
+        'invalid' => CheckoutService::invalidFields($placed),
         'saved_address_label' => $t('checkout_saved_address'), 'saved_address_use_label' => $t('checkout_saved_address_use'),
         'country_label' => $t('country'), 'country_options' => array_map(static fn(string $code, string $name): array => ['code' => $code, 'name' => $name, 'selected' => $code === $country],
             array_keys($state['countries']), $state['countries']),
@@ -209,7 +212,8 @@ function processCheckout(): array {
     }
 
     if (!empty($result['consent_errors'])) return ['error' => $t('checkout.consent_required')];
-    return ['error' => (string)($result['error'] ?? '') ?: $t('checkout_failed'), 'error_code' => (string)($result['error_code'] ?? ''), 'field' => (string)($result['field'] ?? '')]; // R33: code + field → aria-invalid
+    $reference = (string)($result['correlation_id'] ?? '') !== '' ? ' ' . I18n::format('checkout.error_reference', ['id' => (string)$result['correlation_id']]) : ''; // R63 (low f, open in R71): the PHP log's reference (was: dropped)
+    return ['error' => ((string)($result['error'] ?? '') ?: $t('checkout_failed')) . $reference, 'error_code' => (string)($result['error_code'] ?? ''), 'field' => (string)($result['field'] ?? '')]; // R33: code + field → aria-invalid
 }
 
 function renderOrderDone(string $orderNum): string {

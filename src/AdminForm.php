@@ -36,6 +36,7 @@ class AdminForm {
             $name = (string)($field['name'] ?? '');
             if (isset($field['label'])) $field['label'] = $t($prefix . $name, $field['label']);
             if (isset($field['placeholder'])) $field['placeholder'] = $t($prefix . $name . '.placeholder', $field['placeholder']);
+            if (isset($field['description'])) $field['description'] = $t($prefix . $name . '.description', $field['description']);
         }
         unset($field);
         return $form;

@@ -413,9 +413,9 @@ try {
         VALUES (?, 'shipped', 'paid', 'R71 Track', 'r71-track@example.test', 'bank_transfer', 1000, 1000, 'eur', 'default')")->execute([$r71Number]);
     $r71Order = (int)$pdo->lastInsertId();
     $r68Orders[] = $r71Order;
-    $pdo->prepare("INSERT INTO shipping_labels (order_id, store_id, carrier, awb, status, label_data) VALUES (?, 'default', 'packeta', 'Z4400000001', 'created', '')")->execute([$r71Order]);
+    $pdo->prepare("INSERT INTO shipping_labels (order_id, store_id, carrier, awb, status, label_data) VALUES (?, 'default', 'packeta', 'Z4471160001', 'created', '')")->execute([$r71Order]);
     $r68Answers['packetStatus'] = static function (string $body): string {
-        $code = str_contains($body, '<packetId>4400000001</packetId>') ? 11 : 999;
+        $code = str_contains($body, '<packetId>4471160001</packetId>') ? 11 : 999;
         return "<response><status>ok</status><result><dateTime>2026-12-03T10:00:00</dateTime><statusCode>{$code}</statusCode><statusText>Status {$code}</statusText><isReturning>0</isReturning></result></response>";
     };
     // The store may not apply shipping updates right now: applyPolledTracking throws for this parcel.
@@ -428,9 +428,9 @@ try {
     } finally {
         $r71CtxProp->setValue($r71Ctx, $r71CtxBefore);
     }
-    $r71First = [IncidentMonitor::reportedForOrder('shipping.packeta_parcel_cancelled', $r71Order), (string)$pdo->query("SELECT status FROM shipping_labels WHERE awb = 'Z4400000001'")->fetchColumn()];
+    $r71First = [IncidentMonitor::reportedForOrder('shipping.packeta_parcel_cancelled', $r71Order), (string)$pdo->query("SELECT status FROM shipping_labels WHERE awb = 'Z4471160001'")->fetchColumn()];
     PacketaTracking::pollStore($r68Pk);
-    assert_equals(['', [true, 'created'], 'failed', true], [$r71Threw, $r71First, (string)$pdo->query("SELECT status FROM shipping_labels WHERE awb = 'Z4400000001'")->fetchColumn(),
+    assert_equals(['', [true, 'created'], 'failed', true], [$r71Threw, $r71First, (string)$pdo->query("SELECT status FROM shipping_labels WHERE awb = 'Z4471160001'")->fetchColumn(),
         IncidentMonitor::reportedForOrder('shipping.packeta_parcel_cancelled', $r71Order)],
         'R71 low 16: a cancelled parcel whose status cannot be applied is still reported and the run goes on; the next run applies the status (was: the exception ended the run after the code was stored, so the incident was never raised)');
 
@@ -441,10 +441,10 @@ try {
         'occurred_at' => '2026-12-03T10:00:00+00:00', 'correlation_id' => 'r71', 'hint' => ''] + $r71Latest;
     $r71Mail = (string)(MailService::render('merchant_incident', 'sk', $r71Incident)['html'] ?? '');
     $r71Telegram = TelegramNotifier::incidentText($r71Incident, 'R71');
-    assert_equals([$r71Number, 'Z4400000001', ['order_number' => $r71Number, 'awb' => 'Z4400000001'], true, true],
+    assert_equals([$r71Number, 'Z4471160001', ['order_number' => $r71Number, 'awb' => 'Z4471160001'], true, true],
         [$r71Context['order_number'] ?? null, $r71Context['awb'] ?? null, $r71Latest,
-            str_contains($r71Mail, 'Objednávka: ' . $r71Number) && str_contains($r71Mail, 'Zásielka: Z4400000001'),
-            str_contains($r71Telegram, 'Order: ' . $r71Number) && str_contains($r71Telegram, 'Parcel: Z4400000001')],
+            str_contains($r71Mail, 'Objednávka: ' . $r71Number) && str_contains($r71Mail, 'Zásielka: Z4471160001'),
+            str_contains($r71Telegram, 'Order: ' . $r71Number) && str_contains($r71Telegram, 'Parcel: Z4471160001')],
         'R71 low 16: the parcel incident keeps the order and parcel number, and the alert e-mail and Telegram message name them (was: the code only)');
 
     $r71Missing = [];
@@ -497,7 +497,7 @@ try {
     $r71CtxProp->setValue($r71Ctx, $r71CtxBefore);
     JobQueue::useBackend($r68Queue);
     OperationsSettings::save(['packeta_synced_at' => (int)($r71Ops['packeta_synced_at'] ?? 0), 'packeta_result' => $r71Ops['packeta_result'] ?? []]);
-    $pdo->exec("UPDATE shipping_labels SET status = 'cancelled' WHERE awb = 'Z4400000001'");
+    $pdo->exec("UPDATE shipping_labels SET status = 'cancelled' WHERE awb = 'Z4471160001'");
     unset($r68Answers['packetStatus']);
 }
 

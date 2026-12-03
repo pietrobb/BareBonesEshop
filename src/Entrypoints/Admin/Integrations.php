@@ -90,8 +90,9 @@ function pageIntegrations(): void {
         <?php if (isset($staging['status'])): ?>
         <p data-integrations-staging-state><?= esc(I18n::format('admin.integrations.staging_status', ['status' => I18n::t('admin.integrations.staging_status.' . $staging['status']),
             'url' => (string)($staging['url'] ?? ''), 'time' => (string)($staging['finished_at'] ?? $staging['started_at'] ?? $staging['queued_at'] ?? '')])) ?></p>
-        <?php if ((string)($staging['error'] ?? '') !== ''): ?><div class="flash flash-err" role="alert"><?= esc((string)$staging['error']) ?></div><?php endif; ?>
-        <?php if ((string)($staging['maintenance_error'] ?? '') !== ''): ?><div class="flash flash-err" role="alert"><?= esc((string)$staging['maintenance_error']) ?></div><?php endif; ?>
+        <?php // R71 (review round 30, low 17): a translated finding; the worker's error text (technical, often English) as its detail.
+        foreach (['error' => 'staging_error', 'maintenance_error' => 'staging_maintenance_error'] as $errorField => $errorKey): if ((string)($staging[$errorField] ?? '') === '') continue; ?>
+        <div class="flash flash-err" role="alert" data-integrations-staging-<?= esc($errorKey) ?>><?= $t($errorKey) ?><details><summary><?= $t('technical_detail') ?></summary><?= esc((string)$staging[$errorField]) ?></details></div><?php endforeach; ?>
         <?php foreach ((array)($staging['warnings'] ?? []) as $warning): ?><p class="muted"><?= esc((string)$warning) ?></p><?php endforeach; ?>
         <?php if ((array)($staging['log'] ?? []) !== []): ?><pre class="muted"><?= esc(implode("\n", (array)$staging['log'])) ?></pre><?php endif; ?>
         <?php endif; ?>

@@ -191,8 +191,10 @@ class Setup
         $root ??= dirname(__DIR__);
         $config ??= require AppConfig::path($root);
         $checks = [];
-        $add = static function (string $status, string $name, string $message, string $action = '') use (&$checks): void {
-            $checks[] = compact('status', 'name', 'message', 'action');
+        // R72 (review round 31, low 16): $detail = ['key' => i18n key, 'vars' => [...]], the finding and remedy in the admin's
+        // language for the installer and the dashboard (SetupChecklist::detail()); the English message stays the technical text.
+        $add = static function (string $status, string $name, string $message, string $action = '', ?array $detail = null) use (&$checks): void {
+            $checks[] = compact('status', 'name', 'message', 'action') + ($detail !== null ? ['detail' => $detail] : []);
         };
 
         $add(version_compare(PHP_VERSION, '8.1.0', '>=') ? 'pass' : 'fail', 'runtime.php', 'PHP ' . PHP_VERSION, 'Install PHP 8.1 or newer.');
@@ -356,6 +358,7 @@ class Setup
             foreach (is_array($stores) ? (array)($stores['stores'] ?? []) : [] as $storeId => $store) {
                 if (is_array($store)) $add(...array_values(self::ossThresholdCheck($probe, (string)$storeId, $store, (array)$stores['stores'])));
             }
+            $add(...array_values(self::catalogProductsCheck($probe)));
             $add(...array_values(self::digitalFilesCheck($probe)));
             $add(...array_values(self::digitalBundlesCheck($probe)));
             $add(...array_values(self::refundCreditNotesCheck($probe)));
@@ -614,6 +617,18 @@ class Setup
     }
 
     /**
+     * R72 (review round 31, low 16): a shop without an active product sells nothing (a fresh install: the storefront had
+     * empty "Categories" and "Latest products" headings and the checklist did not say so).
+     * @return array{status: string, name: string, message: string, action: string, detail?: array{key: string}}
+     */
+    public static function catalogProductsCheck(PDO $db): array {
+        $any = Db::tableExists('products', $db) && $db->query("SELECT 1 FROM products WHERE status = 'active' LIMIT 1")->fetchColumn() !== false;
+        return $any ? ['status' => 'pass', 'name' => 'catalog.products', 'message' => 'The catalog has active products.', 'action' => '']
+            : ['status' => 'warn', 'name' => 'catalog.products', 'message' => 'The catalog has no active product: the storefront sells nothing.',
+                'action' => 'Add a product in Admin → Products or import a CSV in Admin → Import (import/test-products.csv is a sample).', 'detail' => ['key' => 'admin.doctor_detail.catalog_products']];
+    }
+
+    /**
      * Downloads (variants, or digital products by their own SKU) of active products without an active file (digital_assets by SKU): not for sale
      * (VariantAvailability::hasDownload), so the shop silently lacks them.
      * @return array{status: string, name: string, message: string, action: string}
@@ -799,7 +814,8 @@ class Setup
     private static function providerChecks(array $config, callable $add): void
     {
         $mail = self::mailProvider($config);
-        $add($mail === 'log' ? 'warn' : 'pass', 'provider.mail', "Mail provider selected: {$mail}", $mail === 'log' ? 'Enter the SMTP server in Admin → E-mail delivery (or set MAIL_ADAPTER=smtp/ses) and send a test e-mail before launch.' : '');
+        $add($mail === 'log' ? 'warn' : 'pass', 'provider.mail', "Mail provider selected: {$mail}", $mail === 'log' ? 'Enter the SMTP server in Admin → E-mail delivery (or set MAIL_ADAPTER=smtp/ses) and send a test e-mail before launch.' : '',
+            $mail === 'log' ? ['key' => 'admin.doctor_detail.mail_log'] : null);
         [$senderLevel, $senderMessage] = UpgradeChecks::mailSender();
         $add($senderLevel === 'ok' ? 'pass' : $senderLevel, 'provider.mail_from', $senderMessage,
             $senderLevel === 'ok' ? '' : 'Enter a sender on the shop\'s own domain in Admin → E-mail delivery or MAIL_FROM (with SPF/DKIM for it).');
@@ -855,12 +871,12 @@ class Setup
         $checks = [];
         if (PacketaSettings::passwordUnreadable($config)) {
             $checks[] = ['status' => 'warn', 'name' => 'provider.packeta', 'message' => 'The saved Packeta API password cannot be decrypted (admin_identity_key changed): Packeta labels are not available.',
-                'action' => 'Enter the API password again in Admin → Shipping → Packeta.'];
+                'action' => 'Enter the API password again in Admin → Shipping → Packeta.', 'detail' => ['key' => 'admin.doctor_detail.packeta_password']];
         } elseif (PacketaSettings::configured($config)) {
             $checks[] = ['status' => 'pass', 'name' => 'provider.packeta', 'message' => 'Packeta API connected (labels, cancellation' . (PacketaSettings::trackingEnabled($config) ? ', tracking' : '') . ').', 'action' => ''];
             if (PacketaSettings::sender($config) === '') {
                 $checks[] = ['status' => 'warn', 'name' => 'provider.packeta_sender', 'message' => 'Packeta sender ("eshop") is not set: an account with more than one sender refuses every packet.',
-                    'action' => 'Enter the sender indication of the Packeta client section (Senders) in Admin → Shipping → Packeta or SHIP_PACKETA_SENDER.'];
+                    'action' => 'Enter the sender indication of the Packeta client section (Senders) in Admin → Shipping → Packeta or SHIP_PACKETA_SENDER.', 'detail' => ['key' => 'admin.doctor_detail.packeta_sender']];
             }
         } else {
             $checks[] = ['status' => 'info', 'name' => 'provider.packeta', 'message' => $key !== ''
@@ -870,7 +886,7 @@ class Setup
         }
         if (!empty($settings['widget']) && PacketaSettings::validApiKey($config) === '') {
             $checks[] = ['status' => 'warn', 'name' => 'provider.packeta_widget', 'message' => 'The Packeta checkout widget is switched on but no valid API key is set: checkout shows the stored point list instead.',
-                'action' => 'Enter the API key in Admin → Shipping → Packeta, or switch the widget off.'];
+                'action' => 'Enter the API key in Admin → Shipping → Packeta, or switch the widget off.', 'detail' => ['key' => 'admin.doctor_detail.packeta_widget']];
         }
         return $checks;
     }
@@ -1080,8 +1096,8 @@ class Setup
         }
         // R68 (review round 27, high H2): the age of the newest backup and, on MySQL, the dump client (was: passed on the
         // configuration alone, while a shop without cron never had a backup).
-        [$backupStatus, $backupMessage, $backupAction] = ScheduledMaintenance::backupCheck($config, $root, null, $db);
-        $add($backupStatus, 'operations.backup', $backupMessage, $backupAction);
+        $backup = ScheduledMaintenance::backupCheck($config, $root, null, $db);
+        $add($backup[0], 'operations.backup', $backup[1], $backup[2], $backup[3] ?? null);
         $add(is_file($root . '/health.php') ? 'pass' : 'fail', 'operations.health', 'Health/readiness endpoint ' . (is_file($root . '/health.php') ? 'present' : 'missing'), 'Restore health.php.');
         // R68 (review round 27, low): a staging copy whose code is served (the nginx include is added by hand), or whose
         // daily maintenance failed. The command line does not know the web server: not yet known to be refused warns too.
