@@ -167,8 +167,10 @@ final class ManualRefundPayout {
         $token = bin2hex(random_bytes(24)) . sprintf('%08x', $now ?? time());
         // R70 (review round 29, low): only while the IBAN may not be paid to yet (ibanUsable(), checked in the same
         // statement) — one confirmed after the caller read the return gets no new link that could replace it.
+        // R71 (review round 30, high 1): iban_confirmed_at is NULL or a time, never compared with '' — MySQL in strict mode
+        // refuses '' as a DATETIME in an UPDATE (error 1292), so no link was ever issued there.
         $unconfirmed = Db::hasColumn('rma_requests', 'iban_source')
-            ? " AND (refund_iban IS NULL OR refund_iban = '' OR (iban_source = ? AND (iban_confirmed_at IS NULL OR iban_confirmed_at = '')))" : '';
+            ? " AND (refund_iban IS NULL OR refund_iban = '' OR (iban_source = ? AND iban_confirmed_at IS NULL))" : '';
         $stmt = Db::get()->prepare('UPDATE rma_requests SET iban_token = ? WHERE id = ? AND store_id = ?' . $unconfirmed);
         $stmt->execute(array_merge([hash('sha256', $token), $rmaId, StoreContext::current()->id()], $unconfirmed !== '' ? [self::SOURCE_WITHDRAWAL_FORM] : []));
         return $stmt->rowCount() === 1 ? $token : '';
