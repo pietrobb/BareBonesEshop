@@ -26,7 +26,7 @@ final class SetupChecklist
     /**
      * R50 (setup): 'info' items (optional integrations, the VAT regime to confirm) are listed after the problems but not
      * counted: 'ok' is true once nothing fails or warns.
-     * @return array{ok: bool, counts: array{fail: int, warn: int}, items: list<array{status: string, name: string, title: ?string, message: string, action: string, page: ?string}>}
+     * @return array{ok: bool, counts: array{fail: int, warn: int}, items: list<array{status: string, name: string, title: ?string, detail: ?string, message: string, action: string, page: ?string}>}
      */
     public static function summary(?array $doctor = null): array
     {
