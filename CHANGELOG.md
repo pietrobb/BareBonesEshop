@@ -709,6 +709,11 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
 
 ### Changes
 
+- **A cart with a product this store does not sell can no longer reach the checkout (review round 31).** The cart names
+  the product to remove or save for later; the checkout page and the order refuse it by name (`error_code`
+  `checkout.error.not_sold_here`, was `checkout.error.mixed_currency`). The storefront API `payment_methods` also
+  returns `invoice_over_limit`, the reason purchase on invoice is missing for a company over its credit (empty
+  otherwise); a theme with its own checkout script can show it.
 - **A staging copy no longer gets live's alerts, Packeta key or Packeta directory (review round 27, high).** Live's
   Alerts & integrations settings (`operations.json`: Telegram chat and bot token, alert and notification addresses,
   Packeta key) were copied, so the copy alerted live's Telegram chat and mailed live's recipients. They are no longer
