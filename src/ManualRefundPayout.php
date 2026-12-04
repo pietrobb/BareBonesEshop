@@ -222,14 +222,21 @@ final class ManualRefundPayout {
         return $stmt->rowCount() === 1 ? $token : '';
     }
 
-    /** R71: the withdrawal statement a link token belongs to, while no return took it over (null: unknown, used or expired). */
+    /**
+     * R71: the withdrawal statement a link token belongs to, while no return took it over (null: unknown, used or expired).
+     * R73 (review round 31, low 12): and while its customer's data is not erased and the shop still holds the order's money
+     * (Withdrawal::holdsPayment()). Was: the link took an IBAN after the erasure and after the refund, kept for good.
+     */
     public static function statementByIbanToken(string $token, ?int $now = null): ?array {
         if (!preg_match('/^[a-f0-9]{48}([a-f0-9]{8})$/', $token, $m) || !Db::hasColumn('withdrawal_requests', 'iban_token')) return null;
-        $stmt = Db::get()->prepare('SELECT * FROM withdrawal_requests WHERE iban_token = ? AND store_id = ? AND rma_id IS NULL LIMIT 1');
+        $notErased = Db::hasColumn('withdrawal_requests', 'erased_at') ? ' AND erased_at IS NULL' : '';
+        $stmt = Db::get()->prepare('SELECT * FROM withdrawal_requests WHERE iban_token = ? AND store_id = ? AND rma_id IS NULL' . $notErased . ' LIMIT 1');
         $stmt->execute([hash('sha256', $token), StoreContext::current()->id()]);
         $statement = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
         if ($statement === null || !hash_equals((string)$statement['iban_token'], hash('sha256', $token))) return null;
-        return ($now ?? time()) - (int)hexdec($m[1]) <= self::IBAN_LINK_DAYS * 86400 ? $statement : null;
+        if (($now ?? time()) - (int)hexdec($m[1]) > self::IBAN_LINK_DAYS * 86400) return null;
+        $order = Orders::byId((int)$statement['order_id']);
+        return $order !== null && Withdrawal::holdsPayment($order) ? $statement : null;
     }
 
     /** R71: whether a withdrawal statement's IBAN (typed on the public form) was confirmed through the e-mailed link. */
@@ -307,8 +314,9 @@ final class ManualRefundPayout {
         $iban = self::ibanFromInput($iban);
         if ($iban === '') return ['ok' => false, 'error' => 'iban_required', 'rma_id' => 0];
         if (!BankTransferInstructions::validIban($iban)) return ['ok' => false, 'error' => 'iban_invalid', 'rma_id' => 0];
+        // R73: not once erased in between (statementByIbanToken() read it before).
         $stmt = Db::get()->prepare('UPDATE withdrawal_requests SET refund_iban = ?, iban_confirmed_at = ?, iban_token = NULL
-            WHERE id = ? AND store_id = ? AND iban_token = ? AND rma_id IS NULL');
+            WHERE id = ? AND store_id = ? AND iban_token = ? AND rma_id IS NULL' . (Db::hasColumn('withdrawal_requests', 'erased_at') ? ' AND erased_at IS NULL' : ''));
         $stmt->execute([$iban, gmdate('Y-m-d H:i:s'), (int)$statement['id'], StoreContext::current()->id(), hash('sha256', $token)]);
         if ($stmt->rowCount() !== 1) return ['ok' => false, 'error' => 'invalid_link', 'rma_id' => 0];
         $kept = self::normalizeIban((string)($statement['refund_iban'] ?? ''));

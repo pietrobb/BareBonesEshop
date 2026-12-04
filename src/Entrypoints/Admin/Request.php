@@ -100,11 +100,11 @@ function handlePost(string $page, string $action): void {
  * R72 (review round 31, medium 3): a POST of a catalog page writes the catalog every store with the same catalog_scope
  * sells, so it needs the page's permission in each of them (as shipping and payments for their provider scope). Was: the
  * store being worked in only — a manager of "cz" repriced and archived the default store's products. False: refused (flash).
- */
+ * R73 (review round 31, low 10): review moderation too. */
 function adminCatalogWriteAllowed(string $page): bool {
     $permission = [
         'products' => 'products.edit', 'product' => 'products.edit', 'attributes' => 'products.edit', 'attribute' => 'products.edit',
-        'digital_assets' => 'products.edit', 'categories' => 'categories.edit', 'brands' => 'categories.edit', 'import' => 'import',
+        'digital_assets' => 'products.edit', 'reviews' => 'products.edit', 'categories' => 'categories.edit', 'brands' => 'categories.edit', 'import' => 'import',
         'warehouses' => 'import', 'warehouse' => 'import', 'suppliers' => 'import', 'purchase_orders' => 'import', 'feeds' => 'import', 'feed' => 'import',
     ][$page] ?? null;
     if ($permission === null || AdminStoreScope::canEveryCatalogStore($permission, StoreContext::current()->catalogId(), Bootstrap::stores(), $_SESSION)) return true;

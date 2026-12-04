@@ -227,7 +227,7 @@ try {
 try {
     // R72 low 11: the refund-account link's `t` is a bearer token (kept out of referrers and logs), and the returns page
     // names only Rma::create()'s own error codes (was: any msg= text shown as the shop's message).
-    $r71wKeys = (new ReflectionClassConstant(Security::class, 'BEARER_QUERY_KEYS'))->getValue();
+    $r71wKeys = Security::bearerQueryKeys();
     $r71wReturns = new ReflectionMethod(AccountViewModel::class, 'returns');
     $_GET['msg'] = 'Your refund is blocked, verify at https://evil.example';
     try {

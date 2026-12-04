@@ -427,47 +427,59 @@ final class StagingClone
 
         $config = $plan['config'];
         $fresh = '';
-        if ($plan['driver'] === 'sqlite') {
-            $db = (string)$config['db_sqlite_path'];
-            if (!str_starts_with(self::normal($db), $private . '/')) throw new RuntimeException('The staging SQLite database is not inside the staging private directory');
-            // R71 (review round 30, high 2): the old database goes with its directory (discardSqlite()); the snapshot is
-            // written under a new random name, opened without being created, checked to be that file, and only then
-            // renamed to the database's name. A directory swapped for a link to live's meanwhile has no such file: no
-            // open, no detach() on live's database (was: unlink()/VACUUM INTO/open, each by path).
-            self::discardSqlite(self::normal($db), $private);
-            self::ensureDir(dirname($db), 0700, $within);
-            $fresh = dirname($db) . '/.' . basename($db) . '.' . bin2hex(random_bytes(8)) . '.staging-new';
-            $liveDb = new PDO('sqlite:' . $plan['live_sqlite'], null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-            // One consistent snapshot of the live database while the shop keeps running.
-            $liveDb->exec('VACUUM INTO ' . $liveDb->quote($fresh));
-            $liveDb = null;
-            @chmod($fresh, 0600);
-            self::race('open', $fresh);
-            $staging = self::openOwnSqlite($fresh, $private, (string)$plan['live_sqlite']);
-        } else {
-            $live = $plan['live_db'];
-            $mysql = new MysqlUpdateDatabaseBackup((string)$live['db_host'], (int)($live['db_port'] ?? 3306), (string)$live['db_name'], (string)$live['db_user'],
-                (string)($live['db_password'] ?? ''), (string)($live['db_charset'] ?? 'utf8mb4'), $plan['mysql_database'] . '_update_probe',
-                BackupService::mysqlBinary((string)($live['update_mysql_dump_binary'] ?? 'mysqldump'), 'mysqldump', 'mariadb-dump'),
-                BackupService::mysqlBinary((string)($live['update_mysql_client_binary'] ?? 'mysql'), 'mysql', 'mariadb'));
-            $mysql->copyInto($plan['mysql_database'], $private, $plan['refresh'], static function (PDO $server, string $database) use ($target): void {
-                self::assertOwnDatabase($server, $database, $target);
-            });
-            $staging = new PDO(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=%s', $live['db_host'], (int)($live['db_port'] ?? 3306), $plan['mysql_database'], $live['db_charset'] ?? 'utf8mb4'),
-                (string)$live['db_user'], (string)($live['db_password'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-            $staging->exec('CREATE TABLE ' . self::DB_MARKER_TABLE . ' (target VARCHAR(1024) NOT NULL, cloned_at VARCHAR(40) NOT NULL)');
-            $staging->prepare('INSERT INTO ' . self::DB_MARKER_TABLE . ' (target, cloned_at) VALUES (?, ?)')->execute([$target, gmdate('c')]);
-        }
-        $log($plan['driver'] === 'sqlite' ? self::say('log_db_sqlite', 'database: SQLite copy {path}', ['path' => $config['db_sqlite_path']])
-            : self::say('log_db_mysql', 'database: MySQL database {db}', ['db' => $plan['mysql_database']]));
-        $log(self::say('log_detached', 'cleared on staging: {list}', ['list' => implode(', ', self::detach($staging))]));
-        $erasureCursor = (int)$record['erasures_after_id'];
-        $staging = null;
-        if ($plan['driver'] === 'sqlite') {
-            // Only a file of that random name moves: in a directory swapped for a link meanwhile there is none to move.
-            $db = (string)$config['db_sqlite_path'];
-            self::race('rename', $fresh);
-            if (!rename($fresh, $db)) throw new RuntimeException("Cannot move the staging database to {$db}");
+        // R73 (review round 31, low 13): a restore that stops (openOwnSqlite() refuses, detach() fails, no rename) deletes
+        // its snapshot of live's database (was: the whole copy stayed as .<db>.<random>.staging-new).
+        try {
+            if ($plan['driver'] === 'sqlite') {
+                $db = (string)$config['db_sqlite_path'];
+                if (!str_starts_with(self::normal($db), $private . '/')) throw new RuntimeException('The staging SQLite database is not inside the staging private directory');
+                // R71 (review round 30, high 2): the old database goes with its directory (discardSqlite()); the snapshot is
+                // written under a new random name, opened without being created, checked to be that file, and only then
+                // renamed to the database's name. A directory swapped for a link to live's meanwhile has no such file: no
+                // open, no detach() on live's database (was: unlink()/VACUUM INTO/open, each by path).
+                self::discardSqlite(self::normal($db), $private);
+                self::ensureDir(dirname($db), 0700, $within);
+                $fresh = dirname($db) . '/.' . basename($db) . '.' . bin2hex(random_bytes(8)) . '.staging-new';
+                $liveDb = new PDO('sqlite:' . $plan['live_sqlite'], null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+                // One consistent snapshot of the live database while the shop keeps running.
+                $liveDb->exec('VACUUM INTO ' . $liveDb->quote($fresh));
+                $liveDb = null;
+                @chmod($fresh, 0600);
+                self::race('open', $fresh);
+                $staging = self::openOwnSqlite($fresh, $private, (string)$plan['live_sqlite']);
+            } else {
+                $live = $plan['live_db'];
+                $mysql = new MysqlUpdateDatabaseBackup((string)$live['db_host'], (int)($live['db_port'] ?? 3306), (string)$live['db_name'], (string)$live['db_user'],
+                    (string)($live['db_password'] ?? ''), (string)($live['db_charset'] ?? 'utf8mb4'), $plan['mysql_database'] . '_update_probe',
+                    BackupService::mysqlBinary((string)($live['update_mysql_dump_binary'] ?? 'mysqldump'), 'mysqldump', 'mariadb-dump'),
+                    BackupService::mysqlBinary((string)($live['update_mysql_client_binary'] ?? 'mysql'), 'mysql', 'mariadb'));
+                $mysql->copyInto($plan['mysql_database'], $private, $plan['refresh'], static function (PDO $server, string $database) use ($target): void {
+                    self::assertOwnDatabase($server, $database, $target);
+                });
+                $staging = new PDO(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=%s', $live['db_host'], (int)($live['db_port'] ?? 3306), $plan['mysql_database'], $live['db_charset'] ?? 'utf8mb4'),
+                    (string)$live['db_user'], (string)($live['db_password'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+                $staging->exec('CREATE TABLE ' . self::DB_MARKER_TABLE . ' (target VARCHAR(1024) NOT NULL, cloned_at VARCHAR(40) NOT NULL)');
+                $staging->prepare('INSERT INTO ' . self::DB_MARKER_TABLE . ' (target, cloned_at) VALUES (?, ?)')->execute([$target, gmdate('c')]);
+            }
+            $log($plan['driver'] === 'sqlite' ? self::say('log_db_sqlite', 'database: SQLite copy {path}', ['path' => $config['db_sqlite_path']])
+                : self::say('log_db_mysql', 'database: MySQL database {db}', ['db' => $plan['mysql_database']]));
+            $log(self::say('log_detached', 'cleared on staging: {list}', ['list' => implode(', ', self::detach($staging))]));
+            $erasureCursor = (int)$record['erasures_after_id'];
+            $staging = null;
+            if ($plan['driver'] === 'sqlite') {
+                // Only a file of that random name moves: in a directory swapped for a link meanwhile there is none to move.
+                $db = (string)$config['db_sqlite_path'];
+                self::race('rename', $fresh);
+                if (!rename($fresh, $db)) throw new RuntimeException("Cannot move the staging database to {$db}");
+            }
+        } finally {
+            $staging = null;
+            try {
+                if ($fresh !== '') self::discard(dirname($fresh), basename($fresh));
+            } catch (Throwable $e) {
+                // Left for discardSqlite() of the next refresh or purge; the restore's own outcome stands.
+                Logger::exception('staging.snapshot_discard_failed', $e, ['path' => $fresh]);
+            }
         }
 
         $configFile = $target . '/config.php';
@@ -1256,6 +1268,11 @@ final class StagingClone
             self::discard(dirname($dir), basename($dir));
         } else {
             foreach (['', '-wal', '-shm', '-journal'] as $suffix) self::discard($dir, basename($db) . $suffix);
+            // R73 (review round 31, low 13): and the snapshot a killed restore left (.<db>.<random>.staging-new[-wal…]).
+            $left = '/^' . preg_quote('.' . basename($db) . '.', '/') . '[0-9a-f]{16}\.staging-new(-wal|-shm|-journal)?$/';
+            foreach (is_dir($dir) ? (scandir($dir) ?: []) : [] as $name) {
+                if (preg_match($left, $name)) self::discard($dir, $name);
+            }
         }
         return $existed;
     }
