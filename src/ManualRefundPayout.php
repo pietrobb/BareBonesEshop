@@ -34,7 +34,22 @@ final class ManualRefundPayout {
      * IBAN is asked for). Was: a payout awaited and the customer was told "money sent" for money the shop never got.
      */
     public static function paysOutMoney(array $order): bool {
-        return self::paidBackByHand($order) && !OrderWorkflow::isUnpaidInvoicePurchase($order);
+        // R73 (capability review 789): nor the shipped part of an order cancelled before payment, whatever its payment method
+        // (PaymentService::owedAfterCancel(), the same notion creditLowersDebt() sets the credit against). Was: only an
+        // unpaid invoice, so cash on delivery or a bank transfer cancelled after a parcel shipped asked for an IBAN while
+        // the credit note set the return against what the order still owes. A payment merely pending (cash on delivery on
+        // its way, a transfer not booked yet) is still expected before the goods come back: its IBAN is asked (R68 M7b, L1).
+        return self::paidBackByHand($order) && !OrderWorkflow::isUnpaidInvoicePurchase($order) && PaymentService::owedAfterCancel($order) === 0;
+    }
+
+    /**
+     * R73 (capability review 789): whether a return credited on the order now lowers what it owes instead of being paid
+     * out: paid back by hand and its money has not come in (PaymentService::paymentAwaited(): pending, or the shipped part
+     * of an order cancelled before payment), whatever the payment method. InvoiceService::credit() books such a refund with
+     * RECEIVABLE_REFERENCE (PaymentService::debtCreditsSql()). Where paysOutMoney() is false this is true.
+     */
+    public static function creditLowersDebt(array $order): bool {
+        return self::paidBackByHand($order) && PaymentService::paymentAwaited($order);
     }
 
     /** R69 (review round 28, low): days an e-mailed IBAN link stays valid; the admin may send a new one (resendIbanLink()). */

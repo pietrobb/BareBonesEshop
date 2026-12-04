@@ -1499,7 +1499,7 @@ final class InvoiceService
             // owes that much less; nothing is paid out. Was: the item refund awaited a payout and, confirmed, the customer
             // was told the money was sent — money the shop never got.
             // R73 (review round 31, medium 3): so the shipped part of an order cancelled before payment (PaymentService::paymentAwaited()).
-            if (ManualRefundPayout::paidBackByHand($lockedOrder) && PaymentService::paymentAwaited($lockedOrder)) {
+            if (ManualRefundPayout::creditLowersDebt($lockedOrder)) {
                 Rma::completeRefund($refundId, ManualRefundPayout::RECEIVABLE_REFERENCE);
                 AuditLog::log('order_refund', (int)$order['id'], 'pending', 'succeeded', 'Item credit of '
                     . AuditLogLabels::amount($totals['gross'], (string)$source['currency']) . ' set against the unpaid invoice (no payout)');

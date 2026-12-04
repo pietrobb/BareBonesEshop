@@ -1280,7 +1280,20 @@ class PaymentService {
         $charged = self::chargedTotal($order);
         // R73 (review round 31, medium 3): less the returns credited on it (InvoiceService::credit() sets them against what
         // it owes). Was: still owed in full after the goods came back and the invoice was fully credited.
-        return $charged < (int)$order['total'] ? max(0, $charged - self::offLedgerCredits($order)) : 0;
+        if ($charged >= (int)$order['total']) return 0;
+        $stmt = Db::get()->prepare('SELECT ' . self::debtCreditsSql('o') . ' FROM orders o WHERE o.id = :order AND o.store_id = :store');
+        $stmt->execute([':order' => (int)$order['id'], ':store' => StoreContext::current()->id()]);
+        return max(0, $charged - (int)$stmt->fetchColumn());
+    }
+
+    /**
+     * R73 (capability review 789): SQL of the returns credited against what order $alias owes (InvoiceService::credit() under
+     * ManualRefundPayout::creditLowersDebt(), booked with RECEIVABLE_REFERENCE) - the one definition owedAfterCancel() and
+     * Customers::companyOpenTotal() take off. Was: one took every refund settled by hand, the other only these.
+     */
+    public static function debtCreditsSql(string $alias): string {
+        return "COALESCE((SELECT SUM(dc.amount) FROM order_refunds dc WHERE dc.order_id = {$alias}.id AND dc.store_id = {$alias}.store_id
+            AND dc.status = 'succeeded' AND dc.payment_reference = '" . ManualRefundPayout::RECEIVABLE_REFERENCE . "'), 0)";
     }
 
     /**

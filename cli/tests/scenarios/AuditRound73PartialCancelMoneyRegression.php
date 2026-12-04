@@ -145,6 +145,33 @@ try {
     $r73mFail('medium 3 and 4', $e);
 }
 
+foreach (['cod', 'bank_transfer'] as $r73mMethod) {
+    try {
+        // --- Capability review 789: the same for cash on delivery and a bank transfer: the IBAN ask agrees with the credit ---
+        [, $r73mMethodMember] = $r73mCompany('r73m-' . $r73mMethod);
+        $r73mByMethod = $r73mOrder($r73mMethodMember, 'r73m-' . $r73mMethod . '@example.test');
+        $pdo->prepare('UPDATE orders SET payment_method = ?, payment_method_snapshot = ? WHERE id = ?')
+            ->execute([$r73mMethod, json_encode(['code' => $r73mMethod, 'service_type' => $r73mMethod]), $r73mByMethod]);
+        $r73mShipACancelRest($r73mByMethod);
+        $r73mItems = Orders::items($r73mByMethod);
+        [$r73mOk, , $r73mError] = Rma::create($r73mByMethod, null, 'return', [(int)$r73mItems[0]['id'] => 1], '');
+        assert_equals([8000, false, true, null], [PaymentService::owedAfterCancel(Orders::byId($r73mByMethod)),
+            ManualRefundPayout::paysOutMoney(Orders::byId($r73mByMethod)), $r73mOk, $r73mError],
+            "R73 capability 789 ({$r73mMethod}): the shipped part owed 80 €: a return asks no IBAN (was: iban_required, while the credit note sets it against the debt)");
+        $r73mRma = (int)$pdo->query("SELECT id FROM rma_requests WHERE order_id = {$r73mByMethod} ORDER BY id DESC LIMIT 1")->fetchColumn();
+        Rma::setStatus($r73mRma, 'approved');
+        $r73mDecisions = [];
+        foreach (Rma::items($r73mRma) as $r73mRi) $r73mDecisions[(int)$r73mRi['id']] = ['quantity' => (int)$r73mRi['quantity'], 'disposition' => 'restock'];
+        Rma::receive($r73mRma, $r73mDecisions, 'r73m-receive-' . $r73mRma);
+        InvoiceService::credit((int)InvoiceService::byOrderId($r73mByMethod)['id'], $r73mRma, InvoiceService::creditableQuantities($r73mRma), 'r73m-credit-' . $r73mRma, false, false);
+        assert_equals([[[4000, 'succeeded', 'unpaid-invoice']], 4000, false],
+            [$r73mItemRefunds($r73mByMethod), PaymentService::owedAfterCancel(Orders::byId($r73mByMethod)), ManualRefundPayout::paysOutMoney(Orders::byId($r73mByMethod))],
+            "R73 capability 789 ({$r73mMethod}): the 40 € return is set against the debt (40 € still owed, no payout, still no IBAN asked)");
+    } catch (Throwable $e) {
+        $r73mFail('capability 789 ' . $r73mMethod, $e);
+    }
+}
+
 try {
     // --- Low 14: "Transfer received" in Awaiting payments ---------------------------------------------------------------
     [, $r73mTransferMember] = $r73mCompany('r73m-transfer');
