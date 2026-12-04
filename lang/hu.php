@@ -531,7 +531,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.backups.download_mfa' => 'Kód a hitelesítő alkalmazásból',
     'admin.backups.download_mfa_hint' => 'A mentés letöltéséhez, visszaállításához és feltöltéséhez szükséges: a mentés tartalmazza a beállításokat és minden admin bejelentkezési titkát. Helyreállító kód is megfelel.',
     'admin.backups.download_mfa_invalid' => 'A hitelesítő alkalmazás kódja hibás vagy már felhasznált; semmi sem történt.',
-    'admin.backups.download_mfa_setup' => 'Ez a mentés egy visszaállítás előtt készült, amikor az adminok második faktorral jelentkeztek be. Letöltés előtt állítsa be fiókjához a hitelesítő alkalmazást.',
+    'admin.backups.download_mfa_setup' => 'Ez a mentés egy visszaállítás előtt készült, amikor az adminok második faktorral jelentkeztek be. Csak olyan hitelesítő alkalmazás kódjával tölthető le, amelyet egy admin a visszaállítás előtt használt (tartalék kód nem jó); semmi sem történt.',
     'admin.backups.upload' => 'Mentés feltöltése',
     'admin.backups.upload_hint' => 'Az itt letöltött mentés (.tar), például új szerveren. Ellenőrzőösszegei alapján ellenőrizzük, és a listába kerül, ahonnan visszaállíthatja. A szerver által elfogadott legnagyobb fájl: {limit}; nagyobb mentést a php cli/restore.php --import=fajl.tar paranccsal állítson vissza. A mentett SMTP-jelszó, az API-kulcsok (riasztások, Packeta) és az adminok kétlépcsős kulcsai a config.php admin_identity_key kulcsával vannak titkosítva: új szerveren írja be annak config.php-jába a régi szerver kulcsát, különben nem fejthetők vissza (kétlépcsős belépésű admin nem tud belépni).',
     'admin.backups.upload_run' => 'Feltöltés',

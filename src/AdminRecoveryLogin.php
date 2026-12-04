@@ -118,10 +118,15 @@ final class AdminRecoveryLogin
         }
     }
 
-    /** Whether this admin request signed in with the record (adminAuth() in the window MaintenanceMode::gate() let through). */
+    /**
+     * Whether this admin request signed in with the record (adminAuth() in the window MaintenanceMode::gate() let through).
+     * R74 (review round 32, low 9): the record's nonce, not only one in the session: the session that armed an admin restore
+     * keeps it, and after a failed command-line restore (a window with no record) it signed in to the database as usual.
+     */
     public static function signedIn(): bool
     {
-        return MaintenanceMode::recovery() !== [] && !empty($_SESSION['admin_recovery']);
+        return MaintenanceMode::recovery() !== [] && !empty($_SESSION['admin_recovery'])
+            && self::session(dirname(__DIR__), Security::config()) !== null;
     }
 
     /** The restore's confirmation in that window: the record's password (5 tries per 15 minutes, fail-closed). */

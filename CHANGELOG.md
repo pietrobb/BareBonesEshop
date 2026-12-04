@@ -709,6 +709,11 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
 
 ### Changes
 
+- **A backup made before a restore downloads only with a code of an authenticator used before that restore (review
+  round 32).** Admin → My account sets up a new authenticator only with the current code as well as the password, and
+  Admin → Admin users sets the password of an account without a second factor only with the actor's code. During the
+  window a failed `php cli/restore.php` leaves, Admin → Backups asks the code for a restore too; only the sign-in kept by
+  an admin restore is exempt.
 - **A cart with a product this store does not sell can no longer reach the checkout (review round 31).** The cart names
   the product to remove or save for later; the checkout page and the order refuse it by name (`error_code`
   `checkout.error.not_sold_here`, was `checkout.error.mixed_currency`). The storefront API `payment_methods` also

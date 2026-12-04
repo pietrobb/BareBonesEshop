@@ -64,7 +64,7 @@ function pageAdminUsers(): void {
                         <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.users.revoke_sessions')) ?></button>
                     </form>
                     <form method="post" action="admin.php?p=admin_users&amp;action=password" style="display:flex;flex-wrap:wrap;gap:.25rem">
-                        <input type="hidden" name="csrf_token" value="<?= esc($csrf) ?>"><input type="hidden" name="account_id" value="<?= $id ?>"><?= $currentPassword ?>
+                        <input type="hidden" name="csrf_token" value="<?= esc($csrf) ?>"><input type="hidden" name="account_id" value="<?= $id ?>"><?= empty($a['mfa_required']) ? $mfaReauth : $currentPassword ?>
                         <input type="password" name="password" minlength="12" autocomplete="new-password" required aria-label="<?= esc(I18n::t('admin.users.password')) ?>">
                         <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.users.reset_password')) ?></button>
                     </form>
@@ -272,7 +272,7 @@ function handleAdminUserStatus(): void {
 function handleAdminUserPassword(): void {
     Security::adminRequire('admins.manage');
     $target = adminUsersTarget(true);
-    if ($target && adminUsersReauthenticated($target)) {
+    if ($target && adminUsersReauthenticated($target, empty($target['mfa_required']))) { // R74 low 8: the password of an account without MFA mints a sign-in
         try {
             AdminIdentity::setPassword((int)$target['id'], (string)($_POST['password'] ?? ''));
             setFlash('ok', I18n::t('admin.users.saved'));

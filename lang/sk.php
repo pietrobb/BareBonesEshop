@@ -538,7 +538,7 @@ return [
     'admin.backups.download_mfa' => 'Kód z overovacej aplikácie',
     'admin.backups.download_mfa_hint' => 'Potrebný na stiahnutie, obnovenie aj nahratie zálohy: záloha obsahuje nastavenia a prihlasovacie tajomstvá všetkých adminov. Platí aj záložný kód.',
     'admin.backups.download_mfa_invalid' => 'Kód z overovacej aplikácie je nesprávny alebo už použitý; nič sa nevykonalo.',
-    'admin.backups.download_mfa_setup' => 'Táto záloha vznikla pred obnovou, keď sa admini prihlasovali s druhým faktorom. Pred stiahnutím si pre svoj účet nastavte overovaciu aplikáciu.',
+    'admin.backups.download_mfa_setup' => 'Táto záloha vznikla pred obnovou, keď sa admini prihlasovali s druhým faktorom. Stiahne sa len s kódom z overovacej aplikácie, ktorú admin používal pred tou obnovou (záložný kód neplatí); nič sa nevykonalo.',
     'admin.backups.upload' => 'Nahrať zálohu',
     'admin.backups.upload_hint' => 'Záloha stiahnutá tu (.tar), napríklad na novom serveri. Overí sa podľa kontrolných súčtov a pridá do zoznamu, odkiaľ ju obnovíte. Najväčší súbor, ktorý tento server prijme: {limit}; väčšiu zálohu obnovte cez php cli/restore.php --import=subor.tar. Uložené heslo SMTP, kľúče API (upozornenia, Packeta) a dvojfaktorové kľúče adminov sú zašifrované kľúčom admin_identity_key z config.php: na novom serveri doň zapíšte kľúč pôvodného servera, inak sa nedajú dešifrovať (admin s dvojfaktorovým prihlásením sa neprihlási).',
     'admin.backups.upload_run' => 'Nahrať',

@@ -44,29 +44,17 @@ function backupsUploadLimit(): int {
     return $limits === [] ? 0 : min($limits);
 }
 
-/** R71 (review round 30, low 15): the second factor a download asks of an admin who signs in with one (AdminIdentity::confirmMfa()). */
+/** R71 (review round 30, low 15), R74: the second factor a backup action asks (BackupAdmin::asksSecondFactor()). */
 function backupsMfaField(): string {
-    if (empty($_SESSION['admin_identity_id']) || !AdminIdentity::mfaRequired((int)$_SESSION['admin_identity_id'])) return '';
+    if (!BackupAdmin::asksSecondFactor((int)($_SESSION['admin_identity_id'] ?? 0))) return '';
     return '<div class="form-row"><label>' . esc(I18n::t('admin.backups.download_mfa')) . ' <input type="text" name="current_mfa" inputmode="numeric" autocomplete="one-time-code"></label>'
         . '<small class="muted" style="display:block">' . esc(I18n::t('admin.backups.download_mfa_hint')) . '</small></div>';
 }
 
-/**
- * R73 (review round 31, medium 1): the second factor of every backup action that hands over or replaces the data — a
- * download, a restore and an upload (was: the download only; an upload and a restore of a bundle with an owner of the
- * attacker's, then that owner downloading the "before restore" snapshot, took everything with the password alone). A
- * backup made before a restore while admins had a second factor downloads only for an account with one. A restore run
- * from the recovery window is exempt: its sign-in took a fresh code from the record kept outside the database.
- * Null when the action may go on, else the message.
- */
+/** R73 (review round 31, medium 1), R74: the second factor of a download, restore or upload (BackupAdmin::secondFactorRefusal()); null or the message. */
 function backupsSecondFactor(?string $download = null): ?string {
-    if ($download === null && MaintenanceMode::recovery() !== []) return null;
-    $id = (int)($_SESSION['admin_identity_id'] ?? 0);
-    if ($download !== null && BackupAdmin::downloadNeedsMfa($download) && ($id === 0 || !AdminIdentity::mfaRequired($id))) {
-        return I18n::t('admin.backups.download_mfa_setup');
-    }
-    if ($id > 0 && !AdminIdentity::confirmMfa($id, (string)($_POST['current_mfa'] ?? ''))) return I18n::t('admin.backups.download_mfa_invalid');
-    return null;
+    $refused = BackupAdmin::secondFactorRefusal((int)($_SESSION['admin_identity_id'] ?? 0), $download, (string)($_POST['current_mfa'] ?? ''));
+    return $refused === null ? null : I18n::t($refused);
 }
 
 /**
@@ -131,7 +119,7 @@ function pageBackups(): void {
             <td><label for="backup-<?= $i ?>"><?= esc(I18n::dateTime(gmdate('Y-m-d H:i:s', $point['time']))) ?></label></td><td><?= esc(adminCodeLabel('admin.backups.label_', $point['label'])) ?></td>
             <td><?= esc(backupsSize($point['size'])) ?></td><td><?= $point['files'] !== '' ? esc(backupsSize($point['files_size'])) : '—' ?></td></tr>
         <?php endforeach; ?></table></div>
-        <?= integrationsPasswordField() ?><?php if ($recovery === []): ?><?= backupsMfaField() ?><button class="btn" type="submit"><?= $t('download') ?></button><?php endif; ?>
+        <?= integrationsPasswordField() ?><?= backupsMfaField() ?><?php if ($recovery === []): ?><button class="btn" type="submit"><?= $t('download') ?></button><?php endif; ?>
         <fieldset class="card" data-backups="restore"><legend><?= $t('restore') ?></legend>
             <p class="muted"><?= $t('restore_hint') ?></p>
             <label><input type="checkbox" name="files" value="1" checked> <?= $t('restore_files') ?></label><br>

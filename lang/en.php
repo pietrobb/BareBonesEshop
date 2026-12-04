@@ -533,7 +533,7 @@ return [
     'admin.backups.download_mfa' => 'Code from the authenticator app',
     'admin.backups.download_mfa_hint' => 'Needed to download, restore or upload a backup: a backup holds the settings and every admin\'s sign-in secrets. A recovery code works too.',
     'admin.backups.download_mfa_invalid' => 'The code from the authenticator app is wrong or already used; nothing was done.',
-    'admin.backups.download_mfa_setup' => 'This backup was made before a restore while admins signed in with a second factor. Set up the authenticator app for your account before downloading it.',
+    'admin.backups.download_mfa_setup' => 'This backup was made before a restore while admins signed in with a second factor. It downloads only with a code from an authenticator app an admin used before that restore (not a recovery code); nothing was done.',
     'admin.backups.upload' => 'Upload a backup',
     'admin.backups.upload_hint' => 'A backup downloaded here (.tar), e.g. on a new server. It is checked against its checksums and added to the list, from where you restore it. Largest upload on this server: {limit}; restore a larger backup with php cli/restore.php --import=file.tar. The saved SMTP password, API keys (alerts, Packeta) and admins\' two-factor secrets are encrypted with admin_identity_key from config.php: on a new server put the old server\'s key into its config.php, otherwise they cannot be decrypted (an admin with two-factor sign-in cannot sign in).',
     'admin.backups.upload_run' => 'Upload',
