@@ -509,6 +509,20 @@ class CheckoutService {
         return array_values(array_filter($items, static fn(array $item): bool => $item['available'] ?? true));
     }
 
+    /**
+     * R73 (review round 31, medium 8): '' when every line can be ordered in this store's currency, else what the customer
+     * must do — the lines not sold here named ("… is not sold in this store, remove it or save it for later"). The cart
+     * offers no checkout and the checkout refuses such a cart (was: "different currencies" for a phone not sold here at all).
+     */
+    public static function notSoldHereMessage(array $items): string {
+        $names = [];
+        foreach ($items as $item) {
+            if (($item['unavailable_reason'] ?? null) !== Cart::UNAVAILABLE_CURRENCY) continue;
+            $names[] = '„' . $item['name'] . (($item['variant_name'] ?? '') !== '' ? ' (' . $item['variant_name'] . ')' : '') . '“';
+        }
+        return $names === [] ? '' : sprintf(I18n::t('cart.not_sold_here_lines'), implode(', ', array_unique($names)));
+    }
+
     /** R72 (review round 31, medium 8): why a cart line cannot be ordered ('' when it can): not sold in this store's currency, or not available. */
     public static function unavailableLabel(array $item): string {
         if ($item['available'] ?? true) return '';

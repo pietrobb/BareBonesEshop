@@ -7,7 +7,6 @@
 echo "\n--- R17: feeds and sitemaps are not rebuilt after every sale ---\n";
 $pdo = Db::get();
 $r17fCacheDir = new ReflectionProperty(Cache::class, 'cacheDir');
-if (PHP_VERSION_ID < 80100) $r17fCacheDir->setAccessible(true);
 $r17fPreviousCacheDir = $r17fCacheDir->getValue();
 $r17fRoot = test_fixture_path('r17-feeds');
 mkdir($r17fRoot . '/cache', 0700, true);

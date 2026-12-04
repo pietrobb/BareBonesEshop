@@ -77,6 +77,8 @@ final class RetentionCleanup
 
         // CSP reports are purged on ingest too, but a quiet site would otherwise keep old ones forever.
         $deleted['csp_violations'] = Db::tableExists('csp_violations', $db) ? CspReports::purge($db, $now) : 0;
+        // R73 (review round 31, low 12): the IBAN an erasure kept on a withdrawal statement, once its order owes nothing.
+        $deleted['erased_statement_ibans'] = Db::tableExists('withdrawal_requests', $db) ? GdprService::forgetSettledStatementIbans() : 0;
 
         // R66: operational incidents and idle alert states (incident_alerts.retention_days, 90) only grew.
         $deleted['incidents'] = Db::tableExists('operational_incidents', $db)

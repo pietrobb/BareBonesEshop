@@ -41,7 +41,7 @@ function renderWithdrawal(): string {
                 // R66: a mistyped IBAN shows the review again, with the account form's message. R69 (review round 28,
                 // medium 5): a missing one is accepted (asked for by e-mail).
                 if ($refusal === 'iban_invalid') {
-                    $ibanError = $t('account.return_iban_invalid');
+                    [$ibanError, $view['iban_invalid']] = [$t('account.return_iban_invalid'), true]; // R73 (review round 31, low 23): the field is marked invalid, as checkout's are
                     $refusal = null;
                 }
             }
@@ -60,7 +60,7 @@ function renderWithdrawal(): string {
                 $view['asks_iban'] = Withdrawal::asksIban($order);
                 // R68 (review round 27, M7b + L6): the hint says what it is for and that it is confirmed by e-mail.
                 $view['iban_hint'] = $t(Withdrawal::holdsPayment($order) ? 'withdrawal.iban_hint_paid' : 'withdrawal.iban_hint_optional');
-                if ($ibanError !== null) $view['error'] = $ibanError;
+                if ($ibanError !== null) [$view['error'], $view['iban_focus']] = [$ibanError, $view['asks_iban']]; // R73 (low 23): the IBAN to fix or check gets the focus
             }
             if ($refusal !== null) {
                 if ($refusal === 'not_found') http_response_code(422);

@@ -10,7 +10,6 @@ $r42cJobsDir = test_fixture_path('r42c-jobs');
 JobQueue::setDir($r42cJobsDir);
 $r42cCart = $_SESSION['cart'] ?? null;
 $r42cStorage = new ReflectionProperty(InvoiceService::class, 'storageDir');
-$r42cStorage->setAccessible(true);
 $r42cSavedStorage = $r42cStorage->getValue();
 $r42cBlocker = test_fixture_path('r42c-storage-is-a-file');
 try {

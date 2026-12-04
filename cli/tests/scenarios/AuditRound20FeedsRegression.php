@@ -17,7 +17,6 @@ if (Db::isSqlite()) {
 }
 
 $r20fCacheDir = new ReflectionProperty(Cache::class, 'cacheDir');
-if (PHP_VERSION_ID < 80100) $r20fCacheDir->setAccessible(true);
 $r20fPreviousCacheDir = $r20fCacheDir->getValue();
 $r20fRoot = test_fixture_path('r20-feeds');
 mkdir($r20fRoot . '/cache', 0700, true);

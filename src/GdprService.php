@@ -28,6 +28,27 @@ class GdprService {
     public const ERASURE_MARKER_PREFIX = '[erased per GDPR Art.17 at ';
     /** R66: IBANs of refunds still awaiting their payout that the last erasure kept (anonymizeCustomer()/anonymizeGuest()). */
     private static int $keptRefundIbans = 0;
+    /**
+     * R68 (review round 27, M7b/M7c): a withdrawal statement's order still owes the customer money paid by hand (by
+     * transfer, or cash on delivery still on its way: owed back once collected) — not cancelled, refunded or all paid back.
+     */
+    private const STATEMENT_MONEY_OWED = "order_id IN (SELECT o.id FROM orders o WHERE (o.payment_id IS NULL OR o.payment_id = '')
+        AND (o.payment_status IN ('paid', 'partially_refunded') OR (o.payment_status = 'pending' AND o.status IN ('processing', 'shipped'))))";
+
+    /**
+     * R73 (review round 31, low 12): the IBAN an erasure kept on a withdrawal statement for money still owed goes once its
+     * order owes nothing (refunded or cancelled without a return taking the statement over; a return's IBAN goes with
+     * ManualRefundPayout::forgetErasedIban()). Was: kept until the 5-year retention. Daily (RetentionCleanup), every store.
+     */
+    public static function forgetSettledStatementIbans(): int {
+        $db = Db::get();
+        if (!Db::hasColumn('withdrawal_requests', 'erased_at') || !Db::hasColumn('withdrawal_requests', 'refund_iban')) return 0;
+        $token = Db::hasColumn('withdrawal_requests', 'iban_token') ? ', iban_token = NULL' : '';
+        $stmt = $db->prepare("UPDATE withdrawal_requests SET refund_iban = NULL{$token}
+            WHERE erased_at IS NOT NULL AND refund_iban IS NOT NULL AND NOT (" . self::STATEMENT_MONEY_OWED . ')');
+        $stmt->execute();
+        return $stmt->rowCount();
+    }
 
     /**
      * PII registry: every table holding a customer's personal data, what erasure does with it and
@@ -1060,14 +1081,15 @@ class GdprService {
             // not refunded): the payout still needs it. Otherwise it is erased.
             $withdrawalColumns = self::tableColumns($db, 'withdrawal_requests');
             if (in_array('erased_at', $withdrawalColumns, true)) {
-                $stmt = self::prepare($db, "UPDATE withdrawal_requests SET erased_at = COALESCE(erased_at, " . Db::now() . ") WHERE store_id = ?" . self::inList(' AND order_id', $orderIds));
+                // R73 (review round 31, low 12): and its IBAN link stops working (was: it took an IBAN after the erasure).
+                $token = in_array('iban_token', $withdrawalColumns, true) ? ', iban_token = NULL' : '';
+                $stmt = self::prepare($db, "UPDATE withdrawal_requests SET erased_at = COALESCE(erased_at, " . Db::now() . "){$token} WHERE store_id = ?" . self::inList(' AND order_id', $orderIds));
                 $stmt->execute(array_merge([$store], $orderIds));
             }
             if (in_array('refund_iban', $withdrawalColumns, true)) {
                 // R68 (review round 27, M7b/M7c): also cash on delivery still on its way (the money comes at delivery and is
                 // owed back then): while the order is not cancelled or refunded and the money not all back.
-                $owing = "order_id IN (SELECT o.id FROM orders o WHERE (o.payment_id IS NULL OR o.payment_id = '')
-                    AND (o.payment_status IN ('paid', 'partially_refunded') OR (o.payment_status = 'pending' AND o.status IN ('processing', 'shipped'))))";
+                $owing = self::STATEMENT_MONEY_OWED;
                 $stmt = self::prepare($db, "SELECT COUNT(*) FROM withdrawal_requests WHERE store_id = ? AND refund_iban IS NOT NULL AND refund_iban <> '' AND {$owing}" . self::inList(' AND order_id', $orderIds));
                 $stmt->execute(array_merge([$store], $orderIds));
                 self::$keptRefundIbans += (int)$stmt->fetchColumn();

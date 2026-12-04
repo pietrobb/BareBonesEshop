@@ -144,7 +144,7 @@ try {
     // 6. Storefront: free shipping in words with JS too; the store switch wraps as a whole at 390 px.
     $r49aJs = (string)file_get_contents($r49aRoot . '/themes/default/assets/storefront.js');
     $r49aCss = (string)file_get_contents($r49aRoot . '/themes/default/assets/storefront.css');
-    assert_true(str_contains($r49aJs, "textContent = shipping === 0 ? (text.freeShipping || text.free) : formatCents(shipping)")
+    assert_true(str_contains($r49aJs, "(shipping === 0 ? (text.freeShipping || text.free) : formatCents(shipping))") // R73: '—' before it without a method
         && str_contains((string)file_get_contents($r49aRoot . '/src/Entrypoints/Storefront/Layout.php'), "'freeShipping' => I18n::t('free_shipping')"),
         'R49 checkout: the JS summary says "Free shipping" as the page does (was: "Shipping 0,00 €")');
     assert_true(str_contains($r49aCss, '.lang-switch,.store-switch{display:flex;flex-wrap:wrap;') && str_contains($r49aCss, '.store-switch a{white-space:nowrap;')

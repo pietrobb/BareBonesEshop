@@ -58,7 +58,6 @@ assert_equals(1299000, Import::parsePriceToCents('12.990', ','), 'R22: "decimal"
 
 // 3. ERP sync: only integer cents; the notes name the decimal numbers and signs that are now refused.
 $r22nCents = new ReflectionMethod(Import::class, 'centsField');
-$r22nCents->setAccessible(true);
 assert_equals(1990, $r22nCents->invoke(null, 1990, 'price'), 'R22: ERP sync takes integer cents');
 assert_equals(1990, $r22nCents->invoke(null, '1990', 'price'), 'R22: ERP sync takes a string of digits');
 foreach ([1990.0, 19.90, '+1250', '19.90'] as $r22nIn) {

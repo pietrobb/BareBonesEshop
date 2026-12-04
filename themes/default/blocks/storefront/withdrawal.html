@@ -1,6 +1,6 @@
 <section class="shop-wrap withdrawal">
   <h1 class="h-lg">{{title}}</h1>
-  {{#if error}}<p class="form-error" role="alert">{{error}}</p>{{/if}}
+  {{#if error}}<p class="form-error" id="withdrawal-error" role="alert">{{error}}</p>{{/if}}
   {{#if done}}
   <p class="form-success" role="status">{{done}}</p>
   {{/if}}
@@ -22,7 +22,7 @@
       {{#each items}}<p class="withdrawal-item"><label><input type="checkbox" name="items[]" value="{{id}}"{{#if checked}} checked{{/if}}> {{name}}</label> <input type="number" name="qty[{{id}}]" value="{{chosen}}" min="1" max="{{quantity}}" class="qty-input" aria-label="{{../qty_label}}: {{name}}"> / {{quantity}}</p>{{/each}}
     </fieldset>
     {{#if asks_iban}}<label for="withdrawal-iban">{{iban_label}}</label>
-    <input id="withdrawal-iban" name="refund_iban" value="{{values.refund_iban}}" maxlength="42" autocomplete="off" spellcheck="false" aria-describedby="withdrawal-iban-hint">
+    <input id="withdrawal-iban" name="refund_iban" value="{{values.refund_iban}}" maxlength="42" autocomplete="off" spellcheck="false"{{#if iban_invalid}} aria-invalid="true"{{/if}} aria-describedby="{{#if iban_focus}}withdrawal-error {{/if}}withdrawal-iban-hint"{{#if iban_focus}} autofocus{{/if}}>
     <p class="muted" id="withdrawal-iban-hint">{{iban_hint}}</p>{{/if}}
     <button type="submit" class="btn btn--primary">{{confirm_label}}</button>
   </form>

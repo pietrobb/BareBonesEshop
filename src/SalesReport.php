@@ -79,7 +79,7 @@ final class SalesReport {
             $bound = ' AND order_id IN (SELECT id FROM orders WHERE store_id = :rostore AND created_at >= :rsince' . ($untilUtc !== null ? ' AND created_at < :runtil' : '') . ')';
             $params += [':rostore' => $storeId, ':rsince' => $sinceUtc] + ($untilUtc !== null ? [':runtil' => $untilUtc] : []);
         }
-        $ledger = "SELECT order_id, amount FROM payment_transactions WHERE store_id = :rstore AND status IN " . self::REFUNDED . $bound;
+        $ledger = "SELECT order_id, amount FROM payment_transactions WHERE store_id = :rstore AND status IN " . self::REFUNDED . ' AND ' . PaymentService::goodsRefundSql() . $bound;
         // R65 (review round 25, medium 8): and the item refunds paid back by hand (offLedgerRefunds()).
         if (Db::tableExists('order_refunds')) {
             [$byHand, $byHandParams] = self::offLedgerRefunds($storeId, $sinceUtc, $untilUtc, 'rh');
@@ -175,7 +175,7 @@ final class SalesReport {
                 : 'payment_transactions pt JOIN orders o ON o.id = pt.order_id';
             $stmt = $db->prepare("SELECT {$columns}, COALESCE(SUM(pt.amount), 0) AS refunded
                 FROM {$from}
-                WHERE pt.store_id = :rstore AND pt.status IN " . self::REFUNDED . ' AND ' . self::revenueCondition() . " AND o.created_at >= :since{$until}
+                WHERE pt.store_id = :rstore AND pt.status IN " . self::REFUNDED . ' AND ' . PaymentService::goodsRefundSql('pt.') . ' AND ' . self::revenueCondition() . " AND o.created_at >= :since{$until}
                 GROUP BY {$group}");
             $stmt->execute([':rstore' => $storeId, ':store' => $storeId, ':since' => $sinceUtc] + ($untilUtc !== null ? [':until' => $untilUtc] : []));
             foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
@@ -425,7 +425,7 @@ final class SalesReport {
                 MAX(oi.id) AS line_id, COALESCE(SUM(oi.quantity), 0) AS quantity, COALESCE(SUM({$plain}), 0) AS revenue
             FROM orders o" . Db::forceIndex('orders', 'idx_orders_store_payment_cover', $db)
             . ' JOIN order_items oi' . Db::forceIndex('order_items', 'idx_oi_order_cover', $db) . " ON oi.order_id = o.id
-            WHERE {$where} GROUP BY {$group}");
+            WHERE {$where} AND o.status <> 'cancelled' GROUP BY {$group}");
         $stmt->execute($params);
         $groups = [];
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
@@ -441,6 +441,57 @@ final class SalesReport {
         foreach (self::refundCorrections($db, $storeId, $sinceUtc, $untilUtc, $plain, $group) as $row) {
             $key = $row['currency'] . '|' . $row['product_id'] . '|' . $row['variant_key'];
             if (isset($groups[$key])) $groups[$key]['revenue'] += (float)$row['delta'];
+        }
+        foreach (self::cancelledShippedGroups($db, $storeId, $sinceUtc, $untilUtc) as $key => $row) {
+            if (!isset($groups[$key])) {
+                $groups[$key] = $row;
+                continue;
+            }
+            $groups[$key]['quantity'] += $row['quantity'];
+            $groups[$key]['revenue'] += $row['revenue'];
+            $groups[$key]['line_id'] = max($groups[$key]['line_id'], $row['line_id']);
+        }
+        return $groups;
+    }
+
+    /**
+     * R73 (review round 31, low 15): the best-seller groups of the period's cancelled orders that shipped part of their goods
+     * (revenueCondition()): the shipped units only, each line's shipped slice (Fulfillment::shippedSlices()) less its
+     * credit notes, in the share of the order's revenue (its total less refunds) to what it charged for the shipped part.
+     * Was: every line counted whole, the goods never shipped among the best sellers. A few orders: built line by line.
+     * @return array<string, array{currency:string, product_id:int, variant_id:?int, line_id:int, quantity:int, revenue:float}>
+     */
+    private static function cancelledShippedGroups(PDO $db, string $storeId, string $sinceUtc, ?string $untilUtc): array {
+        [$where, $params] = self::revenueWhere($storeId, $sinceUtc, $untilUtc);
+        [$refunds, $refundParams] = self::refundJoin($storeId, $sinceUtc, $untilUtc);
+        $stmt = $db->prepare("SELECT o.id, COALESCE(r.refunded, 0) AS refunded FROM orders o{$refunds} WHERE {$where} AND o.status = 'cancelled'");
+        $stmt->execute($params + $refundParams);
+        $credited = Db::tableExists('credit_note_items') ? $db->prepare("SELECT cni.order_item_id, SUM(cni.gross) AS gross FROM credit_note_items cni
+            JOIN order_refunds rf ON rf.id = cni.refund_id WHERE rf.order_id = ? AND rf.store_id = ? AND rf.status = 'succeeded' GROUP BY cni.order_item_id") : null;
+        $groups = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $order = Orders::byId((int)$row['id']);
+            if (!$order) continue;
+            $credits = [];
+            if ($credited !== null) {
+                $credited->execute([(int)$order['id'], $storeId]);
+                $credits = array_map('intval', array_column($credited->fetchAll(PDO::FETCH_ASSOC), 'gross', 'order_item_id'));
+            }
+            $slices = Fulfillment::shippedSlices($order);
+            $charged = min((int)$order['total'] - (int)Fulfillment::unshippedGross((int)$order['id']), PaymentService::chargedTotal($order)) - array_sum($credits);
+            $kept = (int)$order['total'] - (int)$row['refunded'];
+            foreach (Orders::items((int)$order['id']) as $item) {
+                [$units, $gross] = $slices[(int)$item['id']] ?? [0, 0];
+                if ($units <= 0) continue;
+                $line = max(0, $gross - ($credits[(int)$item['id']] ?? 0));
+                $revenue = $charged <= 0 || $kept <= 0 ? 0.0 : $line * min(1.0, $kept / $charged);
+                $key = strtolower((string)$order['currency']) . '|' . (int)$item['product_id'] . '|' . (int)($item['variant_id'] ?? 0);
+                $groups[$key] ??= ['currency' => strtolower((string)$order['currency']), 'product_id' => (int)$item['product_id'],
+                    'variant_id' => $item['variant_id'] === null ? null : (int)$item['variant_id'], 'line_id' => 0, 'quantity' => 0, 'revenue' => 0.0];
+                $groups[$key]['quantity'] += $units;
+                $groups[$key]['revenue'] += $revenue;
+                $groups[$key]['line_id'] = max($groups[$key]['line_id'], (int)$item['id']);
+            }
         }
         return $groups;
     }
@@ -481,7 +532,7 @@ final class SalesReport {
             WHEN {$rest} >= {$order} THEN 0 ELSE {$line} * 1.0 * ({$order} - {$rest}) / {$order} END";
         $stmt = $db->prepare("SELECT LOWER(o.currency) AS currency, oi.product_id, COALESCE(oi.variant_id, 0) AS variant_key, SUM({$kept}) - SUM({$plain}) AS delta
             FROM (" . implode(' UNION ', $affected) . ") a JOIN orders o ON o.id = a.order_id{$refunds} JOIN order_items oi ON oi.order_id = o.id{$credits}
-            WHERE " . self::revenueCondition() . " AND o.created_at >= :since" . ($untilUtc !== null ? ' AND o.created_at < :until' : '') . "
+            WHERE " . self::revenueCondition() . " AND o.status <> 'cancelled' AND o.created_at >= :since" . ($untilUtc !== null ? ' AND o.created_at < :until' : '') . "
             GROUP BY {$group}");
         $stmt->execute($params + $refundParams + [':store' => $storeId, ':since' => $sinceUtc] + ($untilUtc !== null ? [':until' => $untilUtc] : []));
         return $stmt->fetchAll(PDO::FETCH_ASSOC);

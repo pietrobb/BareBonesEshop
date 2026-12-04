@@ -307,7 +307,7 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   `Mgr. art.` whole. A Stripe `charge.refunded` whose refunds cannot be listed is explained by an admin refund only once
   its job has reached Stripe; one still queued no longer hides a dashboard refund of the same money.
 - **Admin layout and audit (review round 37):** desktop pages shrink around their scrollable tables instead of widening the window. Checkout radio controls keep their own width. Item-refund audit states describe refunds, not incoming payments, and the checkout-session event has a translated label.
-- **Theme assets:** the default theme is version 2.3.23 (bookshop 1.0.2), so browsers fetch the changed `storefront.css` and
+- **Theme assets:** the default theme is version 2.3.24 (bookshop 1.0.2), so browsers fetch the changed `storefront.css` and
   `storefront.js` (served with a year of cache under `?v=<theme version>`). A theme copied from the default one that
   takes over these changes bumps its own `version`.
 - **Customer sign-in needs a confirmed e-mail address.** A customer who never confirmed the address is sent the
@@ -702,9 +702,31 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   `order_refunds (store_id, rma_id, status)` and `order_items (backordered_qty, order_id)`. On a large MySQL shop the
   migration may take a minute while the indexes are built. A job that failed for good can now be queued again with
   `php cli/jobs-requeue.php`.
+- **Migration** `20261204090000_order_item_waiting_skus` (review round 31): adds `order_item_waiting_skus`, one row per
+  SKU a backordered or preordered line waits for (a bundle line: its components), so a stock increase reads only the
+  lines waiting for its SKUs. It also sets `backordered_qty` to 0 on the lines of orders whose stock was already released
+  (cancelled, refunded); those wait for nothing. On a shop with many waiting lines the migration takes a few seconds.
 
 ### Changes
 
+- **A cart with a product this store does not sell can no longer reach the checkout (review round 31).** The cart names
+  the product to remove or save for later; the checkout page and the order refuse it by name (`error_code`
+  `checkout.error.not_sold_here`, was `checkout.error.mixed_currency`). The storefront API `payment_methods` also
+  returns `invoice_over_limit`, the reason purchase on invoice is missing for a company over its credit (empty
+  otherwise); a theme with its own checkout script can show it.
+- **Admin searches ignore the case of Č, Š, Ž and other accented letters on SQLite too (review round 31).** The
+  product list, warehouse stock, product export, GDPR customer lookup and the storefront search fallback now find
+  "Čierna Šálka" for "čierna šálka", as MySQL did. The product form's extra categories read "Clothing › T-shirts" like
+  the main category picker, and the installer's health check shows the English doctor text only folded under the
+  translated title.
+- **Settled withdrawals, reversed credit notes and credited invoices read as such (review round 31).** The order's
+  withdrawal panel says the withdrawal is settled once its return is refunded (or the order refunded or cancelled before
+  anything left) and names each return's state; it no longer asks to wait for goods already refunded. The order's
+  document list shows a reversal as "Reversal of credit note No. X" and the credit note it reverses as "Reversed". The
+  customer's account marks an invoice "credited" or "partly credited" like the admin does. The log event
+  `gdpr.retention_applied` now lists `affected` as `{policy, count}` rows (the counts of `email_log`,
+  `password_reset_tokens` and `cookie_consent_old` were masked). Browser-error and CSP reports count one IPv6 /48 as
+  one reporter (was one /64); per-IP rate limits still count per /64.
 - **A staging copy no longer gets live's alerts, Packeta key or Packeta directory (review round 27, high).** Live's
   Alerts & integrations settings (`operations.json`: Telegram chat and bot token, alert and notification addresses,
   Packeta key) were copied, so the copy alerted live's Telegram chat and mailed live's recipients. They are no longer

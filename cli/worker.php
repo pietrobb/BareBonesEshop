@@ -77,6 +77,7 @@ $handlers = [
     'digital_revoke'    => [WorkerJobs::class, 'handleDigitalRevoke'],
     'payment_link_send' => [WorkerJobs::class, 'handlePaymentLinkSend'],
     'merchant_notify'   => [WorkerJobs::class, 'handleMerchantNotify'],
+    'withdrawal_account_mail' => [WorkerJobs::class, 'handleWithdrawalAccountMail'],
     SalesDaily::JOB     => [SalesDaily::class, 'handleJob'],
     PacketaTracking::JOB => [PacketaTracking::class, 'handleJob'],
     OperationsTasks::PACKETA_POINTS_JOB => [OperationsTasks::class, 'handlePickupPointsJob'],

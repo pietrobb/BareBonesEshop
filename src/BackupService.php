@@ -400,7 +400,10 @@ class BackupService
         // opening the file again, but only one of a connection opened the same way — here, an earlier one of ours.
         $sidecars = [$canonical . '-journal', $canonical . '-wal', $canonical . '-shm'];
         $added = [];
-        $connection = new PDO('sqlite:' . $canonical, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::SQLITE_ATTR_OPEN_FLAGS => PDO::SQLITE_OPEN_READONLY]);
+        // R73 (review round 31, medium 9): Pdo\Sqlite's constants where PHP has them (PDO::SQLITE_* are deprecated in 8.5).
+        $sqlite = class_exists('Pdo\Sqlite') ? 'Pdo\Sqlite::' : 'PDO::SQLITE_';
+        $connection = new PDO('sqlite:' . $canonical, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            constant($sqlite . 'ATTR_OPEN_FLAGS') => constant($sqlite . 'OPEN_READONLY')]);
         try {
             $connection->query('SELECT COUNT(*) FROM sqlite_master')->fetchColumn(); // the file is open from here on
         } finally {

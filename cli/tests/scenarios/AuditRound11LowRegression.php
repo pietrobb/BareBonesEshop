@@ -71,7 +71,6 @@ try {
 // Sample stores: a fresh install hides cz/pl/hu/de/us (made-up sellers) until the merchant enters the seller and publishes.
 $r11lTmp = sys_get_temp_dir() . '/bbe-r11l-' . getmypid() . '-' . bin2hex(random_bytes(3));
 $r11lStoresProp = new ReflectionProperty(Bootstrap::class, 'stores');
-$r11lStoresProp->setAccessible(true);
 $r11lStoresBefore = $r11lStoresProp->getValue();
 try {
     mkdir($r11lTmp . '/app', 0700, true);
@@ -98,7 +97,6 @@ try {
     assert_equals(['sk' => '', 'cs' => '/cs'], $r11lHreflang['alternates'], 'R11 samples: hreflang lists only the public stores');
     assert_true(!in_array('/en', $r11lHreflang['secondary'], true) && !isset($r11lHreflang['secondary']['es']), 'R11 samples: a hidden store\'s further languages are no alternate either');
     $r11lSitemap = new ReflectionMethod(Sitemap::class, 'stores');
-    $r11lSitemap->setAccessible(true);
     assert_equals(['default', 'cz'], array_keys($r11lSitemap->invoke(null)), 'R11 samples: the sitemap covers only the public stores');
     file_put_contents($r11lTmp . '/child.php', "<?php\nrequire \$argv[1] . '/src/autoload.php';\n"
         . "(new ReflectionProperty(Bootstrap::class, 'stores'))->setValue(null, json_decode((string)file_get_contents(\$argv[3]), true));\n"

@@ -20,7 +20,14 @@
  */
 class MailService {
     private static ?MailAdapter $adapterOverride = null;
-    private const SECRET_LINK_VARS = ['reset_url', 'verify_url', 'cart_url', 'unsubscribe_url', 'download_links', 'invoice_download_url', 'pay_url', 'claim_url', 'iban_url', 'confirm_url'];
+    /**
+     * Mail variables carrying a bearer link => the query parameter of its token ('' when it rides in the URL fragment).
+     * R73 (review round 31, low 11): Security::bearerQueryKeys() is derived from this, so a new secret link is kept out of
+     * Referer headers too (was: a list of its own, without `confirm`).
+     */
+    public const SECRET_LINK_VARS = ['reset_url' => 'token', 'verify_url' => 'token', 'cart_url' => 'cart_recover',
+        'unsubscribe_url' => 'cart_unsubscribe', 'download_links' => 'token', 'invoice_download_url' => '', 'pay_url' => 'token',
+        'claim_url' => 'token', 'iban_url' => 't', 'confirm_url' => 'confirm'];
     /** Marketing mail: carries List-Unsubscribe / List-Unsubscribe-Post (RFC 2369 / RFC 8058) from its unsubscribe_url. */
     public const MARKETING_TEMPLATES = ['cart_reminder'];
     /** Rate-limited order mail is retried at most this many times by the worker. */
@@ -461,7 +468,7 @@ class MailService {
      */
     private static function loggableVars(array $vars): array {
         $redacted = false;
-        foreach (self::SECRET_LINK_VARS as $key) {
+        foreach (array_keys(self::SECRET_LINK_VARS) as $key) {
             if (!array_key_exists($key, $vars)) continue;
             $redacted = true;
             $vars[$key] = is_array($vars[$key])

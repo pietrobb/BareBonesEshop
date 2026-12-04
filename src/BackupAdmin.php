@@ -176,6 +176,7 @@ final class BackupAdmin
         // leaves it empty or partial (MySQL: import and rollback failed, or killed mid-import) is still run again from here.
         $appCfg = self::$override === null ? Security::config() : null;
         AdminRecoveryLogin::arm(self::root(), $appCfg);
+        $mfaBefore = self::liveMfa();
         // The maintenance window keeps out web traffic and the worker, which a MySQL restore needs stopped.
         self::releaseSession();
         try {
@@ -183,6 +184,7 @@ final class BackupAdmin
         } finally {
             self::resumeSession();
             if (!MaintenanceMode::failed(self::root())) AdminRecoveryLogin::clear(self::root(), $appCfg);
+            if ($mfaBefore) self::raiseMfaFloor(time());
         }
         try {
             AuditLog::log('backup', 0, null, ['remote_path' => $remotePath, 'files' => $withFiles, 'exit_code' => $code],
@@ -201,6 +203,57 @@ final class BackupAdmin
             Logger::exception('backup.admin_restore_result_unsaved', $e);
         }
         return ['code' => $code, 'lines' => $lines, 'id' => $id];
+    }
+
+    /**
+     * R73 (review round 31, medium 1): a restore replaces the admin accounts, a backup made before it holds the ones it
+     * replaced. Was: the second factor of a download was the restored account's, so a restored bundle with an owner
+     * without one downloaded the "before restore" snapshot (every customer, the TOTP secrets, config.php) with no code.
+     * Kept outside the database, as the restore's sign-in: the time of the last restore while an admin had a second factor.
+     */
+    private static function mfaFloorPath(): string
+    {
+        return dirname(self::resultPath()) . DIRECTORY_SEPARATOR . 'mfa-floor.json';
+    }
+
+    private static function liveMfa(): bool
+    {
+        try {
+            return AdminIdentity::anyMfa();
+        } catch (Throwable $e) {
+            Logger::exception('backup.admin_mfa_unknown', $e);
+            return true; // unknown counts as a second factor in force: the stricter download rule
+        }
+    }
+
+    private static function raiseMfaFloor(int $time): void
+    {
+        if ($time <= self::mfaFloor()) return;
+        try {
+            AdminRecoveryLogin::writeJson(self::mfaFloorPath(), ['time' => $time]);
+        } catch (Throwable $e) {
+            Logger::exception('backup.admin_mfa_floor_unsaved', $e);
+        }
+    }
+
+    /** The time of the last admin restore while an active admin signed in with a second factor; 0 if none. */
+    public static function mfaFloor(): int
+    {
+        $path = self::mfaFloorPath();
+        if (is_link($path) || !is_file($path)) return 0;
+        $floor = json_decode((string)@file_get_contents($path), true);
+        return is_array($floor) && is_int($floor['time'] ?? null) ? $floor['time'] : 0;
+    }
+
+    /** Whether downloading the listed backup $remotePath needs an account that signs in with a second factor. */
+    public static function downloadNeedsMfa(string $remotePath): bool
+    {
+        $floor = self::mfaFloor();
+        if ($floor === 0) return false;
+        foreach (self::restorePoints() as $point) {
+            if ($point['path'] === $remotePath) return $point['time'] <= $floor;
+        }
+        return true;
     }
 
     /** Lines of a restore's report kept for the page (lastRestore()); it is shown for RESULT_SHOWN seconds. */

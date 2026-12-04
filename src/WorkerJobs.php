@@ -166,8 +166,10 @@ final class WorkerJobs
      * R72 (review round 31, medium 7): the queue's own backoff (4 s, 16 s) gives up after about 20 s, so a short SMTP outage
      * lost order confirmations, invoices and shipping mail for good. On its last attempt a mail that failed is queued again
      * with a growing delay (5 min … 1 h, about nine hours in all) as a refund is; only then does the job fail.
+     * R73 (review round 31, medium 7): every mail job (download links, merchant notices, back in stock, payment link, the
+     * withdrawal's IBAN link), not only email_send and invoice_issue.
      */
-    private static function requeueMailAfterError(string $type, array $payload, array $job): bool {
+    public static function requeueMailAfterError(string $type, array $payload, array $job): bool {
         if ((int)($job['attempts'] ?? 0) + 1 < (int)($job['max_attempts'] ?? 3)) return false; // the queue's own backoff first
         $requeued = (int)($payload['_mail_error_requeues'] ?? 0);
         if ($requeued >= self::MAIL_ERROR_REQUEUES) return false;
@@ -208,6 +210,10 @@ final class WorkerJobs
         if ($claim === null) throw new RuntimeException("Digital fulfilment of order #{$orderId} is already in progress");
         try {
             $logged = self::fulfilDigitalOrder($orderId, $claim);
+        } catch (MailDeliveryFailed $e) {
+            // R73: the links it revoked are granted anew by the requeued job (DigitalDelivery::DELIVERY_RETRY_REASONS).
+            if (self::requeueMailAfterError('digital_fulfill', $payload, $job)) return;
+            throw $e;
         } finally {
             DigitalDelivery::releaseFulfilment($claim);
         }
@@ -259,7 +265,7 @@ final class WorkerJobs
         $ids = array_column($links, 'id');
         if (($result['status'] ?? '') !== 'sent') {
             DigitalDelivery::revokeIssued($ids, 'delivery_email_failed');
-            throw new RuntimeException('Digital delivery email failed: ' . ($result['error'] ?? 'unknown error'));
+            throw new MailDeliveryFailed('Digital delivery email failed: ' . ($result['error'] ?? 'unknown error'));
         }
         if ($fellBack) {
             DigitalDelivery::revokeIssued($ids, 'delivery_email_logged');
@@ -276,13 +282,35 @@ final class WorkerJobs
 
     public static function handleMerchantNotify(array $payload, array $job): void {
         $orderId = (int)($payload['order_id'] ?? 0);
-        if ($orderId > 0) MerchantNotifier::send($orderId, (string)($payload['event'] ?? 'paid'));
+        if ($orderId <= 0) return;
+        try {
+            MerchantNotifier::send($orderId, (string)($payload['event'] ?? 'paid'));
+        } catch (MailDeliveryFailed $e) {
+            // R73: the recipients already told are not mailed again (MerchantNotifier::claim()).
+            if (self::requeueMailAfterError('merchant_notify', $payload, $job)) return;
+            throw $e;
+        }
+    }
+
+    /** R73 (review round 31, medium 7): the withdrawal's IBAN link (Withdrawal::statementAccountMail()) its submit could not mail. */
+    public static function handleWithdrawalAccountMail(array $payload, array $job): void {
+        $order = Orders::byId((int)($payload['order_id'] ?? 0));
+        if ($order === null) return;
+        if (Withdrawal::statementAccountMail($order, (int)($payload['statement_id'] ?? 0)) !== 'failed') return;
+        if (self::requeueMailAfterError('withdrawal_account_mail', $payload, $job)) return;
+        throw new MailDeliveryFailed('mail.delivery_failed');
     }
 
     public static function handleStockAlert(array $payload, array $job): void {
         // Jobs without a SKU list (legacy {threshold} payloads) re-evaluate every tracked SKU.
         $skus = isset($payload['skus']) && is_array($payload['skus']) ? $payload['skus'] : null;
-        StockAlerts::process($skus);
+        try {
+            StockAlerts::process($skus);
+        } catch (MailDeliveryFailed $e) {
+            // R73: the claimed levels were rolled back, so the requeued job alerts the same SKUs again.
+            if (self::requeueMailAfterError('stock_alert', $payload, $job)) return;
+            throw $e;
+        }
     }
 
     public static function handleSearchReindex(array $payload, array $job): void {
@@ -636,5 +664,10 @@ final class WorkerJobs
         MailService::providerCode($order, $fellBack);
         $result = $fellBack ? ['fell_back' => true] : PaymentLink::send($order);
         if (!empty($result['fell_back'])) self::requeueLoggedMail('payment_link_send', $payload);
+        // R73 (review round 31, medium 7): a link the mail server refused is sent again (was: the job ended as done).
+        if (($result['status'] ?? '') === 'failed') {
+            if (self::requeueMailAfterError('payment_link_send', $payload, $job)) return;
+            throw new MailDeliveryFailed('mail.delivery_failed');
+        }
     }
 }

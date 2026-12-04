@@ -41,6 +41,7 @@ foreach (['R7SL-1', 'R7SL-2'] as $index => $number) {
     $attrs = json_encode(['_inventory_allocations' => [['warehouse_id' => null, 'qty' => 2, 'status' => 'backorder']]]);
     $a->prepare("INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, total, attrs, reserved_qty, backordered_qty)
         VALUES (?, 97611, 'R7SL-SKU', 'R7SL', 2, 1000, 2000, ?, 0, 2)")->execute([$order, $attrs]);
+    BackorderAllocation::syncWaiting($order); // R73: indexed as Orders::insertItems() does
 }
 $waiting = static fn(int $order): int => (int)$a->query("SELECT backordered_qty FROM order_items WHERE order_id = {$order}")->fetchColumn();
 $restock = static function(string $key) use ($wh): string {
@@ -62,6 +63,7 @@ $a->exec("INSERT INTO orders (order_number, status, payment_status, customer_nam
 $orders[] = $order = (int)$a->lastInsertId();
 $a->prepare("INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, total, attrs, reserved_qty, backordered_qty)
     VALUES (?, 97611, 'R7SL-SKU', 'R7SL', 2, 1000, 2000, ?, 0, 2)")->execute([$order, $attrs]);
+BackorderAllocation::syncWaiting($order);
 $b->beginTransaction();
 $b->query("SELECT id FROM orders WHERE id = {$order} FOR UPDATE")->fetchAll();
 $third = $restock('r7sl-3');

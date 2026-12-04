@@ -66,9 +66,10 @@ class OrderWorkflow {
         return $type !== '' ? $type === 'cod' : PaymentService::isCashOnDelivery((string)($order['payment_method'] ?? ''));
     }
 
-    /** A B2B purchase on invoice (payment terms of an approved company) whose invoice is not paid yet. */
+    /** A B2B purchase on invoice (payment terms of an approved company) whose invoice is not paid yet (PaymentService::paymentAwaited()). */
     public static function isUnpaidInvoicePurchase(array $order): bool {
-        return in_array((string)($order['payment_status'] ?? 'pending'), ['pending', ''], true) && self::isInvoicePurchase($order);
+        // R73 (review round 31, medium 3): and the shipped part of one cancelled before payment (PaymentService::owedAfterCancel()).
+        return self::isInvoicePurchase($order) && PaymentService::paymentAwaited($order, false);
     }
 
     public static function isInvoicePurchase(array $order): bool {
@@ -286,8 +287,17 @@ class OrderWorkflow {
         $active = Db::tableExists('shipping_labels')
             ? array_filter(ShippingService::labels((int)$order['id']), static fn(array $label): bool => ($label['status'] ?? '') !== 'cancelled') : [];
         $labels = $active !== [] ? [['shipping_labels_cancel', ['order_id' => $order['id']], 3]] : [];
+        // R73 (review round 31, medium 5): the shipped part of an order paid after delivery (cash on delivery, on invoice)
+        // is invoiced (then the rest credited, InvoiceService::issue()); was: no invoice ever, the order being cancelled.
+        // Its cash on delivery collects only what the shipped parcels carry: shipping and fees no parcel collects are not
+        // charged either (was: owed, so the carrier's remittance was refused as too little).
+        $invoice = $unshipped !== null && self::paidAfterFulfillment($order) ? [['invoice_issue', ['order_id' => $order['id']], self::INVOICE_PRIORITY]] : [];
+        $uncharged = $unshipped;
+        if ($unshipped !== null && self::isUnpaidCashOnDelivery($order) && ($cod = ShippingService::shippedParcelsCod((int)$order['id'])) !== null) {
+            $uncharged = max($unshipped, (int)$order['total'] - $cod);
+        }
 
-        return array_merge($labels, [
+        return array_merge($labels, $invoice, [
             ['email_send', [
                 'template' => 'order_cancelled',
                 'to'       => $order['customer_email'],
@@ -296,7 +306,7 @@ class OrderWorkflow {
             ], 5],
             // R15 high 4: an unpaid order's issued invoice (purchase on invoice) gets its cancellation credit note.
             ['closure_credit_note', ['order_id' => $order['id']], 3],
-        ], PaymentService::cancellationJobsWithin((int)$order['id'], $unshipped));
+        ], PaymentService::cancellationJobsWithin((int)$order['id'], $uncharged));
     }
 
     /**

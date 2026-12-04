@@ -113,6 +113,28 @@ foreach ($untranslated as $code => $same) {
     echo sprintf("  [%s] %s: %d values still English (%.1f%%, budget %d%%)\n", $ok ? 'OK' : 'FAIL', $code, $same, $share * 100, I18N_ENGLISH_FALLBACK_BUDGET * 100);
 }
 
+// R73 (review round 31, low 19): a literal key the code asks for that no catalog has shows raw on the page
+// ("admin.backups.reason_detail" under every failed backup). I18n:: calls with any literal; an entrypoint's local
+// $t/$fmt/$format closure only with a dotted one (a bare word there is a page-local prefix, e.g. 'telegram').
+$undefinedKeys = [];
+$srcFiles = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(__DIR__ . '/../src', FilesystemIterator::SKIP_DOTS));
+foreach ($srcFiles as $srcFile) {
+    if (!str_ends_with((string)$srcFile, '.php')) continue;
+    $src = (string)file_get_contents((string)$srcFile);
+    preg_match_all("/I18n::(?:t|format|tIn|formatIn)\\(\\s*'([a-z0-9_]+(?:\\.[a-z0-9_]+)*)'\\s*[,)]"
+        . "|\\$(?:t|fmt|format)\\(\\s*'([a-z0-9_]+(?:\\.[a-z0-9_]+)+)'\\s*[,)]/", $src, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+    foreach ($matches as $match) {
+        [$key, $offset] = ($match[2][0] ?? '') !== '' ? $match[2] : $match[1];
+        if (isset($catalogs['en']) && !array_key_exists($key, $catalogs['en'])) {
+            $undefinedKeys[] = basename((string)$srcFile) . ':' . (substr_count(substr($src, 0, $offset), "\n") + 1) . " {$key}";
+        }
+    }
+}
+foreach ($undefinedKeys as $line) {
+    $failed = true;
+    echo "  [FAIL] key used in src/ but in no catalog: {$line}\n";
+}
+
 foreach ($duplicateFailures as $line) {
     $failed = true;
     echo "  [FAIL] duplicate keys in {$line}\n";

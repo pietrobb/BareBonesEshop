@@ -10,7 +10,7 @@ declare(strict_types=1);
  *
  * R66 (review round 26, medium 8): the endpoint is public, so a report proves nothing. The shop's hosts come from its
  * configuration (app_url and the store's domains), never from the request's Host header, which the sender chooses.
- * One reporter (an IPv4 address or IPv6 /64) counts once per alert window, so the digest needs that many different
+ * One reporter (an IPv4 address or IPv6 /48, R73) counts once per alert window, so the digest needs that many different
  * clients and one sender cannot reach it alone; a store records at most STORE_HOURLY_CAP reports an hour, so a botnet
  * cannot grow the incident table without bound either (RetentionCleanup purges it, IncidentMonitor::purge()).
  */
@@ -31,7 +31,7 @@ final class ClientErrorReports
         $location = self::location($payload['source'] ?? null, $payload['line'] ?? null, $shopHosts);
         if ($location === null) return false;
         $store = StoreContext::current()->id();
-        $subject = Security::rateLimitSubject($reporter ?? Security::clientIp());
+        $subject = Security::rateLimitSubject($reporter ?? Security::clientIp(), 48);
         // The store cap is checked before the reporter takes its slot (a capped report does not use it up), and taken
         // only after it: a reporter already counted in this window does not consume the store's budget.
         if (!Security::rateLimitAllows('client_error_store|' . $store, self::STORE_HOURLY_CAP, 3600, false)) return false;

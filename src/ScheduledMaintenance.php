@@ -171,7 +171,10 @@ final class ScheduledMaintenance
                 Logger::exception('gdpr.retention_policy_failed', $e, ['policy' => (string)$key]);
             }
         }
-        Logger::info('gdpr.retention_applied', ['affected' => $affected, 'failed' => $failed]);
+        // R73 (R71 #18 remainder): a policy name is not a log key, Logger::redact masks keys like "email_log" or
+        // "password_reset_tokens" (was: those counts logged as [REDACTED]); one {policy, count} row per policy.
+        $rows = array_map(static fn(int|string $policy, int $count): array => ['policy' => (string)$policy, 'count' => $count], array_keys($affected), $affected);
+        Logger::info('gdpr.retention_applied', ['affected' => $rows, 'failed' => $failed]);
         if ($failed > 0) IncidentMonitor::report('gdpr.retention_failed', 'gdpr', 'error', ['count' => $failed]);
         return $failed > 0 ? 'failed' : 'applied';
     }

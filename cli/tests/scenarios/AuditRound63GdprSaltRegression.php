@@ -13,9 +13,7 @@ $r63gCfg = (array)(require AppConfig::path($r63gRoot));
 $r63gSaltFile = (string)($r63gCfg['gdpr_salt_file'] ?? '');
 $r63gRecovery = RestoreRecovery::directory($r63gCfg, $r63gRoot);
 $r63gCached = new ReflectionProperty(GdprService::class, 'cachedSalt');
-$r63gCached->setAccessible(true);
 $r63gSaltOf = new ReflectionMethod(GdprService::class, 'saltOf');
-$r63gSaltOf->setAccessible(true);
 $r63gRm = static function (string $path) use (&$r63gRm): void {
     if (is_link($path) || is_file($path)) { @unlink($path); return; }
     if (!is_dir($path)) return;

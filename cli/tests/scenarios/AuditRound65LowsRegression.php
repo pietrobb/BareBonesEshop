@@ -359,7 +359,6 @@ assert_true((bool)preg_match('/importSettings\(.*?if \(\$import\[\'errors\'\] !=
 // 8e. The message of a failed checkout lost only what the shopper typed, as typed: the surname alone, the name in capitals
 //     (str_ireplace() folds ASCII only) and the phone in national format went to the PHP log.
 $r65lSafe = new ReflectionMethod(CheckoutService::class, 'logSafeMessage');
-$r65lSafe->setAccessible(true);
 $r65lMasked = $r65lSafe->invoke(null,
     'Gateway refused: holder NOVÁK, recipient "JÁN NOVÁK", Novák; street HLAVNÁ 5; call 0905 123 456 or 905123456; order 2026000123, total 1234.50',
     ['name' => 'Ján Novák', 'street' => 'Hlavná 5', 'phone' => '+421 905 123 456', 'email' => 'jan@example.test']);

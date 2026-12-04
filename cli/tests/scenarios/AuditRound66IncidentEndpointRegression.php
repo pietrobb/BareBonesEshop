@@ -69,6 +69,9 @@ try {
     for ($r66iI = 0; $r66iI < 50; $r66iI++) ClientErrorReports::ingest($r66iReport('shop.example.test', 100 + $r66iI), $r66iHosts, '203.0.113.7');
     for ($r66iI = 1; $r66iI <= 30; $r66iI++) ClientErrorReports::ingest($r66iReport(), $r66iHosts, '2001:db8:1:2::' . dechex($r66iI));
     assert_equals(2, $r66iRows(), 'R66 endpoint: 50 reports of one IPv4 sender and 30 of one IPv6 /64 are recorded once each');
+    // R73 (R71 #18 remainder): a customer line gets a /48 or /56; six more /64s of the same /48 are the same sender.
+    for ($r66iI = 3; $r66iI <= 8; $r66iI++) ClientErrorReports::ingest($r66iReport(), $r66iHosts, "2001:db8:1:{$r66iI}::1");
+    assert_equals(2, $r66iRows(), 'R73 endpoint: reports from six more /64s of the same IPv6 /48 are not recorded again (was: six more reporters)');
     assert_equals(0, $r66iAlerts(), 'R66 endpoint: one sender alone cannot reach the alert digest');
 
     // 3. Five different clients are a broken page: one alert, e-mail and Telegram once each.

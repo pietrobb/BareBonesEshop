@@ -8,7 +8,6 @@ echo "\n--- R19: an import's stock change rebuilds the feeds only when availabil
 $pdo = Db::get();
 
 $r19fCacheDir = new ReflectionProperty(Cache::class, 'cacheDir');
-if (PHP_VERSION_ID < 80100) $r19fCacheDir->setAccessible(true);
 $r19fPreviousCacheDir = $r19fCacheDir->getValue();
 $r19fRoot = test_fixture_path('r19-import-feeds');
 mkdir($r19fRoot . '/cache', 0700, true);

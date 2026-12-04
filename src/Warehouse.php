@@ -513,8 +513,10 @@ class Warehouse {
         $params = [':wh' => $warehouseId, ':store' => $catalog];
         $name = "COALESCE(p.name, vp.name, '')";
         if ($search !== '') {
-            $where .= " AND (ws.sku LIKE :q ESCAPE '!' OR {$name} LIKE :q2 ESCAPE '!')";
-            $params[':q'] = $params[':q2'] = '%' . Db::likeLiteral($search) . '%';
+            // R73 (review round 31, low 24): the name case-folded for non-ASCII letters too (Db::lower; "č" finds "Č" on SQLite).
+            $where .= " AND (ws.sku LIKE :q ESCAPE '!' OR " . Db::lower($name) . " LIKE :q2 ESCAPE '!')";
+            $params[':q'] = '%' . Db::likeLiteral($search) . '%';
+            $params[':q2'] = '%' . Db::likeLiteral(mb_strtolower($search)) . '%';
         }
         $from = "FROM warehouse_stock ws
             LEFT JOIN products p ON p.sku = ws.sku AND p.store_id = ws.store_id

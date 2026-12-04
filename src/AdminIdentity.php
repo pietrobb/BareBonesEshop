@@ -29,6 +29,12 @@ class AdminIdentity {
         return (int)Db::get()->query("SELECT COUNT(*) FROM admin_accounts WHERE status='active'")->fetchColumn();
     }
 
+    /** R73 (review round 31, medium 1): whether an active admin signs in with a second factor (BackupAdmin::restore()). */
+    public static function anyMfa(): bool {
+        if (!self::available()) return false;
+        return (bool)Db::get()->query("SELECT 1 FROM admin_accounts WHERE status='active' AND mfa_required=1 LIMIT 1")->fetchColumn();
+    }
+
     public static function create(string $username, string $password, string $role = 'viewer', bool $mfaRequired = true): int {
         $username = self::username($username);
         self::assertPassword($password);

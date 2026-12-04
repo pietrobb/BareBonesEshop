@@ -90,7 +90,6 @@ try {
 try {
     assert_true(Updater::isProtectedPath('stores.json') && !Updater::isProtectedPath('stores.example.json'), 'R11 stores.json: the updater refuses a package entry for stores.json');
     $r11rExcluded = new ReflectionMethod(UpdatePackageBuilder::class, 'excluded');
-    $r11rExcluded->setAccessible(true);
     assert_equals([true, false], [$r11rExcluded->invoke(null, 'stores.json'), $r11rExcluded->invoke(null, 'stores.example.json')],
         'R11 stores.json: the package builder leaves out a stores.json and ships the example');
 } catch (Throwable $e) { $r11rFail('packages', $e); }

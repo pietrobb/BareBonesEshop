@@ -75,7 +75,6 @@ try {
 // 4. Names in logs: an unquoted lowercase or particle name is masked whole.
 try {
     $r66wMask = new ReflectionMethod(Logger::class, 'maskPersonal');
-    $r66wMask->setAccessible(true);
     $r66wLogged = array_map(static fn(string $line): string => (string)$r66wMask->invoke(null, $line), [
         'billing_name: jan novak, status=paid', 'holder=de la Cruz amount=100', "customer_name => o'neil smith; ok",
     ]);
@@ -87,7 +86,6 @@ try {
 // 5. The order export (every customer's name, e-mail, phone and address) needs orders.export and is audited.
 try {
     $r66wRoles = (new ReflectionProperty(Security::class, 'rolePermissions'));
-    $r66wRoles->setAccessible(true);
     $r66wMatrix = (array)$r66wRoles->getValue();
     $r66wGrants = static fn(string $role): bool => (bool)array_filter((array)$r66wMatrix[$role], static fn(string $p): bool => $p === '*' || $p === 'orders.*' || $p === 'orders.export');
     $r66wExport = (string)strstr((string)file_get_contents($r66wRoot . '/src/Entrypoints/Admin/OrderOperations.php'), 'function handleOrdersBulkStatus', true);
@@ -147,7 +145,6 @@ try {
 // 7. A Czech VAT payer's DIČ that is its VAT ID prints once.
 try {
     $r66wParty = new ReflectionMethod(InvoiceService::class, 'partyLines');
-    $r66wParty->setAccessible(true);
     $r66wLabels = ['ico' => 'IČO', 'dic' => 'DIČ', 'ic_dph' => 'DIČ (DPH)', 'ic_dph_unverified' => '?'];
     $r66wCz = (array)$r66wParty->invoke(null, ['name' => 'R66W s.r.o.', 'ico' => '12345678', 'dic' => 'CZ 12345678', 'ic_dph' => 'CZ12345678'], $r66wLabels, 'cs');
     $r66wSk = (array)$r66wParty->invoke(null, ['name' => 'R66W s.r.o.', 'ico' => '12345678', 'dic' => '2020123456', 'ic_dph' => 'SK2020123456'], $r66wLabels, 'sk');

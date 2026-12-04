@@ -13,7 +13,6 @@ if (!function_exists('pageShipping')) {
 $r66pSession = $_SESSION ?? [];
 $r66pLocale = I18n::locale();
 $r66pStoresProp = new ReflectionProperty(Bootstrap::class, 'stores');
-$r66pStoresProp->setAccessible(true);
 $r66pStoresBefore = $r66pStoresProp->getValue();
 $r66pStore = static fn(string $country, array $extra = []): array => $extra + ['name' => 'R66 ' . $country, 'default_locale' => 'en', 'languages' => ['en'],
     'currency' => 'eur', 'url_prefix' => strtolower($country), 'domains' => [], 'permissions' => ['*'], 'legal' => ['country' => $country]];

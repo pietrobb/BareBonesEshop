@@ -89,7 +89,7 @@ class Db {
 
     private static function registerSqliteFunctions(PDO $pdo): void {
         $lower = static fn(mixed $value): ?string => $value === null ? null : mb_strtolower((string)$value);
-        $deterministic = defined('Pdo\Sqlite::DETERMINISTIC') ? constant('Pdo\Sqlite::DETERMINISTIC') : PDO::SQLITE_DETERMINISTIC;
+        $deterministic = defined('Pdo\Sqlite::DETERMINISTIC') ? constant('Pdo\Sqlite::DETERMINISTIC') : constant('PDO::SQLITE_DETERMINISTIC');
         // Pdo\Sqlite (PHP 8.4+) has createFunction(); a plain PDO on SQLite (new PDO('sqlite:…'), or a PDO subclass)
         // only has sqliteCreateFunction(), which PHP 8.5 deprecates without a replacement for that object — ignore just
         // that deprecation for this one call.

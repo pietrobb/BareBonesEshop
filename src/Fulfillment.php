@@ -536,6 +536,14 @@ class Fulfillment {
         return "EXISTS (SELECT 1 FROM shipments sp WHERE sp.order_id = {$alias}.id AND sp.shipped_at IS NOT NULL)";
     }
 
+    /**
+     * R73 (review round 31, medium 5, low 16): the shipped part of a cancelled order ("part shipped, rest cancelled"): its
+     * goods are with the customer, invoiced, returnable and withdrawable like a delivered order's.
+     */
+    public static function isShippedPartOfCancelled(array $order): bool {
+        return (string)($order['status'] ?? '') === 'cancelled' && self::hasShippedPart((int)($order['id'] ?? 0));
+    }
+
     /** R72: whether the order sent goods out (shippedPartSql()). */
     public static function hasShippedPart(int $orderId): bool {
         if (!Db::tableExists('shipments')) return false;
@@ -562,7 +570,9 @@ class Fulfillment {
             $line = $lines[(int)$item['id']];
             $gross += $line - intdiv($line * $shipped, $whole);
         }
-        return $anyShipped ? $gross : null;
+        // R73 (review round 31, low 17): in units the currency shows (whole forints, korunas). Was: the slices of discounted
+        // lines left fractions, so the debt of the shipped part (8 498,44 Ft) could be neither typed nor paid.
+        return $anyShipped ? Money::round($gross, (string)($order['currency'] ?? '')) : null;
     }
 
     /**
@@ -598,6 +608,22 @@ class Fulfillment {
         $stmt = Db::get()->prepare('SELECT COALESCE(SUM(backordered_qty), 0) FROM order_items WHERE order_id = :order');
         $stmt->execute([':order' => $orderId]);
         return (int)$stmt->fetchColumn() === 0;
+    }
+
+    /**
+     * R73 (review round 31, low 15): per order item id, [units shipped, gross of the shipped slice] (the slice unshippedGross()
+     * leaves out). The best sellers count a cancelled order's shipped part only.
+     * @return array<int, array{0: int, 1: int}>
+     */
+    public static function shippedSlices(array $order): array {
+        $items = Orders::items((int)$order['id']);
+        $lines = self::lineGrosses($order, $items);
+        $slices = [];
+        foreach ($items as $item) {
+            [$shipped, $whole] = self::shippedShare($item);
+            $slices[(int)$item['id']] = [self::shippedUnits($item), intdiv($lines[(int)$item['id']] * $shipped, $whole)];
+        }
+        return $slices;
     }
 
     /** Each order line's discounted gross by order item id: the financial snapshot (as credit notes slice it), else its total. */

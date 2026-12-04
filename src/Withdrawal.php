@@ -199,6 +199,23 @@ class Withdrawal {
         return $waived;
     }
 
+    /**
+     * R73 (R71 #18 remainder): the state of $withdrawal's return (null without one) and whether the withdrawal is
+     * settled — its return refunded, or, without a return, its order refunded or cancelled before anything left.
+     * @return array{return_status: ?string, settled: bool}
+     */
+    public static function settlement(array $withdrawal, array $order): array {
+        $rmaId = (int)($withdrawal['rma_id'] ?? 0);
+        if ($rmaId > 0) {
+            $status = (string)(Rma::byId($rmaId)['status'] ?? '');
+            return ['return_status' => $status, 'settled' => $status === 'refunded'];
+        }
+        $status = (string)($order['status'] ?? '');
+        $settled = (string)($order['payment_status'] ?? '') === 'refunded' || $status === 'refunded'
+            || ($status === 'cancelled' && !Fulfillment::hasShippedPart((int)$order['id']));
+        return ['return_status' => null, 'settled' => $settled];
+    }
+
     public static function forOrder(int $orderId): array {
         // Migration window: the order and shipment pages render before 20261022090000_withdrawal_requests has run.
         if (!Db::tableExists('withdrawal_requests')) return [];
@@ -282,8 +299,9 @@ class Withdrawal {
         // R68 (review round 27, medium M7b): whatever the payment's state now. Cash on delivery withdrawn from on its way is
         // still unpaid (the carrier collects it at the door) and owed back afterwards. Was: asked only while paid, so that
         // withdrawal gave no IBAN and its return never opened.
-        return ManualRefundPayout::paysOutMoney($order) && !in_array((string)($order['status'] ?? ''), self::CLOSED_STATUSES, true)
-            && (string)($order['payment_status'] ?? '') !== 'refunded';
+        // R73 (review round 31, low 16): so the shipped part of a cancelled order (was: closed, the IBAN dropped).
+        return ManualRefundPayout::paysOutMoney($order) && (string)($order['payment_status'] ?? '') !== 'refunded'
+            && (!in_array((string)($order['status'] ?? ''), self::CLOSED_STATUSES, true) || Fulfillment::isShippedPartOfCancelled($order));
     }
 
     /**
@@ -537,7 +555,8 @@ class Withdrawal {
         // merchant is told of the withdrawal already, the customer got its acknowledgement: the return sends neither.
         // R68 (review round 27, M7b + L1): the statement's own return, also without an IBAN (asked for by e-mail).
         $rmaId = 0;
-        if (($order['status'] ?? '') === 'delivered' && ManualRefundPayout::paidBackByHand($order)) {
+        // R73 (review round 31, low 16): and the shipped part of a cancelled order (was: no return, awaitsReturn for good).
+        if ((($order['status'] ?? '') === 'delivered' || Fulfillment::isShippedPartOfCancelled($order)) && ManualRefundPayout::paidBackByHand($order)) {
             $statement = Db::get()->prepare('SELECT * FROM withdrawal_requests WHERE id = ?');
             $statement->execute([$id]);
             $row = $statement->fetch(PDO::FETCH_ASSOC);
@@ -551,7 +570,10 @@ class Withdrawal {
         } else {
             // R71 (review round 30, medium 3): goods not delivered yet, money held: the IBAN link goes out now.
             try {
-                self::statementAccountMail($order, $id);
+                // R73 (review round 31, medium 7): a link the mail server refused is sent again by the worker (was: never).
+                if (self::statementAccountMail($order, $id) === 'failed') {
+                    JobQueue::push('withdrawal_account_mail', ['order_id' => (int)$order['id'], 'statement_id' => $id], 6);
+                }
             } catch (Throwable $e) {
                 Logger::warning('withdrawal.account_mail_failed', ['order_id' => (int)$order['id'], 'statement_id' => $id, 'exception_type' => get_class($e)]);
             }

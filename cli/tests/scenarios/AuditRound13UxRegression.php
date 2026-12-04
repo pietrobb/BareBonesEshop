@@ -110,7 +110,6 @@ try {
 // --- UX6: the home hero without a heading names the shop -------------------------------------------------------------
 try {
     $r13uSection = new ReflectionMethod(Template::class, 'renderSection');
-    $r13uSection->setAccessible(true);
     $r13uHero = (string)$r13uSection->invoke(null, ['type' => 'hero', 'id' => 'r13u-hero', 'settings' => ['variant' => 'default'], 'content' => [], 'data' => []], ['t' => I18n::all()]);
     $r13uName = (string)Template::branding()['name'];
     assert_true(str_contains($r13uHero, '<h1>' . esc($r13uName) . '</h1>') && !str_contains($r13uHero, 'Sauna'), "R13 UX6: a hero without its own heading shows the store name {$r13uName} ({$r13uHero})");

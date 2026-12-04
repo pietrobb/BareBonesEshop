@@ -7,10 +7,14 @@ final class AccountViewModel
     /** Rma::create() error codes the returns page names after its generic error (?msg=). */
     private const RETURN_ERROR_CODES = ['invalid_order', 'order_not_returnable', 'not_owner', 'reason_required', 'no_items'];
 
-    /** The account erasure is confirmed by the word of the customer's language, in any letter case. */
+    /**
+     * The account erasure is confirmed by the word of the customer's language, in any letter case. R73 (review round 31,
+     * low 22): with or without its diacritics ("VYMAZAT" for "VYMAZAŤ" — was refused, a keyboard without them could not erase).
+     */
     public static function eraseConfirmed(string $typed): bool
     {
-        return mb_strtoupper(trim($typed)) === mb_strtoupper(I18n::t('account.gdpr_erase_word'));
+        $word = Str::slug(I18n::t('account.gdpr_erase_word'));
+        return $word !== '' && Str::slug($typed) === $word;
     }
 
     public static function build(
@@ -134,17 +138,21 @@ final class AccountViewModel
      * R60 (review round 25, low): every document of the orders $orderIds, the invoice first and then its credit notes
      * (was: one per order, the oldest in the list and the newest on the order page, so a credit note hid the invoice).
      * @param list<int> $orderIds
-     * @return array<int, list<array{number: string, url: string}>>
+     * R73 (R71 #18 remainder): an invoice its credit notes cover says so, "credited" or "partly credited", as in the admin
+     * (was: only on the admin's order page).
+     * @return array<int, list<array{number: string, url: string, status_label: string}>>
      */
     private static function documents(array $orderIds): array
     {
         if ($orderIds === []) return [];
-        $statement = Db::get()->prepare('SELECT id, order_id, number FROM invoices WHERE order_id IN (' . implode(',', array_fill(0, count($orderIds), '?'))
+        $statement = Db::get()->prepare('SELECT * FROM invoices WHERE order_id IN (' . implode(',', array_fill(0, count($orderIds), '?'))
             . ") AND status != 'cancelled' ORDER BY id");
         $statement->execute($orderIds);
         $documents = [];
         foreach ($statement->fetchAll() as $invoice) {
-            $documents[(int)$invoice['order_id']][] = ['number' => (string)$invoice['number'], 'url' => Template::storeUrl('/account.php?p=invoice_pdf&id=' . (int)$invoice['id'])];
+            $status = InvoiceService::adminStatus($invoice);
+            $documents[(int)$invoice['order_id']][] = ['number' => (string)$invoice['number'], 'url' => Template::storeUrl('/account.php?p=invoice_pdf&id=' . (int)$invoice['id']),
+                'status_label' => in_array($status, ['credited', 'partly_credited'], true) ? I18n::t('account.invoice_' . $status) : ''];
         }
         return $documents;
     }
@@ -319,7 +327,8 @@ final class AccountViewModel
         }
         $returnable = [];
         foreach (Customers::orders($customerId, 100) as $order) {
-            if (($order['status'] ?? '') !== 'delivered' || !Rma::withinReturnWindow($order)) continue;
+            // R73 (review round 31, low 16): and the shipped part of a cancelled order (was: not listed, no return possible).
+            if ((($order['status'] ?? '') !== 'delivered' && !Fulfillment::isShippedPartOfCancelled($order)) || !Rma::withinReturnWindow($order)) continue;
             $items = Rma::returnableItems((int)$order['id']);
             if (!$items) continue;
             $returnable[] = [

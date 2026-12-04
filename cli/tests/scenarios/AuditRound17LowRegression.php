@@ -127,7 +127,6 @@ $pdo->prepare("INSERT INTO invoices (order_id, store_id, number, type, status, c
     ->execute([$r17lOrder, $r17lStore, hash('sha256', 'r17l-cn'), json_encode(['refund_key' => 'r17l-refund-AB'])]);
 $r17lCreditId = (int)$pdo->lastInsertId();
 $r17lByKey = new ReflectionMethod(InvoiceService::class, 'refundCreditByKey');
-$r17lByKey->setAccessible(true);
 assert_equals([$r17lCreditId, null, null], [
     (int)($r17lByKey->invoke(null, $pdo, $r17lOrder, 'r17l-refund-AB')['id'] ?? 0),
     $r17lByKey->invoke(null, $pdo, $r17lOrder, 'r17l-refund-A_'),
@@ -167,7 +166,6 @@ assert_true(str_contains((string)file_get_contents(dirname(TEST_CLI_DIR) . '/tes
 
 // 9. Without MAIL_FROM every e-mail left from noreply@localhost.invalid even with a real app_url.
 $r17lCfg = new ReflectionProperty(Security::class, 'cfg');
-$r17lCfg->setAccessible(true);
 $r17lCfgBefore = $r17lCfg->getValue();
 $r17lFromBefore = getenv('MAIL_FROM');
 try {

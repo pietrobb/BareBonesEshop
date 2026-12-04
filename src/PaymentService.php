@@ -503,7 +503,7 @@ class PaymentService {
     }
 
     public static function refundedAmount(int $orderId): int {
-        $stmt = Db::get()->prepare("\n            SELECT COALESCE(SUM(amount), 0)\n            FROM payment_transactions\n            WHERE order_id = :order_id AND store_id = :store\n              AND status IN ('partially_refunded', 'refunded', 'refund_succeeded')\n        ");
+        $stmt = Db::get()->prepare("\n            SELECT COALESCE(SUM(amount), 0)\n            FROM payment_transactions\n            WHERE order_id = :order_id AND store_id = :store\n              AND status IN ('partially_refunded', 'refunded', 'refund_succeeded') AND " . self::goodsRefundSql() . "\n        ");
         $stmt->execute([':order_id' => $orderId, ':store' => StoreContext::current()->id()]);
         return max(0, (int)$stmt->fetchColumn());
     }
@@ -513,7 +513,7 @@ class PaymentService {
         if (!$order || !in_array((string)($order['payment_status'] ?? ''), ['paid', 'refund_pending', 'partially_refunded', 'disputed'], true)) {
             return 0;
         }
-        return max(0, self::chargedTotal($order) - self::refundedAmount($orderId) - self::offLedgerCredits($order));
+        return max(0, self::chargedTotal($order) + self::excessOutstanding($order) - self::refundedAmount($orderId) - self::offLedgerCredits($order));
     }
 
     /** R72: ledger status of the rest of a part-shipped order cancelled before it was paid (cancellationJobsWithin()). */
@@ -527,6 +527,41 @@ class PaymentService {
         $stmt = Db::get()->prepare('SELECT COALESCE(SUM(amount), 0) FROM payment_transactions WHERE order_id = ? AND store_id = ? AND status = ?');
         $stmt->execute([(int)($order['id'] ?? 0), StoreContext::current()->id(), self::UNCHARGED]);
         return max(0, (int)($order['total'] ?? 0) - (int)$stmt->fetchColumn());
+    }
+
+    /**
+     * R73 (review round 31, medium 2): money received above what a part-shipped order cancelled before payment charges
+     * (chargedTotal()): the company paid the invoice's original total, the excess flagged for a manual refund
+     * (flagManualRefundWithin()). Its return pays back an overpayment, not goods: no credit note, the payment stays paid,
+     * and the shipped goods stay refundable. Was: refunded like goods, a second credit note (documents 20 € for 80 € kept,
+     * VAT and revenue too low) and 20 € left "refundable". 0 for every other order.
+     */
+    public static function excessReceived(array $order): int {
+        if (self::chargedTotal($order) >= (int)($order['total'] ?? 0)) return 0;
+        $stmt = Db::get()->prepare("SELECT COALESCE(SUM(amount), 0) FROM payment_transactions WHERE order_id = ? AND store_id = ? AND status = 'refund_manual_required'");
+        $stmt->execute([(int)($order['id'] ?? 0), StoreContext::current()->id()]);
+        return max(0, (int)$stmt->fetchColumn());
+    }
+
+    /** Idempotency key prefix of the ledger row of an overpayment paid back (completeManualRefund()). */
+    public const OVERPAYMENT_REFUND = 'overpayment_refund_';
+
+    /**
+     * SQL condition on a ledger row ($alias: 't.' etc.): it is not an overpayment paid back (OVERPAYMENT_REFUND), so its
+     * money returned goods. refundedAmount(), the reports, the credit note reconciliation and the RMA pools count only these.
+     */
+    public static function goodsRefundSql(string $alias = ''): string {
+        return "COALESCE({$alias}idempotency_key, '') NOT LIKE '" . self::OVERPAYMENT_REFUND . "%'";
+    }
+
+    /** excessReceived() not paid back yet. */
+    public static function excessOutstanding(array $order): int {
+        $excess = self::excessReceived($order);
+        if ($excess <= 0) return 0;
+        $stmt = Db::get()->prepare("SELECT COALESCE(SUM(amount), 0) FROM payment_transactions WHERE order_id = ? AND store_id = ?
+            AND status IN ('partially_refunded', 'refunded', 'refund_succeeded') AND NOT (" . self::goodsRefundSql() . ")");
+        $stmt->execute([(int)($order['id'] ?? 0), StoreContext::current()->id()]);
+        return max(0, $excess - (int)$stmt->fetchColumn());
     }
 
     /**
@@ -1243,7 +1278,32 @@ class PaymentService {
     public static function owedAfterCancel(array $order): int {
         if ((string)($order['status'] ?? '') !== 'cancelled' || (string)($order['payment_status'] ?? '') !== 'cancelled') return 0;
         $charged = self::chargedTotal($order);
-        return $charged < (int)$order['total'] ? $charged : 0;
+        // R73 (review round 31, medium 3): less the returns credited on it (InvoiceService::credit() sets them against what
+        // it owes). Was: still owed in full after the goods came back and the invoice was fully credited.
+        if ($charged >= (int)$order['total']) return 0;
+        $stmt = Db::get()->prepare('SELECT ' . self::debtCreditsSql('o') . ' FROM orders o WHERE o.id = :order AND o.store_id = :store');
+        $stmt->execute([':order' => (int)$order['id'], ':store' => StoreContext::current()->id()]);
+        return max(0, $charged - (int)$stmt->fetchColumn());
+    }
+
+    /**
+     * R73 (capability review 789): SQL of the returns credited against what order $alias owes (InvoiceService::credit() under
+     * ManualRefundPayout::creditLowersDebt(), booked with RECEIVABLE_REFERENCE) - the one definition owedAfterCancel() and
+     * Customers::companyOpenTotal() take off. Was: one took every refund settled by hand, the other only these.
+     */
+    public static function debtCreditsSql(string $alias): string {
+        return "COALESCE((SELECT SUM(dc.amount) FROM order_refunds dc WHERE dc.order_id = {$alias}.id AND dc.store_id = {$alias}.store_id
+            AND dc.status = 'succeeded' AND dc.payment_reference = '" . ManualRefundPayout::RECEIVABLE_REFERENCE . "'), 0)";
+    }
+
+    /**
+     * R73 (review round 31, medium 3): whether the order's money has not come in: its payment is pending (or only
+     * authorized), or it is the shipped part of an order cancelled before payment (owedAfterCancel()). A return credited
+     * on it lowers what it owes; nothing is paid out.
+     */
+    public static function paymentAwaited(array $order, bool $authorized = true): bool {
+        return in_array((string)($order['payment_status'] ?? 'pending'), $authorized ? ['pending', 'authorized', ''] : ['pending', ''], true)
+            || self::owedAfterCancel($order) > 0;
     }
 
     /** R19: "0" typed as the amount is no payment (it paid the whole order); only an empty field means the order total. */
@@ -2116,17 +2176,28 @@ class PaymentService {
     public static function completeManualRefund(int $orderId, int $amount, string $actor, string $note): void {
         if ($amount <= 0 || trim($note) === '') throw new \InvalidArgumentException('Invalid manual refund');
         $key = 'manual_refund_' . $orderId . '_' . bin2hex(random_bytes(12));
-        self::withLockedOrder($orderId, static function (array $order) use ($orderId, $amount, $actor, $note, $key): bool {
+        $goods = $amount;
+        self::withLockedOrder($orderId, static function (array $order) use ($orderId, $amount, $actor, $note, $key, &$goods): bool {
             $from = (string)($order['payment_status'] ?? 'pending');
             if (!self::refundsByHand($order) || $amount > self::claimableRefund($orderId)) {
                 throw new \LogicException('Manual refund is not available for this order or amount');
             }
-            $to = self::refundedAmount($orderId) + self::offLedgerCredits($order) + $amount >= self::chargedTotal($order) ? 'refunded' : 'partially_refunded';
+            // R73: an overpayment (excessOutstanding()) is paid back first; the rest returns goods.
+            $goods = $amount - min($amount, self::excessOutstanding($order));
+            $to = self::refundedAmount($orderId) + self::offLedgerCredits($order) + $goods >= self::chargedTotal($order) ? 'refunded' : 'partially_refunded';
             $payload = ['actor' => $actor, 'note' => $note];
-            if ($from === $to) {
-                self::recordEvent($orderId, 'refund.manual_completed', $to, $amount, (string)($order['currency'] ?? 'eur'), $key, $payload, self::orderProvider($order));
+            if ($goods < $amount) {
+                // R73 (review round 31, medium 2): the overpayment paid back (excessReceived()), its own row (SalesReport
+                // leaves it out of the revenue: it never was). The payment moves only for the goods' share.
+                self::recordEvent($orderId, 'refund.manual_completed', 'refund_succeeded', $amount - $goods, (string)($order['currency'] ?? 'eur'),
+                    self::OVERPAYMENT_REFUND . $orderId . '_' . bin2hex(random_bytes(8)), $payload + ['overpayment' => true], self::orderProvider($order));
+            }
+            if ($goods <= 0) {
+                $to = $from;
+            } elseif ($from === $to) {
+                self::recordEvent($orderId, 'refund.manual_completed', $to, $goods, (string)($order['currency'] ?? 'eur'), $key, $payload, self::orderProvider($order));
             } elseif (self::canPaymentTransition($from, $to)) {
-                self::applyTransition($order, $to, 'refund.manual_completed', $amount, $key, $payload);
+                self::applyTransition($order, $to, 'refund.manual_completed', $goods, $key, $payload);
             } else {
                 throw new \LogicException("Manual refund cannot move payment from '{$from}' to '{$to}'");
             }
@@ -2136,11 +2207,12 @@ class PaymentService {
         self::closeRefundedOrder($orderId, 'Manual refund completed');
         // The invoice is corrected by a credit note for the money returned (an RMA credit note was issued with its return).
         // The refund is booked either way: a credit note that cannot be issued is raised for the merchant to issue by hand.
+        // R73: only the goods' share; an overpayment paid back corrects no invoice.
         try {
-            InvoiceService::creditRefund($orderId, $amount, $key, $note);
+            if ($goods > 0) InvoiceService::creditRefund($orderId, $goods, $key, $note);
         } catch (\Throwable $e) {
             Logger::error('manual refund credit note failed', ['order_id' => $orderId, 'error' => $e->getMessage()]);
-            IncidentMonitor::report('invoice.refund_credit_failed', 'invoice', 'warning', ['order_id' => $orderId, 'amount' => $amount]);
+            IncidentMonitor::report('invoice.refund_credit_failed', 'invoice', 'warning', ['order_id' => $orderId, 'amount' => $goods]);
         }
     }
 

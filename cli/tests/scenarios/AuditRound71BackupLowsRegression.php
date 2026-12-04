@@ -70,7 +70,11 @@ try {
     ]) : [];
     $r71lBackupsSrc = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/Entrypoints/Admin/Backups.php');
     preg_match('/function handleBackupsDownload\(\): void \{(.*?)\n\}/s', $r71lBackupsSrc, $r71lDownload);
-    assert_equals([[false, false, true, false], true], [$r71lResults, str_contains($r71lDownload[1] ?? '', 'AdminIdentity::confirmMfa(')],
+    // R73: the check is backupsSecondFactor() (upload and restore too; AuditRound73BackupMfaRegression.php over HTTP).
+    preg_match('/function backupsSecondFactor\(.*?\n\}/s', $r71lBackupsSrc, $r71lSecond);
+    $r71lAsks = str_contains($r71lDownload[1] ?? '', 'AdminIdentity::confirmMfa(')
+        || (str_contains($r71lDownload[1] ?? '', 'backupsSecondFactor(') && str_contains($r71lSecond[0] ?? '', 'AdminIdentity::confirmMfa('));
+    assert_equals([[false, false, true, false], true], [$r71lResults, $r71lAsks],
         'R71 low 15: a backup download (config.php, every admin\'s TOTP secret) needs a fresh TOTP code, used once (was: the password only)');
 } catch (Throwable $e) {
     $r71lFail('restore sign-in', $e);

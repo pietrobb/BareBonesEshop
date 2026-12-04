@@ -100,7 +100,7 @@ PHP);
             if ($post !== null) $headers[] = 'Content-Type: application/x-www-form-urlencoded';
             $context = stream_context_create(['http' => ['method' => $post === null ? 'GET' : 'POST', 'header' => implode("\r\n", $headers), 'content' => $post === null ? '' : http_build_query($post), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 20]]);
             $html = file_get_contents('http://' . $address . $path, false, $context);
-            $response = function_exists('http_get_last_response_headers') ? http_get_last_response_headers() : $http_response_header;
+            $response = HttpResponseHeaders::last($http_response_header ?? null);
             foreach ($response as $header) if (preg_match('/^Set-Cookie: ([^=]+)=([^;]*)/i', $header, $match)) $cookies[$match[1]] = $match[2];
             preg_match('/^HTTP\/\S+ (\d+)/', $response[0], $match);
             return [(int)($match[1] ?? 0), (string)$html];

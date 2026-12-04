@@ -1,8 +1,12 @@
 <?php
 /** Admin product editor sections rendered inside the BBF product form (extra categories, translations). */
 
-/** Extra category picker and per-locale translation fields of the product editor; $categories are the active catalog's. */
-function productEditorExtrasHtml(array $categories, ?array $product): string {
+/**
+ * Extra category picker and per-locale translation fields of the product editor; $labels are the active catalog's
+ * CatalogScope::categoryLabels(). R73 (R72 #15 remainder): "Clothing › T-shirts", as the main category picker
+ * (was: "T-shirts (oblecenie/tricka)").
+ */
+function productEditorExtrasHtml(array $labels, ?array $product): string {
     $extraCategoryIds = $product ? ProductEditor::extraCategoryIds((int)$product['id']) : [];
     $translations = json_decode((string)($product['translations'] ?? '{}'), true) ?: [];
     ob_start();
@@ -10,8 +14,8 @@ function productEditorExtrasHtml(array $categories, ?array $product): string {
         <div class="form-row">
             <label for="extra-categories"><?= esc(I18n::t('admin.product.extra_categories')) ?></label>
             <select id="extra-categories" name="extra_category_ids[]" multiple size="6" style="width:100%">
-                <?php foreach ($categories as $c): ?>
-                <option value="<?= (int)$c['id'] ?>"<?= in_array((int)$c['id'], $extraCategoryIds, true) ? ' selected' : '' ?>><?= esc($c['name']) ?> (<?= esc($c['path']) ?>)</option>
+                <?php foreach ($labels as $id => $label): ?>
+                <option value="<?= (int)$id ?>"<?= in_array((int)$id, $extraCategoryIds, true) ? ' selected' : '' ?>><?= esc($label) ?></option>
                 <?php endforeach; ?>
             </select>
             <p class="muted"><?= esc(I18n::t('admin.product.extra_categories_hint')) ?></p>

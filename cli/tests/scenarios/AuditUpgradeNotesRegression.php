@@ -89,7 +89,6 @@ assert_true(!is_dir($aunMissing) && ($aunV1['runtime.jobs_dir']['status'] ?? '')
 
 // ── 3. Review dedupe: per session for guests, check-then-record ──────────────────────────────────
 $aunRateProp = new ReflectionProperty(Security::class, 'rateDb');
-if (PHP_VERSION_ID < 80100) $aunRateProp->setAccessible(true);
 $aunPreviousRateDb = $aunRateProp->getValue();
 $aunRate = new PDO('sqlite::memory:');
 Security::setRateDbForTesting($aunRate);
@@ -163,7 +162,6 @@ assert_equals(['éva@x.hu', 'éva@x.hu'], $aunCoupons->query('SELECT customer_em
 
 // ── 6. Public feed cache: category checksum, lock, no double writer ──────────────────────────────
 $aunCacheDir = new ReflectionProperty(Cache::class, 'cacheDir');
-if (PHP_VERSION_ID < 80100) $aunCacheDir->setAccessible(true);
 $aunPreviousCacheDir = $aunCacheDir->getValue();
 Cache::setDir($aunRoot . '/cache');
 // R20: an entry built in the second of the latest catalog change is rebuilt after it; build after it.

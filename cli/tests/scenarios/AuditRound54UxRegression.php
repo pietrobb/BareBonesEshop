@@ -26,7 +26,6 @@ try {
             $checks[$name] = [$status, $message];
         };
         $method = new ReflectionMethod(Setup::class, 'operationsChecks');
-        $method->setAccessible(true);
         $method->invoke(null, ['operations' => ['worker_cron' => $cron]], dirname(TEST_CLI_DIR), $add);
         return $checks['operations.cron'] ?? ['missing', ''];
     };

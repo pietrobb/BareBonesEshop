@@ -61,8 +61,18 @@ class Security {
     // and every inline <script nonce="..."> in the templates.
     // ============================================================
     private static ?string $cspNonce = null;
-    /** Query parameters that carry a bearer token. R72 (review round 31, low 11): and `t`, the refund-account link's. */
-    private const BEARER_QUERY_KEYS = ['token' => true, 'confirmation_token' => true, 'cart_recover' => true, 'cart_unsubscribe' => true, 't' => true];
+    /** Bearer query parameters of pages no e-mail links to (the order confirmation); the mailed ones: bearerQueryKeys(). */
+    private const BEARER_QUERY_KEYS = ['confirmation_token' => true];
+
+    /**
+     * Query parameters that carry a bearer token. R72 (review round 31, low 11): and `t`, the refund-account link's.
+     * R73 (review round 31, low 11): derived from MailService::SECRET_LINK_VARS (was: its own list, without the
+     * back-in-stock `confirm`).
+     * @return array<string, true>
+     */
+    public static function bearerQueryKeys(): array {
+        return self::BEARER_QUERY_KEYS + array_fill_keys(array_values(array_filter(MailService::SECRET_LINK_VARS)), true);
+    }
 
     public static function cspNonce(): string {
         if (self::$cspNonce === null) {
@@ -84,7 +94,7 @@ class Security {
         header("X-XSS-Protection: 1; mode=block");
         // A page opened by a bearer link (reset, e-mail verification, invoice, download, cart recovery, order confirmation)
         // sends no Referer at all: its stylesheets and images would carry the token into this server's own access log.
-        header('Referrer-Policy: ' . (array_intersect_key($_GET, self::BEARER_QUERY_KEYS) !== [] ? 'no-referrer' : 'strict-origin-when-cross-origin'));
+        header('Referrer-Policy: ' . (array_intersect_key($_GET, self::bearerQueryKeys()) !== [] ? 'no-referrer' : 'strict-origin-when-cross-origin'));
         // R68 (review round 27, low): geolocation only for Packeta's widget frame while the widget is on (its "find my location").
         header('Permissions-Policy: camera=(), microphone=(), geolocation=' . PacketaSettings::geolocationPolicy());
         // Behind a TLS-terminating proxy PHP sees plain http: trust X-Forwarded-Proto from trusted_proxies, or an https
@@ -479,13 +489,16 @@ class Security {
     /**
      * The client a per-IP limit counts: the IPv4 address, or the /64 network of an IPv6 address. R18: one IPv6
      * customer line (and any server) gets a whole /64, so a limit per address let it rotate through 2^64 of them.
+     * R73 (R71 #18 remainder): $ipv6Bits 48 for counting distinct reporters of an alert — a customer line commonly
+     * gets a /48 or /56, so six /64s of one /48 were six reporters (was: one sender raised a browser-error incident).
      */
-    public static function rateLimitSubject(?string $ip = null): string {
+    public static function rateLimitSubject(?string $ip = null, int $ipv6Bits = 64): string {
         $ip ??= self::clientIp();
         $packed = @inet_pton($ip);
         if ($packed === false || strlen($packed) !== 16) return $ip;
         if (str_starts_with($packed, str_repeat("\0", 10) . "\xff\xff")) return (string)inet_ntop(substr($packed, 12)); // ::ffff:a.b.c.d
-        return inet_ntop(substr($packed, 0, 8) . str_repeat("\0", 8)) . '/64';
+        $bytes = intdiv($ipv6Bits, 8);
+        return inet_ntop(substr($packed, 0, $bytes) . str_repeat("\0", 16 - $bytes)) . '/' . ($bytes * 8);
     }
 
     /**

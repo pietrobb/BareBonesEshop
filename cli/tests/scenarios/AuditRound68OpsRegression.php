@@ -102,8 +102,24 @@ try {
             'R68 retention: after the day\'s backup the worker applies the retention policies (an expired reset token is gone), once a day ('
             . json_encode([$r68oApplied, $r68oToken(), $r68oLast]) . ')');
         $r68oDb->exec('DELETE FROM data_retention_runs');
-        assert_equals('applied', ScheduledMaintenance::handleRetentionJob([], [], $r68oOptions($r68oNow, ['backup_storage_dir' => $r68oRoot . '/no-backups',
-            'operations' => ['gdpr_retention_external_backup' => true]])), 'R68 retention: a shop whose own backup covers it (gdpr_retention_external_backup) gets the retention without one of the shop\'s');
+        // R73 (R71 #18 remainder): the run's log names every policy's count (was: email_log, password_reset_tokens and
+        // cookie_consent_old logged as [REDACTED], Logger::redact took the policy names for secret or personal keys).
+        $r68oLogConfig = new ReflectionProperty(Logger::class, 'config');
+        $r68oOldLog = $r68oLogConfig->getValue();
+        $r68oLogConfig->setValue(null, ['structured_log_file' => $r68oRoot . '/retention.jsonl']);
+        try {
+            assert_equals('applied', ScheduledMaintenance::handleRetentionJob([], [], $r68oOptions($r68oNow, ['backup_storage_dir' => $r68oRoot . '/no-backups',
+                'operations' => ['gdpr_retention_external_backup' => true]])), 'R68 retention: a shop whose own backup covers it (gdpr_retention_external_backup) gets the retention without one of the shop\'s');
+        } finally {
+            $r68oLogConfig->setValue(null, $r68oOldLog);
+        }
+        $r68oApplied = array_values(array_filter(array_map(static fn(string $line): mixed => json_decode($line, true), file($r68oRoot . '/retention.jsonl') ?: []),
+            static fn(mixed $entry): bool => is_array($entry) && ($entry['event'] ?? '') === 'gdpr.retention_applied'))[0] ?? [];
+        $r68oCounts = array_column((array)($r68oApplied['context']['affected'] ?? []), 'count', 'policy');
+        $r68oPolicies = array_keys((array)(json_decode((string)file_get_contents($r68oApp . '/config/data-retention.json'), true)['policies'] ?? []));
+        assert_true($r68oPolicies !== [] && array_keys($r68oCounts) === $r68oPolicies && array_filter($r68oCounts, static fn(mixed $count): bool => !is_int($count)) === [],
+            'R73 retention: the log names the count of every policy, email_log, password_reset_tokens and cookie_consent_old too (was: [REDACTED]) ('
+            . json_encode($r68oApplied['context']['affected'] ?? null) . ')');
     } catch (Throwable $e) { $r68oFail('retention job', $e); }
 
     // 4. doctor: the newest backup's age (was: "configuration enabled" passed with no backup at all), the dump client on
