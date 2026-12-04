@@ -15,6 +15,9 @@ $r73oMysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
 $r73oFail = static function (string $what, Throwable $e): void {
     assert_true(false, "R73 ops {$what} (" . get_class($e) . ': ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine() . ')');
 };
+// The full suite's shared database may predate this migration (the commerce fixture alone migrates everything).
+(require $r73oRoot . '/migrations/20261204090000_order_item_waiting_skus.php')->up($pdo, !$r73oMysql);
+Db::forgetSchema($pdo);
 
 // 1. The waiting lines of a stock increase are read by store and SKU (order_item_waiting_skus), not all of the store's.
 try {

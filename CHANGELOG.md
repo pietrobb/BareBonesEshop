@@ -702,6 +702,10 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   `order_refunds (store_id, rma_id, status)` and `order_items (backordered_qty, order_id)`. On a large MySQL shop the
   migration may take a minute while the indexes are built. A job that failed for good can now be queued again with
   `php cli/jobs-requeue.php`.
+- **Migration** `20261204090000_order_item_waiting_skus` (review round 31): adds `order_item_waiting_skus`, one row per
+  SKU a backordered or preordered line waits for (a bundle line: its components), so a stock increase reads only the
+  lines waiting for its SKUs. It also sets `backordered_qty` to 0 on the lines of orders whose stock was already released
+  (cancelled, refunded); those wait for nothing. On a shop with many waiting lines the migration takes a few seconds.
 
 ### Changes
 
