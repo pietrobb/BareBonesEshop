@@ -130,12 +130,30 @@ try {
     OrderWorkflow::transition($r74dTwo, 'cancelled', 'R74D rest out of stock');
     assert_equals([true, false], [ManualRefundPayout::paysOutMoney(Orders::byId($r74dTwo)), ManualRefundPayout::creditLowersDebt(Orders::byId($r74dTwo))],
         'R74 medium 3: a parcel\'s cash collected: the return of its goods asks an IBAN and is paid out (was: set against the 110 € still "owed")');
+    assert_equals([3000, 3000, true], [PaymentService::owedAfterCancel(Orders::byId($r74dTwo)), PaymentService::debt(Orders::byId($r74dTwo)),
+        PaymentService::paymentAwaited(Orders::byId($r74dTwo))],
+        'R74 capability 799: it owes the 30 € on the way, the 80 € paid at the door is not in its debt (was: 110 €)');
     assert_equals(4000, $r74dReturn($r74dTwo, [0 => 1], 'SK6807200002891987426353'), 'R74 medium 3: one A returned and credited');
     assert_equals([[4000, 'pending', '']], $r74dItemRefunds($r74dTwo),
         'R74 medium 3: its 40 € await a payout (was: set against the unpaid invoice, the customer never paid back)');
     $r74dDeliver($r74dSecondParcel);
     assert_equals([['cancelled_unpaid', 3000], ['paid', 11000]], $r74dLedger($r74dTwo),
         'R74 medium 3: the last parcel delivered books what both parcels collected, 110 € as the carrier remits (was: 70 €, net of the credit)');
+
+    // The same two parcels, the admin records the 30 € still owed while the second is on its way.
+    $r74dTwoAdmin = $r74dOrder('r74d-cod-two-admin', 'cod');
+    $r74dTwoAdminFirst = $r74dShip($r74dTwoAdmin, [0 => 2], 8000);
+    $r74dTwoAdminLast = $r74dShip($r74dTwoAdmin, [1 => 1], 3000);
+    $r74dDeliver($r74dTwoAdminFirst);
+    OrderWorkflow::transition($r74dTwoAdmin, 'cancelled', 'R74D rest out of stock');
+    assert_equals([0, 1000], [PaymentService::adminPaymentShortfall(Orders::byId($r74dTwoAdmin), 'paid', 3000), PaymentService::adminPaymentShortfall(Orders::byId($r74dTwoAdmin), 'paid', 2000)],
+        'R74 capability 799: 30 € pays what it owes, 20 € is 10 € short (was: refused, 80 € short of 110 €)');
+    assert_equals(false, PaymentService::recordAdminPayment(Orders::byId($r74dTwoAdmin), 'paid', 3000, 'the 30 € by transfer', 'r74d-admin'),
+        'R74 capability 799: the 30 € recorded flags nothing');
+    $r74dDeliver($r74dTwoAdminLast);
+    assert_equals([[['cancelled_unpaid', 3000], ['paid', 11000]], 0, 'paid'],
+        [$r74dLedger($r74dTwoAdmin), PaymentService::owedAfterCancel(Orders::byId($r74dTwoAdmin)), (string)Orders::byId($r74dTwoAdmin)['payment_status']],
+        'R74 capability 799: the ledger holds the 80 € paid at the door with the 30 € once, the last delivery books nothing more');
 } catch (Throwable $e) {
     $r74dFail('medium 3', $e);
 }

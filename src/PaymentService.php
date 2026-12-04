@@ -1292,13 +1292,15 @@ class PaymentService {
      * (chargedTotal()) less the returns credited against it (debtCreditsSql(); R73 medium 3). The callers gate it by the
      * payment status (owedAfterCancel(), adminPaymentShortfall(), OfflinePaymentQueue); those recording money read it under
      * the order lock (recordAdminPayment(), recordDebtPaid()). Was: the order total on an order not cancelled (Awaiting
-     * payments listed 140 € for an invoice a 60 € return was credited on). Cash on delivery a delivered parcel collected
-     * stays in it until booked (ShippingService::collectCodAfterCancel()): the remittance an admin records meanwhile pays it.
+     * payments listed 140 € for an invoice a 60 € return was credited on). R74 (capability review 799): less the cash on
+     * delivery the delivered parcels collected and the ledger does not hold yet (codCollected()); the customer paid it at
+     * the door. Was: kept in, so a two-parcel order with the first delivered still "owed" 110 € (30 € left on the way)
+     * while its return was paid out as money received.
      */
     public static function debt(array $order): int {
         $stmt = Db::get()->prepare('SELECT ' . self::debtCreditsSql('o') . ' FROM orders o WHERE o.id = :order AND o.store_id = :store');
         $stmt->execute([':order' => (int)$order['id'], ':store' => StoreContext::current()->id()]);
-        return max(0, self::chargedTotal($order) - (int)$stmt->fetchColumn());
+        return max(0, self::chargedTotal($order) - (int)$stmt->fetchColumn() - self::codCollected($order));
     }
 
     /**
@@ -1381,9 +1383,12 @@ class PaymentService {
             }
             $cancelled = (string)($current['status'] ?? '') === 'cancelled';
             $owed = $cancelled ? self::owedAfterCancel($current) : self::debt($current);
+            // R74 (capability review 799): cash a delivered parcel collected is not in what it owes; booked with this payment
+            // (once paid, no later delivery books it: ShippingService::collectCodAfterCancel(), OrderWorkflow::handleDelivered()).
+            $atDoor = self::codCollected($current);
             // No amount entered: what it owes (the order total for money on an order cancelled whole).
-            $paid = $amount > 0 ? $amount : ($cancelled && $owed === 0 ? (int)$current['total'] : $owed);
-            if (!self::applyTransition($current, 'paid', 'admin.paid', $paid, $key, ['actor' => $actor, 'note' => $note, 'owed' => $owed])) return false;
+            $paid = $amount > 0 ? $amount : ($cancelled && $owed === 0 && $atDoor === 0 ? (int)$current['total'] : $owed);
+            if (!self::applyTransition($current, 'paid', 'admin.paid', $paid + $atDoor, $key, ['actor' => $actor, 'note' => $note, 'owed' => $owed, 'cod_collected' => $atDoor])) return false;
             $flagged = max(0, $paid - $owed);
             if ($flagged > 0 && $cancelled) {
                 // No gateway session captured it: flagged for a manual refund (above the shipped part it pays, if any).
