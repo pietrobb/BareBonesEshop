@@ -55,7 +55,9 @@ try {
         'R25 mail: a result the log provider only wrote down reads "logged"; a delivered one "sent"');
     $r25mRoot = dirname(TEST_CLI_DIR);
     $r25mSource = static fn(string $file): string => (string)file_get_contents($r25mRoot . '/' . $file);
-    assert_true(str_contains($r25mSource('src/Withdrawal.php'), '$status = MailService::shownStatus($result);')
+    // R74 low 19: the receipt is sent by acknowledgeStatement() (page) and its retry job; both store and show shownStatus().
+    assert_true(str_contains($r25mSource('src/Withdrawal.php'), '$confirmation = MailService::shownStatus($acknowledged);')
+        && str_contains($r25mSource('src/Withdrawal.php'), "SET confirmation_status = ? WHERE id = ?')->execute([MailService::shownStatus(\$result), \$id]);")
         && str_contains($r25mSource('src/Complaints.php'), 'return MailService::shownStatus($result);')
         && str_contains($r25mSource('src/MerchantNotifier.php'), 'self::finish($orderId, $event, $recipient, MailService::shownStatus($result), \'\');')
         && preg_match_all("~if \(MailService::logged\(\\\$res\)\) \{\s+(?:\/\/[^\n]*\n\s+)?setFlash\('(?:err|info)', I18n::format\('admin\.order\.msg\.email_logged'~", $r25mSource('src/Entrypoints/Admin/Orders.php')) === 2
