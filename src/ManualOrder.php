@@ -302,8 +302,9 @@ final class ManualOrder {
         if ($order === null) return;
         try {
             if (PaymentLink::payable($order)) {
-                // R27: only written to the log for a misconfigured mail provider: sent again once it may be fixed.
-                if (!empty(PaymentLink::send($order)['fell_back'])) WorkerJobs::requeueLoggedMail('payment_link_send', ['order_id' => $orderId]);
+                // R27: only written to the log for a misconfigured mail provider: sent again once it may be fixed. R74 (review
+                // round 32, medium 7): refused by the mail server or rate-limited, it is queued as well (was: never sent).
+                WorkerJobs::retryCustomerMail('payment_link_send', ['order_id' => $orderId], PaymentLink::send($order));
             } elseif (!OrderWorkflow::confirmedAtPayment($order)) {
                 JobQueue::push('email_send', ['template' => 'order_confirmation', 'to' => (string)$order['customer_email'], 'order_id' => $orderId]);
             }

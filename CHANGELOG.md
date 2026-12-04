@@ -733,6 +733,13 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   dropped once its own goods were refunded, also when the rest of the order stays paid. A cancelled order in whole
   korunas or forints credits its shipped part as what the rounded rest leaves (was: 848,44 Kč beside 644 Kč for
   1 492 Kč of goods). The account's Returns page offers only the units of a cancelled order that shipped.
+- **Customer e-mails are tried again the same way (review round 32).** Tries the mail server refused no longer spend
+  the recipient's hourly budget (a job retrying through an SMTP outage was rate-limited on its 11th try and ended as
+  done, the mail never sent). A rate-limited withdrawal IBAN link, invoice or payment link is queued again after the
+  window like order mail (was: dropped); a manual order's payment link the server refused is queued (was: never sent);
+  the withdrawal IBAN link only written to the log for a misconfigured provider is tried again (was: counted as sent).
+  The acknowledgement of a withdrawal statement is sent again by the new `withdrawal_received_mail` job when refused,
+  rate-limited or only logged (was: sent once while submitting); workers pick it up without configuration.
 - **A cart with a product this store does not sell can no longer reach the checkout (review round 31).** The cart names
   the product to remove or save for later; the checkout page and the order refuse it by name (`error_code`
   `checkout.error.not_sold_here`, was `checkout.error.mixed_currency`). The storefront API `payment_methods` also

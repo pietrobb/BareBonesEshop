@@ -326,9 +326,10 @@ class MailService {
     /**
      * Worker retry for a rate_limited order mail: queue the same email_send job again, due after the
      * limit window, at most RATE_LIMIT_MAX_RETRIES times. Mail without an order (cart reminders) is
-     * deduplication, not lost mail, and is not retried. Returns whether a retry was queued.
+     * deduplication, not lost mail, and is not retried. Returns whether a retry was queued. R74 (review round 32, medium 6):
+     * job $type queued again (every customer mail job through WorkerJobs::retryCustomerMail(); was: email_send only).
      */
-    public static function deferRateLimited(array $payload, array $result): bool {
+    public static function deferRateLimited(array $payload, array $result, string $type = 'email_send'): bool {
         $retries = (int)($payload['_rate_limit_retries'] ?? 0);
         if (empty($payload['order_id']) || $retries >= self::RATE_LIMIT_MAX_RETRIES) {
             Logger::warning('mail.rate_limited_dropped', ['template' => (string)($payload['template'] ?? ''), 'attempts' => $retries]);
@@ -336,7 +337,7 @@ class MailService {
             return false;
         }
         $payload['_rate_limit_retries'] = $retries + 1;
-        JobQueue::pushDelayed('email_send', $payload, max(60, (int)($result['retry_after'] ?? 3660)), 5);
+        JobQueue::pushDelayed($type, $payload, max(60, (int)($result['retry_after'] ?? 3660)), 5);
         return true;
     }
 
@@ -380,9 +381,11 @@ class MailService {
         // of mail written to the log while the provider was misconfigured used up the budget, and the real mail was
         // refused once it was fixed). With the log provider configured on purpose they count as before.
         $logScope = $adapterId !== 'log' ? " AND adapter <> 'log'" : '';
+        // R74 (review round 32, medium 6): nor do tries the mail server refused (status failed): a job retrying through an SMTP
+        // outage used up its own budget, its 11th try was rate_limited and the job ended as done, the mail never sent.
         $stmt = Db::get()->prepare(
             "SELECT COUNT(*) FROM email_log
-             WHERE recipient = :recipient AND template = :template AND created_at >= :since{$logScope}{$orderScope}"
+             WHERE recipient = :recipient AND template = :template AND created_at >= :since AND status <> 'failed'{$logScope}{$orderScope}"
         );
         $stmt->execute($params);
         return (int)$stmt->fetchColumn() < $max ? null : $window;

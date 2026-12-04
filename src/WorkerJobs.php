@@ -148,15 +148,34 @@ final class WorkerJobs
         $creditPdf = isset($refundCreditNote) ? InvoiceService::pdfFile($refundCreditNote) : null;
         if ($creditPdf !== null) $attachments[] = ['filename' => $refundCreditNote['number'] . '.pdf', 'path' => $creditPdf, 'content_type' => 'application/pdf'];
         $result = MailService::send($template, $to, $locale, $vars, $orderId !== null ? (int)$orderId : null, $attachments, $providerCode);
-        if (($result['status'] ?? '') === 'failed') {
-            if (self::requeueMailAfterError('email_send', $payload, $job)) return;
-            throw new RuntimeException('mail.delivery_failed');
+        // Rate-limited order mail is queued again after the limit window instead of being dropped. R26: written to the log
+        // only because the provider is misconfigured, it reached nobody: tried again once the configuration may be fixed.
+        self::retryCustomerMail('email_send', $payload, ['fell_back' => $fellBack] + $result, $job);
+    }
+
+    /**
+     * R74 (review round 32, medium 6 and 7, low 19): the one way a customer mail ($result of MailService::send() or a
+     * sender built on it, 'fell_back' when written to the log for a misconfigured provider) is tried again, by its job $type
+     * ($job: from that job; null: sent inline by a request). Refused by the mail server: queued (inline) or queued again
+     * after the queue's own attempts (requeueMailAfterError(), else MailDeliveryFailed fails the job); rate_limited: queued
+     * again after the window (MailService::deferRateLimited(); was: email_send only, the others ended as done); fell back:
+     * queued again once the provider may be fixed (requeueLoggedMail()).
+     */
+    public static function retryCustomerMail(string $type, array $payload, array $result, ?array $job = null): void {
+        $status = MailService::shownStatus($result);
+        if ($status === 'failed') {
+            if ($job === null) {
+                JobQueue::push($type, $payload, 6);
+                return;
+            }
+            if (self::requeueMailAfterError($type, $payload, $job)) return;
+            throw new MailDeliveryFailed('mail.delivery_failed');
         }
-        // Rate-limited order mail is queued again after the limit window instead of being dropped.
-        if (($result['status'] ?? '') === 'rate_limited') MailService::deferRateLimited($payload, $result);
-        // R26: written to the log only because the provider is misconfigured, it reached nobody: tried again once the
-        // configuration may be fixed (was: never sent after the fix). Each try logs a copy until it goes out.
-        if ($fellBack && ($result['status'] ?? '') !== 'rate_limited') self::requeueLoggedMail('email_send', $payload);
+        if ($status === 'rate_limited') {
+            MailService::deferRateLimited($payload, $result, $type);
+            return;
+        }
+        if (!empty($result['fell_back'])) self::requeueLoggedMail($type, $payload);
     }
 
     /** R72: times a mail that could not be delivered is queued again after the queue's own three attempts. */
@@ -296,9 +315,14 @@ final class WorkerJobs
     public static function handleWithdrawalAccountMail(array $payload, array $job): void {
         $order = Orders::byId((int)($payload['order_id'] ?? 0));
         if ($order === null) return;
-        if (Withdrawal::statementAccountMail($order, (int)($payload['statement_id'] ?? 0)) !== 'failed') return;
-        if (self::requeueMailAfterError('withdrawal_account_mail', $payload, $job)) return;
-        throw new MailDeliveryFailed('mail.delivery_failed');
+        Withdrawal::statementAccountMail($order, (int)($payload['statement_id'] ?? 0), $result);
+        self::retryCustomerMail('withdrawal_account_mail', $payload, $result, $job);
+    }
+
+    /** R74 (review round 32, low 19): the acknowledgement of a withdrawal statement (Withdrawal::acknowledgeStatement()). */
+    public static function handleWithdrawalReceivedMail(array $payload, array $job): void {
+        $result = Withdrawal::acknowledgeStatement((int)($payload['statement_id'] ?? 0));
+        if ($result !== null) self::retryCustomerMail('withdrawal_received_mail', $payload, $result, $job);
     }
 
     public static function handleStockAlert(array $payload, array $job): void {
@@ -645,13 +669,9 @@ final class WorkerJobs
             $attachments,
             self::orderMailProvider($order, $fellBack)
         );
-        // Fail the job so the queue retries delivery; issuing the invoice again is idempotent.
-        if (($result['status'] ?? '') === 'failed') {
-            if (self::requeueMailAfterError('invoice_issue', $payload, $job)) return;
-            throw new RuntimeException('mail.delivery_failed');
-        }
-        // R27: written to the log only (misconfigured provider): mailed again once it may be fixed, as order mail.
-        if ($fellBack && ($result['status'] ?? '') === 'sent') self::requeueLoggedMail('invoice_issue', $payload);
+        // Fail the job so the queue retries delivery; issuing the invoice again is idempotent. R27: written to the log only
+        // (misconfigured provider): mailed again once it may be fixed, as order mail.
+        self::retryCustomerMail('invoice_issue', $payload, ['fell_back' => $fellBack] + $result, $job);
     }
 
     /**
@@ -662,12 +682,7 @@ final class WorkerJobs
         $order = Orders::byId((int)($payload['order_id'] ?? 0));
         if ($order === null || !PaymentLink::payable($order)) return;
         MailService::providerCode($order, $fellBack);
-        $result = $fellBack ? ['fell_back' => true] : PaymentLink::send($order);
-        if (!empty($result['fell_back'])) self::requeueLoggedMail('payment_link_send', $payload);
         // R73 (review round 31, medium 7): a link the mail server refused is sent again (was: the job ended as done).
-        if (($result['status'] ?? '') === 'failed') {
-            if (self::requeueMailAfterError('payment_link_send', $payload, $job)) return;
-            throw new MailDeliveryFailed('mail.delivery_failed');
-        }
+        self::retryCustomerMail('payment_link_send', $payload, $fellBack ? ['status' => 'logged', 'fell_back' => true] : PaymentLink::send($order), $job);
     }
 }
