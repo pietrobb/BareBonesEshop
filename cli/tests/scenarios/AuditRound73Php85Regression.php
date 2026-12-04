@@ -16,7 +16,7 @@ foreach (['src', 'cli', 'adapters', 'extensions', 'themes', 'tests'] as $r73pDir
         if ($r73pEntry->isFile() && str_ends_with($r73pEntry->getFilename(), '.php') && !str_contains($r73pEntry->getPathname(), '/node_modules/')) $r73pFiles[] = $r73pEntry->getPathname();
     }
 }
-foreach (['index.php', 'admin.php', 'account.php', 'api.php', 'install.php'] as $r73pTop) if (is_file($r73pRoot . '/' . $r73pTop)) $r73pFiles[] = $r73pRoot . '/' . $r73pTop;
+foreach (glob($r73pRoot . '/*.php') ?: [] as $r73pTop) $r73pFiles[] = $r73pTop;
 $r73pFound = ['pdo' => [], 'setAccessible' => [], 'csv' => [], 'http_response_header' => []];
 $r73pEscapeArg = ['str_getcsv' => 4, 'fgetcsv' => 5, 'fputcsv' => 5];
 foreach ($r73pFiles as $r73pFile) {
