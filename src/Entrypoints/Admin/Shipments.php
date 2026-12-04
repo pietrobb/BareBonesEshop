@@ -14,8 +14,7 @@ function renderOrderWithdrawals(array $order, array $withdrawals): void {
         : ($orderSent ? (int)$lines[$itemId]['quantity'] : Fulfillment::shippedUnits($lines[$itemId]));
     $lineState = static function (int $itemId) use ($lines, $sentUnits): string {
         $sent = $sentUnits($itemId);
-        if ($sent <= 0) return 'not_sent';
-        return isset($lines[$itemId]) && $sent < (int)$lines[$itemId]['quantity'] ? 'partly_sent' : 'sent';
+        return $sent <= 0 ? 'not_sent' : (isset($lines[$itemId]) && $sent < (int)$lines[$itemId]['quantity'] ? 'partly_sent' : 'sent');
     };
     $lineText = static function (int $itemId) use ($lines, $sentUnits, $lineState): string {
         $state = $lineState($itemId);
@@ -25,9 +24,10 @@ function renderOrderWithdrawals(array $order, array $withdrawals): void {
     // R73 (R71 #18), R74 (low 15): settled withdrawals and those whose return came back say so (was: "wait for the return").
     $settlements = array_map(static fn(array $withdrawal): array => Withdrawal::settlement($withdrawal, $order), $withdrawals);
     $notices = ($allSettled = !in_array(false, array_column($settlements, 'settled'), true)) ? ['admin.withdrawal.notice_settled' => true] : [];
-    $returned = array_map(static fn(array $s): bool => in_array((string)$s['return_status'], ['received', 'refunded'], true), $settlements);
+    $returned = array_map(static fn(array $s): bool => !$s['settled'] && in_array((string)$s['return_status'], ['received', 'refunded'], true), $settlements);
+    if (in_array(true, $returned, true)) $notices['admin.withdrawal.notice_returned'] = true;
     foreach ($withdrawals as $i => $withdrawal) {
-        if ($settlements[$i]['settled'] || ($returned[$i] && ($notices['admin.withdrawal.notice_returned'] = true))) continue;
+        if ($settlements[$i]['settled'] || $returned[$i]) continue;
         foreach (array_keys((array)(json_decode((string)$withdrawal['items'], true) ?: [])) as $itemId) {
             $state = $lineState((int)$itemId);
             if ($state !== 'not_sent') $notices['admin.withdrawal.notice_sent'] = true;
