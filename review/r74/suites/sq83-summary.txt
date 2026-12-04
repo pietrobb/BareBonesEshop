@@ -1,0 +1,3 @@
+  [FAIL] R59 low: the cached sitemap is served while nothing changes and rebuilt once the store languages change (was: after 15 minutes) (expected: array (
+Results: 18236/18237 passed, 1 FAILED
+SUITE rc=1 in 650s
