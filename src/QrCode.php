@@ -150,15 +150,17 @@ final class QrCode {
             $this->set(6, $i, $i % 2 === 0);
             $this->set($i, 6, $i % 2 === 0);
         }
+        // R74: one flat loop per square, not two nested loops from -4: PHP 8.4/8.5's tracing JIT (opcache.jit=1235)
+        // spun forever in the nested form once it was hot, and My account's TOTP page hit the time limit.
         foreach ([[3, 3], [$this->size - 4, 3], [3, $this->size - 4]] as [$cx, $cy]) {
-            for ($dy = -4; $dy <= 4; $dy++) {
-                for ($dx = -4; $dx <= 4; $dx++) {
-                    $x = $cx + $dx;
-                    $y = $cy + $dy;
-                    if ($x < 0 || $y < 0 || $x >= $this->size || $y >= $this->size) continue;
-                    $dist = max(abs($dx), abs($dy));
-                    $this->set($x, $y, $dist !== 2 && $dist !== 4);
-                }
+            for ($i = 0; $i < 81; $i++) {
+                $dx = $i % 9 - 4;
+                $dy = intdiv($i, 9) - 4;
+                $x = $cx + $dx;
+                $y = $cy + $dy;
+                if ($x < 0 || $y < 0 || $x >= $this->size || $y >= $this->size) continue;
+                $dist = max(abs($dx), abs($dy));
+                $this->set($x, $y, $dist !== 2 && $dist !== 4);
             }
         }
         $positions = $this->alignmentPositions();
@@ -166,8 +168,10 @@ final class QrCode {
         foreach ($positions as $i => $px) {
             foreach ($positions as $j => $py) {
                 if (($i === 0 && $j === 0) || ($i === 0 && $j === $last) || ($i === $last && $j === 0)) continue;
-                for ($dy = -2; $dy <= 2; $dy++) {
-                    for ($dx = -2; $dx <= 2; $dx++) $this->set($px + $dx, $py + $dy, max(abs($dx), abs($dy)) !== 1);
+                for ($k = 0; $k < 25; $k++) {
+                    $dx = $k % 5 - 2;
+                    $dy = intdiv($k, 5) - 2;
+                    $this->set($px + $dx, $py + $dy, max(abs($dx), abs($dy)) !== 1);
                 }
             }
         }
@@ -252,11 +256,12 @@ final class QrCode {
         $result = array_fill(0, $degree, 0);
         $result[$degree - 1] = 1;
         $root = 1;
+        // R74: each step into a new list: PHP 8.1/8.2's tracing JIT got the in-place update wrong on the first call of a
+        // process (generator 1,248,180,… instead of 216,194,159,… for degree 10), so that QR code had wrong check bytes.
         for ($i = 0; $i < $degree; $i++) {
-            for ($j = 0; $j < $degree; $j++) {
-                $result[$j] = self::gfMultiply($result[$j], $root);
-                if ($j + 1 < $degree) $result[$j] ^= $result[$j + 1];
-            }
+            $next = [];
+            for ($j = 0; $j < $degree; $j++) $next[] = self::gfMultiply($result[$j], $root) ^ ($result[$j + 1] ?? 0);
+            $result = $next;
             $root = self::gfMultiply($root, 0x02);
         }
         return $result;
