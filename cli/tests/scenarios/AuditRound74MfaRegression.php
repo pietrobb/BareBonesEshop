@@ -164,11 +164,17 @@ PHP, [$r74mBase . '/evil.tar']);
 
     // Medium 1 (part 2): the restored owner without a second factor sets one up for itself (allowed: it has none) and
     // still downloads no backup from before the restore with its own code (was: application/x-tar).
-    $r74mSignIn($r74mEvil, 'r74-evil', 'R74-evil-password-2026', '');
+    $r74mEvilIn = $r74mSignIn($r74mEvil, 'r74-evil', 'R74-evil-password-2026', '');
     $r74mListed = $r74mRows($r74mHttp($r74mEvil, '/admin.php?p=backups')['body']);
     $r74mSnapshot = array_values(array_diff($r74mListed, [$r74mLive, $r74mOld]))[0] ?? '';
-    $r74mPost($r74mEvil, 'my_account', 'mfa', ['current_password' => 'R74-evil-password-2026']);
-    $r74mEvilSecret = $r74mEnrolled($r74mHttp($r74mEvil, '/admin.php?p=my_account')['body']);
+    $r74mMfaPost = $r74mPost($r74mEvil, 'my_account', 'mfa', ['current_password' => 'R74-evil-password-2026']);
+    $r74mEvilPage = $r74mHttp($r74mEvil, '/admin.php?p=my_account');
+    $r74mEvilSecret = $r74mEnrolled($r74mEvilPage['body']);
+    if ($r74mEvilSecret === '') {
+        throw new RuntimeException("no TOTP set up for the restored account (sign-in {$r74mEvilIn}, mfa post {$r74mMfaPost['status']}, page {$r74mEvilPage['status']}): "
+            . substr(trim(preg_replace('/\s+/', ' ', strip_tags(preg_match('/<main\b.*<\/main>/s', $r74mEvilPage['body'], $m) === 1 ? $m[0] : $r74mEvilPage['body'])) ?? ''), 0, 400)
+            . ' | server.log: ' . substr((string)@file_get_contents($r74mBase . '/server.log'), -600));
+    }
     $r74mGot = [];
     foreach ([$r74mSnapshot, $r74mLive] as $r74mI => $r74mPath) {
         $r74mGot[] = $r74mPost($r74mEvil, 'backups', 'download', ['path' => $r74mPath, 'current_password' => 'R74-evil-password-2026',
