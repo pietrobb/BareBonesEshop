@@ -19,10 +19,10 @@ function pageProducts(): void {
     $where = 'store_id = :catalog';
     $params = [':catalog' => StoreContext::current()->catalogId()];
     if ($search) {
-        $where .= " AND (name LIKE :q ESCAPE '!' OR sku LIKE :q2 ESCAPE '!')";
-        $escaped = Db::likeLiteral($search);
-        $params[':q'] = "%{$escaped}%";
-        $params[':q2'] = "%{$escaped}%";
+        // R73 (review round 31, low 24): the name lower-cased in SQL (Db::lower) and the term in PHP, so "č" finds "Č" on SQLite.
+        $where .= ' AND (' . Db::lower('name') . " LIKE :q ESCAPE '!' OR sku LIKE :q2 ESCAPE '!')";
+        $params[':q'] = '%' . Db::likeLiteral(mb_strtolower($search)) . '%';
+        $params[':q2'] = '%' . Db::likeLiteral($search) . '%';
     }
     if ($statusFilter) {
         $where .= " AND status = :status";
@@ -247,7 +247,7 @@ function pageProduct(): void {
     <?php if ($product): ?><form method="post" action="admin.php?p=product&amp;id=<?= (int)$product['id'] ?>&amp;action=duplicate"><input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>"><button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.product.duplicate')) ?></button></form><?php endif; ?>
     <div class="card">
         <?php ob_start(); ?>
-        <?= productEditorExtrasHtml($categories, $product) ?>
+        <?= productEditorExtrasHtml(CatalogScope::categoryLabels(), $product) ?>
         <?php if ($product): ?><input type="hidden" name="stock_loaded" value="<?= (int)$product['stock'] ?>"><?php endif; ?>
         <div id="attr-section" style="border-top:2px solid #e2e8f0;margin-top:1rem;padding-top:1rem">
             <h3 style="margin-bottom:.75rem"><?= esc(I18n::t('admin.title.attributes')) ?></h3>
@@ -1142,6 +1142,7 @@ function pageAttribute(): void {
     }
 
     $categories = CatalogScope::categories();
+    $categoryLabels = CatalogScope::categoryLabels();
     ?>
     <h1><?= $attr ? esc(strtr(I18n::t('admin.common.edit_named'), ['{name}' => $attr['name']])) : esc(I18n::t('admin.title.attribute_new')) ?></h1>
     <div class="card">
@@ -1172,10 +1173,10 @@ function pageAttribute(): void {
                 $depth = substr_count($cat['path'] ?: '', '/');
                 $indent = $depth * 1.2;
             ?>
-            <label class="cat-item" data-search="<?= esc(mb_strtolower($cat['name'] . ' ' . $cat['path'])) ?>" style="display:block;padding:2px 4px 2px <?= $indent + 0.4 ?>rem;cursor:pointer<?= $depth ? ';font-size:.9em' : ';font-weight:600' ?>">
+            <label class="cat-item" data-search="<?= esc(mb_strtolower(($categoryLabels[(int)$cat['id']] ?? $cat['name']) . ' ' . $cat['path'])) ?>" style="display:block;padding:2px 4px 2px <?= $indent + 0.4 ?>rem;cursor:pointer<?= $depth ? ';font-size:.9em' : ';font-weight:600' ?>">
                 <input type="checkbox" class="cat-checkbox" name="category_ids[]" value="<?= (int)$cat['id'] ?>" <?= in_array($cat['id'], $assignedCats) ? 'checked' : '' ?>>
                 <?= esc($cat['name']) ?>
-                <?php if ($cat['path'] && $depth): ?><span style="color:#94a3b8;font-size:.8em;margin-left:.3rem"><?= esc($cat['path']) ?></span><?php endif; ?>
+                <?php /* R73: the parents' names, not the slug path */ if ($cat['path'] && $depth): ?><span style="color:#94a3b8;font-size:.8em;margin-left:.3rem"><?= esc($categoryLabels[(int)$cat['id']] ?? '') ?></span><?php endif; ?>
             </label>
             <?php endforeach; ?>
         </div>

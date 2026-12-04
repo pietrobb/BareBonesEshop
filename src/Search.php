@@ -140,10 +140,11 @@ class Search {
             $from = 'FROM products p';
             $where = "p.store_id = :store AND p.status = 'active'";
             foreach (array_slice(preg_split('/\s+/u', $q) ?: [], 0, 8) as $i => $word) {
-                $pattern = '%' . Db::likeLiteral($word) . '%';
+                // R73 (review round 31, low 24): case-folded for non-ASCII letters too (Db::lower), as the FTS index it stands in for.
+                $pattern = '%' . Db::likeLiteral(mb_strtolower($word)) . '%';
                 $alternatives = [];
                 foreach (self::textColumns() as $j => $column) {
-                    $alternatives[] = "p.{$column} LIKE :like{$i}_{$j} ESCAPE '!'";
+                    $alternatives[] = Db::lower("p.{$column}") . " LIKE :like{$i}_{$j} ESCAPE '!'";
                     $params[":like{$i}_{$j}"] = $pattern;
                 }
                 $where .= ' AND (' . implode(' OR ', $alternatives) . ')';

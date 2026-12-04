@@ -15,8 +15,10 @@ final class ProductExport {
         $where = 'p.store_id = :store';
         $params = [':store' => StoreContext::current()->catalogId()];
         if ($search !== '') {
-            $where .= " AND (p.name LIKE :q ESCAPE '!' OR p.sku LIKE :q2 ESCAPE '!')";
-            $params[':q'] = $params[':q2'] = '%' . Db::likeLiteral($search) . '%';
+            // R73 low 24: the same case folding as the admin product list (Db::lower), so the export matches what it shows.
+            $where .= ' AND (' . Db::lower('p.name') . " LIKE :q ESCAPE '!' OR p.sku LIKE :q2 ESCAPE '!')";
+            $params[':q'] = '%' . Db::likeLiteral(mb_strtolower($search)) . '%';
+            $params[':q2'] = '%' . Db::likeLiteral($search) . '%';
         }
         if ($statusFilter !== '') { $where .= ' AND p.status = :status'; $params[':status'] = $statusFilter; }
 

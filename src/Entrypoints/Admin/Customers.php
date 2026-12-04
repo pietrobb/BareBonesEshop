@@ -170,10 +170,10 @@ function pageCustomerDetail(): void {
 function pageGdpr(): void {
     Security::adminRequire('gdpr.view');
     $db = Db::get();
-    $email = strtolower(trim((string)($_GET['email'] ?? '')));
+    $email = mb_strtolower(trim((string)($_GET['email'] ?? '')));
     $customers = [];
     if ($email !== '') {
-        $stmt = $db->prepare("SELECT id, email, name, status, created_at FROM customers WHERE store_id = :store AND LOWER(email) LIKE LOWER(:email) ESCAPE '!' ORDER BY id DESC LIMIT 25");
+        $stmt = $db->prepare("SELECT id, email, name, status, created_at FROM customers WHERE store_id = :store AND " . Db::lower('email') . " LIKE :email ESCAPE '!' ORDER BY id DESC LIMIT 25"); // R73 low 24: Db::lower as the customer list
         $stmt->execute([':store' => StoreContext::current()->id(), ':email' => '%' . Db::likeLiteral($email) . '%']);
         $customers = $stmt->fetchAll();
     }

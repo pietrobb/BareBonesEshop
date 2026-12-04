@@ -714,6 +714,11 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   `checkout.error.not_sold_here`, was `checkout.error.mixed_currency`). The storefront API `payment_methods` also
   returns `invoice_over_limit`, the reason purchase on invoice is missing for a company over its credit (empty
   otherwise); a theme with its own checkout script can show it.
+- **Admin searches ignore the case of Č, Š, Ž and other accented letters on SQLite too (review round 31).** The
+  product list, warehouse stock, product export, GDPR customer lookup and the storefront search fallback now find
+  "Čierna Šálka" for "čierna šálka", as MySQL did. The product form's extra categories read "Clothing › T-shirts" like
+  the main category picker, and the installer's health check shows the English doctor text only folded under the
+  translated title.
 - **A staging copy no longer gets live's alerts, Packeta key or Packeta directory (review round 27, high).** Live's
   Alerts & integrations settings (`operations.json`: Telegram chat and bot token, alert and notification addresses,
   Packeta key) were copied, so the copy alerted live's Telegram chat and mailed live's recipients. They are no longer
