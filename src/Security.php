@@ -489,13 +489,16 @@ class Security {
     /**
      * The client a per-IP limit counts: the IPv4 address, or the /64 network of an IPv6 address. R18: one IPv6
      * customer line (and any server) gets a whole /64, so a limit per address let it rotate through 2^64 of them.
+     * R73 (R71 #18 remainder): $ipv6Bits 48 for counting distinct reporters of an alert — a customer line commonly
+     * gets a /48 or /56, so six /64s of one /48 were six reporters (was: one sender raised a browser-error incident).
      */
-    public static function rateLimitSubject(?string $ip = null): string {
+    public static function rateLimitSubject(?string $ip = null, int $ipv6Bits = 64): string {
         $ip ??= self::clientIp();
         $packed = @inet_pton($ip);
         if ($packed === false || strlen($packed) !== 16) return $ip;
         if (str_starts_with($packed, str_repeat("\0", 10) . "\xff\xff")) return (string)inet_ntop(substr($packed, 12)); // ::ffff:a.b.c.d
-        return inet_ntop(substr($packed, 0, 8) . str_repeat("\0", 8)) . '/64';
+        $bytes = intdiv($ipv6Bits, 8);
+        return inet_ntop(substr($packed, 0, $bytes) . str_repeat("\0", 16 - $bytes)) . '/' . ($bytes * 8);
     }
 
     /**

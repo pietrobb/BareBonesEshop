@@ -17,8 +17,11 @@ CspReports::ingest($r23sForged, $r23sDb, $r23sNow, '2001:0db8:0001:0002:0000:000
 $r23sOne = CspReports::counts($r23sDb, $r23sStore, $r23sNow - 60);
 assert_true($r23sOne['form_action'] === 1 && $r23sOne['form_action_reports'] === 3,
     'R23 CSP: form-action reports from addresses of one IPv6 /64 count as one reporter (were three: a critical alarm from one client)');
+// R73 (R71 #18 remainder): a customer line gets a /48 or /56, so another /64 of the same /48 is the same reporter.
 CspReports::ingest($r23sForged, $r23sDb, $r23sNow, '2001:db8:1:3::1');
-assert_true(CspReports::counts($r23sDb, $r23sStore, $r23sNow - 60)['form_action'] === 2, 'R23 CSP: another /64 is another reporter');
+assert_true(CspReports::counts($r23sDb, $r23sStore, $r23sNow - 60)['form_action'] === 1, 'R73 CSP: another /64 of the same IPv6 /48 is the same reporter (was: another reporter)');
+CspReports::ingest($r23sForged, $r23sDb, $r23sNow, '2001:db8:2:3::1');
+assert_true(CspReports::counts($r23sDb, $r23sStore, $r23sNow - 60)['form_action'] === 2, 'R23 CSP: another /48 is another reporter');
 $r23sDb->exec('DELETE FROM csp_violations');
 CspReports::ingest($r23sForged, $r23sDb, $r23sNow, '198.51.100.4');
 CspReports::ingest($r23sForged, $r23sDb, $r23sNow, '::ffff:198.51.100.4');

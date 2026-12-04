@@ -199,6 +199,23 @@ class Withdrawal {
         return $waived;
     }
 
+    /**
+     * R73 (R71 #18 remainder): the state of $withdrawal's return (null without one) and whether the withdrawal is
+     * settled — its return refunded, or, without a return, its order refunded or cancelled before anything left.
+     * @return array{return_status: ?string, settled: bool}
+     */
+    public static function settlement(array $withdrawal, array $order): array {
+        $rmaId = (int)($withdrawal['rma_id'] ?? 0);
+        if ($rmaId > 0) {
+            $status = (string)(Rma::byId($rmaId)['status'] ?? '');
+            return ['return_status' => $status, 'settled' => $status === 'refunded'];
+        }
+        $status = (string)($order['status'] ?? '');
+        $settled = (string)($order['payment_status'] ?? '') === 'refunded' || $status === 'refunded'
+            || ($status === 'cancelled' && !Fulfillment::hasShippedPart((int)$order['id']));
+        return ['return_status' => null, 'settled' => $settled];
+    }
+
     public static function forOrder(int $orderId): array {
         // Migration window: the order and shipment pages render before 20261022090000_withdrawal_requests has run.
         if (!Db::tableExists('withdrawal_requests')) return [];

@@ -719,6 +719,14 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   "Čierna Šálka" for "čierna šálka", as MySQL did. The product form's extra categories read "Clothing › T-shirts" like
   the main category picker, and the installer's health check shows the English doctor text only folded under the
   translated title.
+- **Settled withdrawals, reversed credit notes and credited invoices read as such (review round 31).** The order's
+  withdrawal panel says the withdrawal is settled once its return is refunded (or the order refunded or cancelled before
+  anything left) and names each return's state; it no longer asks to wait for goods already refunded. The order's
+  document list shows a reversal as "Reversal of credit note No. X" and the credit note it reverses as "Reversed". The
+  customer's account marks an invoice "credited" or "partly credited" like the admin does. The log event
+  `gdpr.retention_applied` now lists `affected` as `{policy, count}` rows (the counts of `email_log`,
+  `password_reset_tokens` and `cookie_consent_old` were masked). Browser-error and CSP reports count one IPv6 /48 as
+  one reporter (was one /64); per-IP rate limits still count per /64.
 - **A staging copy no longer gets live's alerts, Packeta key or Packeta directory (review round 27, high).** Live's
   Alerts & integrations settings (`operations.json`: Telegram chat and bot token, alert and notification addresses,
   Packeta key) were copied, so the copy alerted live's Telegram chat and mailed live's recipients. They are no longer

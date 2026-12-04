@@ -70,6 +70,14 @@ try {
     InvoiceService::creditRefund($r70ciPart, 1000, 'r70ci-part');
     assert_equals('partly_credited|' . I18n::t('admin.invoice.status.partly_credited'), $r70ciBadge($r70ciPage($r70ciPart), (string)$r70ciPartInvoice['number']),
         'R70 COD invoice: an invoice credited in part shows as partly credited');
+    // R73 (R71 #18 remainder): the customer's account says so too (was: only the admin's order page).
+    $r73aDocuments = (new ReflectionMethod(AccountViewModel::class, 'documents'))->invoke(null, [$r70ciCod, $r70ciPart]);
+    $r73aLabel = static fn(int $orderId, string $number): ?string => array_column($r73aDocuments[$orderId] ?? [], 'status_label', 'number')[$number] ?? null;
+    assert_equals([I18n::t('account.invoice_credited'), I18n::t('account.invoice_partly_credited')],
+        [$r73aLabel($r70ciCod, (string)$r70ciInvoice['number']), $r73aLabel($r70ciPart, (string)$r70ciPartInvoice['number'])],
+        'R73 (R71 #18): the account lists the credited invoice as credited and the one credited in part as partly credited');
+    assert_true(I18n::t('account.invoice_credited') !== 'account.invoice_credited' && I18n::t('account.invoice_partly_credited') !== 'account.invoice_partly_credited',
+        'R73 (R71 #18): both account labels exist');
 } catch (Throwable $e) {
     assert_true(false, 'R70 COD invoice (' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine() . ')');
 } finally {

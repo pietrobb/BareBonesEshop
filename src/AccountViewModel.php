@@ -138,17 +138,21 @@ final class AccountViewModel
      * R60 (review round 25, low): every document of the orders $orderIds, the invoice first and then its credit notes
      * (was: one per order, the oldest in the list and the newest on the order page, so a credit note hid the invoice).
      * @param list<int> $orderIds
-     * @return array<int, list<array{number: string, url: string}>>
+     * R73 (R71 #18 remainder): an invoice its credit notes cover says so, "credited" or "partly credited", as in the admin
+     * (was: only on the admin's order page).
+     * @return array<int, list<array{number: string, url: string, status_label: string}>>
      */
     private static function documents(array $orderIds): array
     {
         if ($orderIds === []) return [];
-        $statement = Db::get()->prepare('SELECT id, order_id, number FROM invoices WHERE order_id IN (' . implode(',', array_fill(0, count($orderIds), '?'))
+        $statement = Db::get()->prepare('SELECT * FROM invoices WHERE order_id IN (' . implode(',', array_fill(0, count($orderIds), '?'))
             . ") AND status != 'cancelled' ORDER BY id");
         $statement->execute($orderIds);
         $documents = [];
         foreach ($statement->fetchAll() as $invoice) {
-            $documents[(int)$invoice['order_id']][] = ['number' => (string)$invoice['number'], 'url' => Template::storeUrl('/account.php?p=invoice_pdf&id=' . (int)$invoice['id'])];
+            $status = InvoiceService::adminStatus($invoice);
+            $documents[(int)$invoice['order_id']][] = ['number' => (string)$invoice['number'], 'url' => Template::storeUrl('/account.php?p=invoice_pdf&id=' . (int)$invoice['id']),
+                'status_label' => in_array($status, ['credited', 'partly_credited'], true) ? I18n::t('account.invoice_' . $status) : ''];
         }
         return $documents;
     }

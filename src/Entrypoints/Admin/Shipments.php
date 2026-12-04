@@ -22,8 +22,12 @@ function renderOrderWithdrawals(array $order, array $withdrawals): void {
         if ($state !== 'partly_sent') return I18n::t('admin.withdrawal.line_' . $state);
         return strtr(I18n::t('admin.withdrawal.line_partly_sent'), ['{sent}' => (string)$sentUnits($itemId), '{qty}' => (string)(int)$lines[$itemId]['quantity']]);
     };
-    $notices = [];
-    foreach ($withdrawals as $withdrawal) {
+    // R73 (R71 #18): settled withdrawals say so (was: "wait for the return, refund within 14 days" after the refund).
+    $settlements = array_map(static fn(array $withdrawal): array => Withdrawal::settlement($withdrawal, $order), $withdrawals);
+    $allSettled = !in_array(false, array_column($settlements, 'settled'), true);
+    $notices = $allSettled ? ['admin.withdrawal.notice_settled' => true] : [];
+    foreach ($withdrawals as $i => $withdrawal) {
+        if ($settlements[$i]['settled']) continue;
         foreach (array_keys((array)(json_decode((string)$withdrawal['items'], true) ?: [])) as $itemId) {
             $state = $lineState((int)$itemId);
             if ($state !== 'not_sent') $notices['admin.withdrawal.notice_sent'] = true;
@@ -32,22 +36,22 @@ function renderOrderWithdrawals(array $order, array $withdrawals): void {
     }
     if (!$notices) $notices[$orderSent ? 'admin.withdrawal.notice_sent' : 'admin.withdrawal.notice'] = true;
     ?>
-    <div class="card" id="withdrawals" data-withdrawals style="border-left:4px solid #c62828">
+    <div class="card" id="withdrawals" data-withdrawals<?= $allSettled ? ' data-withdrawals-settled' : '' ?> style="border-left:4px solid <?= $allSettled ? '#2e7d32' : '#c62828' ?>">
         <h3><?= esc(I18n::t('admin.withdrawal.heading')) ?></h3>
-        <?php foreach (['admin.withdrawal.notice', 'admin.withdrawal.notice_sent'] as $notice): if (isset($notices[$notice])): ?>
+        <?php foreach (['admin.withdrawal.notice', 'admin.withdrawal.notice_sent', 'admin.withdrawal.notice_settled'] as $notice): if (isset($notices[$notice])): ?>
         <p><?= esc(I18n::t($notice)) ?></p>
         <?php endif; endforeach; ?>
         <table>
             <tr><th><?= esc(I18n::t('admin.withdrawal.received_at')) ?></th><th><?= esc(I18n::t('admin.sales.items')) ?></th><th><?= esc(I18n::t('admin.withdrawal.reason')) ?></th><th><?= esc(I18n::t('admin.withdrawal.confirmation')) ?></th></tr>
-            <?php foreach ($withdrawals as $withdrawal): ?>
+            <?php foreach ($withdrawals as $i => $withdrawal): $settled = $settlements[$i]['settled']; $returnStatus = (string)$settlements[$i]['return_status']; ?>
             <tr>
                 <td><?= esc(I18n::dateTime((string)$withdrawal['received_at'])) ?></td>
                 <td><ul class="muted" style="margin:0;padding-left:16px">
                     <?php foreach ((array)(json_decode((string)$withdrawal['items'], true) ?: []) as $itemId => $qty): ?>
                     <li><?= esc((string)($lines[(int)$itemId]['name'] ?? ('#' . (int)$itemId))) ?> (<?= (int)$qty ?>×)
-                        — <?= esc($lineText((int)$itemId)) ?></li>
+                        — <?= esc($settled ? I18n::t('admin.withdrawal.line_settled') : $lineText((int)$itemId)) ?></li>
                     <?php endforeach; ?>
-                </ul></td>
+                </ul><?php if ($returnStatus !== ''): ?><span class="muted" data-withdrawal-return><?= esc(I18n::format('admin.withdrawal.return_status', ['id' => (string)(int)$withdrawal['rma_id'], 'status' => adminCodeLabel('admin.rma.status.', $returnStatus)])) ?></span><?php endif; ?></td>
                 <td><?= esc((string)($withdrawal['reason'] ?? '')) ?: '—' ?>
                     <?php /* R66: the refund's IBAN until a return takes it over, whole only for whoever may refund it.
                        R71 (review round 30, medium 3): and only once the customer confirmed it through the e-mailed link —

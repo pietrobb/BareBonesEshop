@@ -2521,6 +2521,31 @@ final class InvoiceService
         return $left <= 0 ? 'credited' : ($left < (int)$invoice['total_gross'] ? 'partly_credited' : $status);
     }
 
+    /**
+     * R73 (R71 #18 remainder): the type and status the admin's document list of an order shows for $invoice, among $all
+     * of the order's documents (rows with credit_snapshot): a reversal (a cancelled payout or a failed refund,
+     * reverseCredit()) is "Reversal of credit note No. X" and the credit note it reverses "Reversed" (was: both a plain
+     * credit note, "Issued").
+     * @param list<array<string, mixed>> $all
+     * @return array{type: string, status: string}
+     */
+    public static function adminLabels(array $invoice, array $all): array
+    {
+        $credit = static fn(array $row): array => ($row['type'] ?? 'invoice') === 'credit_note' ? (json_decode((string)($row['credit_snapshot'] ?? ''), true) ?: []) : [];
+        $data = $credit($invoice);
+        if (($data['kind'] ?? '') === 'reversal') {
+            return ['type' => I18n::format('admin.invoice.type.credit_reversal', ['number' => (string)($data['reverses_number'] ?? '')]), 'status' => (string)$invoice['status']];
+        }
+        $type = I18n::t('admin.invoice.type.' . (($invoice['type'] ?? 'invoice') === 'credit_note' ? 'credit_note' : 'invoice'));
+        foreach ($all as $row) {
+            $other = $credit($row);
+            if (($other['kind'] ?? '') === 'reversal' && (int)($other['reverses_credit_note_id'] ?? 0) === (int)$invoice['id'] && $row['status'] !== self::STATUS_CANCELLED) {
+                return ['type' => $type, 'status' => 'reversed'];
+            }
+        }
+        return ['type' => $type, 'status' => self::adminStatus($invoice)];
+    }
+
     /** Admin paginated list. */
     public static function adminList(?int $year = null, int $offset = 0, int $limit = 50): array
     {
