@@ -668,7 +668,7 @@ final class InvoiceService
         }
         $stmt = $db->prepare("SELECT t.store_id, t.order_id, o.order_number, t.idempotency_key, t.provider_ref, t.raw_response
             FROM payment_transactions t JOIN orders o ON o.id = t.order_id
-            WHERE t.status IN ('partially_refunded', 'refunded', 'refund_succeeded') AND t.amount > 0
+            WHERE t.status IN ('partially_refunded', 'refunded', 'refund_succeeded') AND t.amount > 0 AND " . PaymentService::goodsRefundSql('t.') . "
               AND t.idempotency_key IS NOT NULL AND t.idempotency_key <> ''{$where}
               AND EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = t.order_id AND i.store_id = t.store_id AND i.type = 'invoice' AND i.status <> :cancelled)
             ORDER BY t.id");
@@ -1498,7 +1498,8 @@ final class InvoiceService
             // R71 (review round 30, medium 11): an order paid back by hand whose payment never came in (an unpaid invoice)
             // owes that much less; nothing is paid out. Was: the item refund awaited a payout and, confirmed, the customer
             // was told the money was sent — money the shop never got.
-            if (ManualRefundPayout::paidBackByHand($lockedOrder) && in_array((string)($lockedOrder['payment_status'] ?? ''), ['pending', 'authorized', ''], true)) {
+            // R73 (review round 31, medium 3): so the shipped part of an order cancelled before payment (PaymentService::paymentAwaited()).
+            if (ManualRefundPayout::paidBackByHand($lockedOrder) && PaymentService::paymentAwaited($lockedOrder)) {
                 Rma::completeRefund($refundId, ManualRefundPayout::RECEIVABLE_REFERENCE);
                 AuditLog::log('order_refund', (int)$order['id'], 'pending', 'succeeded', 'Item credit of '
                     . AuditLogLabels::amount($totals['gross'], (string)$source['currency']) . ' set against the unpaid invoice (no payout)');
@@ -1998,7 +1999,7 @@ final class InvoiceService
     {
         $db = Db::get();
         $stmt = $db->prepare("SELECT amount, provider_ref, raw_response FROM payment_transactions WHERE order_id = :order AND store_id = :store AND idempotency_key = :key
-            AND status IN ('partially_refunded', 'refunded', 'refund_succeeded') AND amount > 0");
+            AND status IN ('partially_refunded', 'refunded', 'refund_succeeded') AND amount > 0 AND " . PaymentService::goodsRefundSql());
         $stmt->execute([':order' => $orderId, ':store' => StoreContext::current()->id(), ':key' => $ledgerKey]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
         // R50 (low): every read here is closed before the credit note writes; an open SQLite cursor held the read lock

@@ -18,7 +18,7 @@ function pageAwaitingPayment(): void {
                 <td><a href="admin.php?p=order&id=<?= (int)$o['id'] ?>"><?= esc($o['order_number']) ?></a></td>
                 <td data-variable-symbol><?= esc(BankTransferInstructions::variableSymbol($o)) ?></td>
                 <td><?= esc($o['customer_name']) ?><br><span class="muted"><?= esc($o['customer_email']) ?></span></td>
-                <td><?= I18n::price((int)$o['total'], $o['currency']) ?></td>
+                <td><?= I18n::price((int)$o['amount_due'], $o['currency']) ?></td>
                 <td class="muted"><?= esc($o['payment_label']) ?></td>
                 <td class="muted"><?= esc(I18n::dateTime((string)$o['created_at'])) ?></td>
                 <td class="<?= $age >= 72 ? 'status-error' : ($age >= 24 ? 'status-warn' : '') ?>"><?= $age < 48 ? $age . ' h' : intdiv($age, 24) . ' d' ?></td>
@@ -84,8 +84,9 @@ function handleAwaitingPaymentConfirm(): void {
     $orderId = Security::int($_POST['id'] ?? 0);
     $note = mb_substr(trim((string)($_POST['note'] ?? '')), 0, 200);
     try {
+        $shippedPart = OfflinePaymentQueue::paysShippedPart(Orders::byId($orderId) ?? []);
         $recorded = OfflinePaymentQueue::confirm($orderId, Security::adminUser(), $note);
-        if ((string)(Orders::byId($orderId)['status'] ?? '') === 'cancelled') {
+        if (!$shippedPart && (string)(Orders::byId($orderId)['status'] ?? '') === 'cancelled') {
             // The order expired or was cancelled meanwhile: it stays cancelled and the money must go back.
             setFlash('err', I18n::t('admin.order.msg.paid_on_cancelled'));
         } else {

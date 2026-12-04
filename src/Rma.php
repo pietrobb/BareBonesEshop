@@ -664,7 +664,7 @@ class Rma {
         $cancelledAfterShipping = self::cancellationRefunded($orderId) && Fulfillment::unshippedGross($orderId) !== null;
         $stmt = $db->prepare("SELECT t.idempotency_key, t.amount FROM payment_transactions t
             WHERE t.order_id=:order AND t.store_id=:store AND t.status IN ('partially_refunded','refunded','refund_succeeded') AND t.amount>0
-              AND t.idempotency_key <> :cancellation
+              AND " . PaymentService::goodsRefundSql('t.') . " AND t.idempotency_key <> :cancellation
               AND NOT EXISTS (SELECT 1 FROM order_refunds r WHERE r.order_id=t.order_id AND r.store_id=t.store_id
                   AND (r.idempotency_key=t.idempotency_key OR (r.payment_reference IS NOT NULL AND r.payment_reference<>''
                       AND (r.payment_reference=t.provider_ref OR r.payment_reference=t.idempotency_key))))");

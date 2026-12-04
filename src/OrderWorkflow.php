@@ -66,9 +66,10 @@ class OrderWorkflow {
         return $type !== '' ? $type === 'cod' : PaymentService::isCashOnDelivery((string)($order['payment_method'] ?? ''));
     }
 
-    /** A B2B purchase on invoice (payment terms of an approved company) whose invoice is not paid yet. */
+    /** A B2B purchase on invoice (payment terms of an approved company) whose invoice is not paid yet (PaymentService::paymentAwaited()). */
     public static function isUnpaidInvoicePurchase(array $order): bool {
-        return in_array((string)($order['payment_status'] ?? 'pending'), ['pending', ''], true) && self::isInvoicePurchase($order);
+        // R73 (review round 31, medium 3): and the shipped part of one cancelled before payment (PaymentService::owedAfterCancel()).
+        return self::isInvoicePurchase($order) && PaymentService::paymentAwaited($order, false);
     }
 
     public static function isInvoicePurchase(array $order): bool {

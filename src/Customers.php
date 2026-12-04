@@ -949,7 +949,11 @@ class Customers {
             // held the limit for good), and the shipped part of an order whose rest was cancelled before payment stays owed
             // (was: left out with the cancelled order, so the company went over its limit).
             $uncharged = "(SELECT SUM(u.amount) FROM payment_transactions u WHERE u.order_id = o.id AND u.store_id = o.store_id AND u.status = '" . PaymentService::UNCHARGED . "')";
-            $stmt = $db->prepare("SELECT COALESCE(SUM(o.total - COALESCE({$uncharged}, 0)), 0) FROM orders o" . Db::forceIndex('orders', 'idx_ord_customer', $db)
+            // R73 (review round 31, medium 4): less the returns credited on the unpaid invoice (InvoiceService::credit(),
+            // ManualRefundPayout::RECEIVABLE_REFERENCE). Was: a fully returned order held its whole total against the limit.
+            $credited = "(SELECT SUM(r.amount) FROM order_refunds r WHERE r.order_id = o.id AND r.store_id = o.store_id AND r.status = 'succeeded'
+                AND r.payment_reference = '" . ManualRefundPayout::RECEIVABLE_REFERENCE . "')";
+            $stmt = $db->prepare("SELECT COALESCE(SUM(o.total - COALESCE({$uncharged}, 0) - COALESCE({$credited}, 0)), 0) FROM orders o" . Db::forceIndex('orders', 'idx_ord_customer', $db)
                 . ' WHERE o.customer_id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ") AND o.store_id = ?
                   AND ((o.status NOT IN ('cancelled', 'returned', 'refunded') AND COALESCE(o.payment_status, 'pending') IN ('pending', 'authorized'))
                     OR (o.status = 'cancelled' AND o.payment_status = 'cancelled' AND {$uncharged} > 0))"

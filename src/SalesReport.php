@@ -79,7 +79,7 @@ final class SalesReport {
             $bound = ' AND order_id IN (SELECT id FROM orders WHERE store_id = :rostore AND created_at >= :rsince' . ($untilUtc !== null ? ' AND created_at < :runtil' : '') . ')';
             $params += [':rostore' => $storeId, ':rsince' => $sinceUtc] + ($untilUtc !== null ? [':runtil' => $untilUtc] : []);
         }
-        $ledger = "SELECT order_id, amount FROM payment_transactions WHERE store_id = :rstore AND status IN " . self::REFUNDED . $bound;
+        $ledger = "SELECT order_id, amount FROM payment_transactions WHERE store_id = :rstore AND status IN " . self::REFUNDED . ' AND ' . PaymentService::goodsRefundSql() . $bound;
         // R65 (review round 25, medium 8): and the item refunds paid back by hand (offLedgerRefunds()).
         if (Db::tableExists('order_refunds')) {
             [$byHand, $byHandParams] = self::offLedgerRefunds($storeId, $sinceUtc, $untilUtc, 'rh');
@@ -175,7 +175,7 @@ final class SalesReport {
                 : 'payment_transactions pt JOIN orders o ON o.id = pt.order_id';
             $stmt = $db->prepare("SELECT {$columns}, COALESCE(SUM(pt.amount), 0) AS refunded
                 FROM {$from}
-                WHERE pt.store_id = :rstore AND pt.status IN " . self::REFUNDED . ' AND ' . self::revenueCondition() . " AND o.created_at >= :since{$until}
+                WHERE pt.store_id = :rstore AND pt.status IN " . self::REFUNDED . ' AND ' . PaymentService::goodsRefundSql('pt.') . ' AND ' . self::revenueCondition() . " AND o.created_at >= :since{$until}
                 GROUP BY {$group}");
             $stmt->execute([':rstore' => $storeId, ':store' => $storeId, ':since' => $sinceUtc] + ($untilUtc !== null ? [':until' => $untilUtc] : []));
             foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
