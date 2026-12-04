@@ -69,6 +69,10 @@ final class InvoiceService
     /** True when the order may be invoiced: it reached a paid status and its payment did not fail or get cancelled. */
     public static function canIssue(array $order): bool
     {
+        // R73 (review round 31, medium 5): and the shipped part of a cancelled order (its rest is credited on issue).
+        if ((string)($order['status'] ?? '') === 'cancelled') {
+            return (string)($order['payment_status'] ?? '') !== 'failed' && Fulfillment::isShippedPartOfCancelled($order);
+        }
         return in_array((string)($order['status'] ?? ''), self::INVOICEABLE_STATUSES, true)
             && !in_array((string)($order['payment_status'] ?? ''), ['cancelled', 'failed'], true);
     }
@@ -236,6 +240,9 @@ final class InvoiceService
         // R42 (low 3): queued right after the commit, before the PDF: a failed PDF write left the invoice committed and its
         // credit notes never queued (a retry finds the invoice and returns before this line); the PDF is rebuilt on demand.
         self::queueCreditsOfBookedRefunds($orderId);
+        // R73 (review round 31, medium 5): the shipped part of a cancelled order invoiced after its cancellation: the
+        // cancellation credit note of its rest (creditClosure(); the job queued at the cancellation found no invoice).
+        if ((string)$order['status'] === 'cancelled') JobQueue::push('closure_credit_note', ['order_id' => $orderId], 3);
 
         // Render PDF AFTER successful commit (filesystem is non-transactional).
         $invoice = self::byId($invoiceId);
@@ -1841,13 +1848,33 @@ final class InvoiceService
         // Money that came in goes back through the refund ledger, whose bookings get their own credit notes.
         if (in_array((string)($order['payment_status'] ?? ''), ['paid', 'partially_refunded', 'refunded', 'refund_pending', 'disputed'], true)) return null;
         $unshipped = (string)$order['status'] === 'cancelled' ? self::unshippedParts($order) : null;
+        // R73 (review round 31, low 17): the goods' slices rounded as the cancellation rounded them (whole forints, korunas).
+        // Was: a credit note of -6 457,56 Ft next to a debt of 8 498,44 Ft.
+        $rounding = 0;
+        if ($unshipped !== null) {
+            $goods = array_sum(array_column($unshipped, 'gross'));
+            $rounding = (int)Fulfillment::unshippedGross($orderId) - $goods;
+            $unshipped = self::withUncollectedFees($order, $unshipped, $goods + $rounding);
+        }
         return self::rateCredit($orderId, 'closure_' . $orderId, 'cancellation', (string)$order['status'],
-            static function (array $rates, int $uncredited) use ($unshipped): array {
+            static function (array $rates, int $uncredited) use ($unshipped, $rounding): array {
                 $parts = [];
                 foreach ($unshipped ?? $rates as $key => $part) {
                     if (!isset($rates[$key])) continue;
                     $gross = min($part['gross'], $rates[$key]['gross']);
                     $parts[$key] = ['gross' => $gross, 'net' => min($part['net'], $rates[$key]['net'], $gross)];
+                }
+                // The rounding on the rate with the most left on the invoice (a wholly unshipped line's rate has none).
+                $room = null;
+                foreach ($rates as $key => $rate) {
+                    $left = $rounding > 0 ? $rate['gross'] - ($parts[$key]['gross'] ?? 0) : ($parts[$key]['gross'] ?? 0);
+                    if ($left >= abs($rounding) && ($room === null || $left > $room[1])) $room = [$key, $left];
+                }
+                if ($rounding !== 0 && $room !== null) {
+                    $key = $room[0];
+                    $parts[$key] ??= ['gross' => 0, 'net' => 0];
+                    $parts[$key]['gross'] += $rounding;
+                    $parts[$key]['net'] = min($parts[$key]['gross'], max(0, $parts[$key]['net'] + (int)round($rounding * $rates[$key]['net'] / max(1, $rates[$key]['gross']))));
                 }
                 // Never more than the invoice has left in all (its credit notes may have rounded differently per rate).
                 $excess = array_sum(array_column($parts, 'gross')) - $uncredited;
@@ -1886,6 +1913,36 @@ final class InvoiceService
             $parts[$key] ??= ['gross' => 0, 'net' => 0];
             $parts[$key]['gross'] += self::proportionalSegment((int)$component['gross'], $shipped, $ordered - $shipped, $ordered);
             $parts[$key]['net'] += self::proportionalSegment((int)$component['net'], $shipped, $ordered - $shipped, $ordered);
+        }
+        return $parts;
+    }
+
+    /**
+     * R73 (review round 31, medium 5): $parts (unshippedParts()) and the shipping and fees left uncharged with them (cash
+     * on delivery: what no shipped parcel collects, OrderWorkflow::handleCancellation()), at the rates of those components.
+     * $goods: the gross the cancellation left uncharged for the goods (Fulfillment::unshippedGross(), in whole units).
+     * @param array<string, array{gross: int, net: int}> $parts
+     * @return array<string, array{gross: int, net: int}>
+     */
+    private static function withUncollectedFees(array $order, array $parts, int $goods): array
+    {
+        $extra = (int)$order['total'] - PaymentService::chargedTotal($order) - $goods;
+        if ($extra <= 0) return $parts;
+        $snapshot = json_decode((string)($order['financial_snapshot'] ?? ''), true);
+        $fees = is_array($snapshot) ? array_values(array_filter((array)($snapshot['components'] ?? []),
+            static fn($component): bool => is_array($component) && ($component['type'] ?? '') !== 'product' && (int)($component['gross'] ?? 0) > 0)) : [];
+        $whole = array_sum(array_map(static fn(array $component): int => (int)$component['gross'], $fees));
+        $credit = min($extra, $whole);
+        $left = $credit;
+        foreach ($fees as $position => $component) {
+            $gross = $position === count($fees) - 1 ? $left : min($left, intdiv((int)$component['gross'] * $credit, max(1, $whole)));
+            $left -= $gross;
+            if ($gross <= 0) continue;
+            $supply = isset($component['rate_country']) ? ['country' => strtoupper((string)$component['rate_country']), 'supply' => (string)($component['supply'] ?? 'oss')] : [];
+            $key = VatService::breakdownKey((int)$component['rate_basis_points'], $supply['country'] ?? '', $supply['supply'] ?? '');
+            $parts[$key] ??= ['gross' => 0, 'net' => 0];
+            $parts[$key]['gross'] += $gross;
+            $parts[$key]['net'] += (int)round((int)($component['net'] ?? $component['gross']) * $gross / max(1, (int)$component['gross']));
         }
         return $parts;
     }

@@ -1213,6 +1213,8 @@ class ShippingService
                     if ((Orders::byId($orderId)['status'] ?? '') !== 'delivered') throw $e;
                 }
                 $result['transitioned'] = true;
+            } elseif ($status === 'delivered' && self::collectCodAfterCancel($orderId)) {
+                $result['cod_collected'] = true;
             }
         } catch (\Throwable $e) {
             Idempotency::unmark($eventId);
@@ -1220,6 +1222,34 @@ class ShippingService
         }
         Idempotency::complete($eventId);
         return $result;
+    }
+
+    /**
+     * R73 (review round 31, medium 5): cash on delivery the shipped parcels of the order collect (recorded when each was
+     * shipped), or null when a shipped parcel recorded none. After the rest of an unpaid COD order is cancelled, that is
+     * all the carrier will hand over.
+     */
+    public static function shippedParcelsCod(int $orderId): ?int
+    {
+        if (!Db::hasColumn('shipments', 'cod_amount')) return null;
+        $stmt = Db::get()->prepare("SELECT COUNT(*) AS parcels, COUNT(cod_amount) AS recorded, COALESCE(SUM(cod_amount), 0) AS cod
+            FROM shipments WHERE order_id = ? AND store_id = ? AND status = 'shipped'");
+        $stmt->execute([$orderId, StoreContext::current()->id()]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        return $row && (int)$row['parcels'] > 0 && (int)$row['parcels'] === (int)$row['recorded'] ? (int)$row['cod'] : null;
+    }
+
+    /**
+     * R73 (review round 31, medium 5): the last parcel of a cash-on-delivery order whose rest was cancelled before payment
+     * is delivered: the carrier collected what it owes (PaymentService::owedAfterCancel()), recorded once. Was: nothing,
+     * the order not being "shipped", so the money the carrier remitted could not be booked.
+     */
+    private static function collectCodAfterCancel(int $orderId): bool
+    {
+        $order = Orders::byId($orderId);
+        if (!$order || !OrderWorkflow::isCashOnDelivery($order) || self::parcelsOutstanding($orderId)) return false;
+        $owed = PaymentService::owedAfterCancel($order);
+        return $owed > 0 && PaymentService::transitionPayment($orderId, 'paid', 'cod.collected', $owed, 'cod_collected_' . $orderId, ['source' => 'delivery']);
     }
 
     private static function allParcelsDelivered(int $orderId): bool
@@ -1295,6 +1325,11 @@ class ShippingService
         // Auto-transition order once its last parcel is delivered. OrderWorkflow owns its deferred jobs.
         if ($status === 'delivered' && self::parcelsOutstanding($orderId)) {
             $result['transitioned'] = false;
+        } elseif ($status === 'delivered' && self::collectCodAfterCancel($orderId)) {
+            // R73 (review round 31, medium 5): the labelled last parcel of a part-shipped cash-on-delivery order cancelled
+            // before payment, as applyShipmentTracking() (was: an incident, the collected money never recorded).
+            $result['transitioned'] = false;
+            $result['cod_collected'] = true;
         } elseif ($status === 'delivered' && !in_array($orderStatus = (string)(Orders::byId($orderId)['status'] ?? ''), ['shipped', 'delivered'], true)) {
             // The parcel is delivered but the order was never marked shipped (or was cancelled): the label keeps
             // the status, the order is left to the operator. Throwing here made the carrier retry a 500 forever.

@@ -319,7 +319,8 @@ final class AccountViewModel
         }
         $returnable = [];
         foreach (Customers::orders($customerId, 100) as $order) {
-            if (($order['status'] ?? '') !== 'delivered' || !Rma::withinReturnWindow($order)) continue;
+            // R73 (review round 31, low 16): and the shipped part of a cancelled order (was: not listed, no return possible).
+            if ((($order['status'] ?? '') !== 'delivered' && !Fulfillment::isShippedPartOfCancelled($order)) || !Rma::withinReturnWindow($order)) continue;
             $items = Rma::returnableItems((int)$order['id']);
             if (!$items) continue;
             $returnable[] = [

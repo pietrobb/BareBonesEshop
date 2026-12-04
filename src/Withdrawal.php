@@ -282,8 +282,9 @@ class Withdrawal {
         // R68 (review round 27, medium M7b): whatever the payment's state now. Cash on delivery withdrawn from on its way is
         // still unpaid (the carrier collects it at the door) and owed back afterwards. Was: asked only while paid, so that
         // withdrawal gave no IBAN and its return never opened.
-        return ManualRefundPayout::paysOutMoney($order) && !in_array((string)($order['status'] ?? ''), self::CLOSED_STATUSES, true)
-            && (string)($order['payment_status'] ?? '') !== 'refunded';
+        // R73 (review round 31, low 16): so the shipped part of a cancelled order (was: closed, the IBAN dropped).
+        return ManualRefundPayout::paysOutMoney($order) && (string)($order['payment_status'] ?? '') !== 'refunded'
+            && (!in_array((string)($order['status'] ?? ''), self::CLOSED_STATUSES, true) || Fulfillment::isShippedPartOfCancelled($order));
     }
 
     /**
@@ -537,7 +538,8 @@ class Withdrawal {
         // merchant is told of the withdrawal already, the customer got its acknowledgement: the return sends neither.
         // R68 (review round 27, M7b + L1): the statement's own return, also without an IBAN (asked for by e-mail).
         $rmaId = 0;
-        if (($order['status'] ?? '') === 'delivered' && ManualRefundPayout::paidBackByHand($order)) {
+        // R73 (review round 31, low 16): and the shipped part of a cancelled order (was: no return, awaitsReturn for good).
+        if ((($order['status'] ?? '') === 'delivered' || Fulfillment::isShippedPartOfCancelled($order)) && ManualRefundPayout::paidBackByHand($order)) {
             $statement = Db::get()->prepare('SELECT * FROM withdrawal_requests WHERE id = ?');
             $statement->execute([$id]);
             $row = $statement->fetch(PDO::FETCH_ASSOC);
