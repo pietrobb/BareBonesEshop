@@ -111,11 +111,11 @@ try {
         $r73mSent->exchangeArray([]);
         $r73mCategory = (int)$pdo->query('SELECT id FROM categories ORDER BY id LIMIT 1')->fetchColumn();
         $pdo->prepare("INSERT INTO products (id, store_id, category_id, sku, slug, product_type, name, price, stock, status, inventory_policy)
-            VALUES (98761, 'default', ?, 'R73M-BIS', 'r73m-bis', 'simple', 'R73M back', 1000, 5, 'active', 'deny')")->execute([$r73mCategory]);
+            VALUES (973101, 'default', ?, 'R73M-BIS', 'r73m-bis', 'simple', 'R73M back', 1000, 5, 'active', 'deny')")->execute([$r73mCategory]);
         $r73mWarehouse = (int)$pdo->query("SELECT id FROM warehouses WHERE store_id = 'default' ORDER BY id LIMIT 1")->fetchColumn();
         Warehouse::setStock($r73mWarehouse, 'R73M-BIS', 5, 'count', 'test', 'r73m-bis');
         $pdo->prepare("INSERT INTO back_in_stock_requests (store_id, product_id, email, locale, token_hash, confirmed_at, created_at)
-            VALUES ('default', 98761, 'r73m-bis@example.test', 'en', ?, " . Db::now() . ', ' . Db::now() . ')')->execute([bin2hex(random_bytes(16))]);
+            VALUES ('default', 973101, 'r73m-bis@example.test', 'en', ?, " . Db::now() . ', ' . Db::now() . ')')->execute([bin2hex(random_bytes(16))]);
         MailService::useAdapter($r73mRefuse);
         $r73mBis = ['skus' => ['R73M-BIS'], '_store_id' => 'default'];
         $r73mFirst = $r73mRun(static fn() => BackInStock::handleJob($r73mBis, ['attempts' => 0, 'max_attempts' => 3]));
@@ -159,15 +159,15 @@ try {
             (require $r73mRoot . '/migrations/' . $r73mMigration . '.php')->up($pdo, Db::driver() === 'sqlite');
         }
         $pdo->prepare("INSERT INTO products (id, store_id, category_id, sku, slug, product_type, name, price, currency, stock, status, inventory_policy, vat_class, weight_g)
-            VALUES (98762, 'default', ?, 'R73M-W', 'r73m-w', 'simple', 'R73M-W', 2000, 'eur', 900, 'active', 'deny', 'standard', 500)")->execute([$r73mCategory]);
+            VALUES (973102, 'default', ?, 'R73M-W', 'r73m-w', 'simple', 'R73M-W', 2000, 'eur', 900, 'active', 'deny', 'standard', 500)")->execute([$r73mCategory]);
         Warehouse::setStock($r73mWarehouse, 'R73M-W', 900, 'count', 'test', 'r73m-w');
-        $r73mW = Orders::create([['product_id' => 98762, 'variant_id' => null, 'sku' => 'R73M-W', 'name' => 'R73M-W', 'qty' => 1, 'price' => 2000, 'attrs' => []]],
+        $r73mW = Orders::create([['product_id' => 973102, 'variant_id' => null, 'sku' => 'R73M-W', 'name' => 'R73M-W', 'qty' => 1, 'price' => 2000, 'attrs' => []]],
             ['name' => 'R73M Buyer', 'email' => 'r73m-w@example.test', 'phone' => '', 'address' => ['country' => 'SK'], 'shipping_cost' => 0,
              'tax_amount' => 0, 'coupon_discount' => 0, 'currency' => 'eur'], 'bank_transfer');
         $pdo->prepare("UPDATE orders SET status = 'paid', payment_status = 'paid', vat_scenario = 'domestic', shipping_addr = ?, billing_addr = ?, locale = 'sk',
                 financial_snapshot = ?, payment_method_snapshot = ? WHERE id = ?")
             ->execute([json_encode(['country' => 'SK']), json_encode(['country' => 'SK']),
-                json_encode(VatService::buildSnapshot([['product_id' => 98762, 'sku' => 'R73M-W', 'qty' => 1, 'price' => 2000, 'product_type' => 'simple', 'vat_class' => 'standard']],
+                json_encode(VatService::buildSnapshot([['product_id' => 973102, 'sku' => 'R73M-W', 'qty' => 1, 'price' => 2000, 'product_type' => 'simple', 'vat_class' => 'standard']],
                     ['seller_country' => 'SK', 'customer_country' => 'SK'], ['currency' => 'eur'])),
                 json_encode(['provider' => 'manual', 'service_type' => 'bank_transfer']), $r73mW]);
         InvoiceService::issue($r73mW);
