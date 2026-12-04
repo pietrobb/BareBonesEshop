@@ -47,7 +47,47 @@ class GdprService {
         $stmt = $db->prepare("UPDATE withdrawal_requests SET refund_iban = NULL{$token}
             WHERE erased_at IS NOT NULL AND refund_iban IS NOT NULL AND NOT (" . self::STATEMENT_MONEY_OWED . ')');
         $stmt->execute();
-        return $stmt->rowCount();
+        $forgotten = $stmt->rowCount();
+        // R74 (review round 32, low 11): and once the statement itself is settled, whatever else of its order is still paid
+        // (a partial withdrawal: the rest of the order kept, its payment partially refunded for good). Was: kept 5 years.
+        $owed = $db->query("SELECT w.id, w.items, w.rma_id, w.order_id, w.store_id FROM withdrawal_requests w
+            WHERE w.erased_at IS NOT NULL AND w.refund_iban IS NOT NULL AND w.refund_iban <> '' AND w." . self::STATEMENT_MONEY_OWED)->fetchAll(PDO::FETCH_ASSOC);
+        $forget = $db->prepare("UPDATE withdrawal_requests SET refund_iban = NULL{$token} WHERE id = ?");
+        foreach ($owed as $statement) {
+            if (!self::statementSettled($db, $statement)) continue;
+            $forget->execute([(int)$statement['id']]);
+            $forgotten += $forget->rowCount();
+        }
+        return $forgotten;
+    }
+
+    /**
+     * R74 (review round 32, low 11): whether a withdrawal statement's own money went back: its return refunded, or as much
+     * refunded on its order (provider ledger and by hand) as the goods it withdrew from are worth. Any store (store_id
+     * of the row), without the store context of a request.
+     */
+    private static function statementSettled(PDO $db, array $statement): bool {
+        $store = (string)$statement['store_id'];
+        $orderId = (int)$statement['order_id'];
+        if ((int)($statement['rma_id'] ?? 0) > 0) {
+            $rma = $db->prepare('SELECT status FROM rma_requests WHERE id = ? AND store_id = ?');
+            $rma->execute([(int)$statement['rma_id'], $store]);
+            return $rma->fetchColumn() === 'refunded';
+        }
+        $units = json_decode((string)($statement['items'] ?? ''), true);
+        if (!is_array($units) || $units === []) return false;
+        $prices = $db->prepare('SELECT id, unit_price FROM order_items WHERE order_id = ?');
+        $prices->execute([$orderId]);
+        $unitPrice = array_column($prices->fetchAll(PDO::FETCH_ASSOC), 'unit_price', 'id');
+        $worth = 0;
+        foreach ($units as $itemId => $quantity) $worth += (int)($unitPrice[(int)$itemId] ?? 0) * (int)$quantity;
+        $refunded = $db->prepare("SELECT
+            (SELECT COALESCE(SUM(t.amount), 0) FROM payment_transactions t WHERE t.order_id = :order AND t.store_id = :store
+                AND t.status IN ('partially_refunded', 'refunded', 'refund_succeeded') AND " . PaymentService::goodsRefundSql('t.') . ")
+            + (SELECT COALESCE(SUM(r.amount), 0) FROM order_refunds r WHERE r.order_id = :order2 AND r.store_id = :store2 AND r.status = 'succeeded'
+                AND COALESCE(r.payment_reference, '') <> '" . ManualRefundPayout::RECEIVABLE_REFERENCE . "')");
+        $refunded->execute([':order' => $orderId, ':store' => $store, ':order2' => $orderId, ':store2' => $store]);
+        return $worth > 0 && (int)$refunded->fetchColumn() >= $worth;
     }
 
     /**

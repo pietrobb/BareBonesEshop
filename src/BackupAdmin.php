@@ -176,7 +176,7 @@ final class BackupAdmin
         // leaves it empty or partial (MySQL: import and rollback failed, or killed mid-import) is still run again from here.
         $appCfg = self::$override === null ? Security::config() : null;
         AdminRecoveryLogin::arm(self::root(), $appCfg);
-        $mfaBefore = self::liveMfa();
+        $mfaBefore = self::liveMfaSecrets();
         // The maintenance window keeps out web traffic and the worker, which a MySQL restore needs stopped.
         self::releaseSession();
         try {
@@ -184,7 +184,7 @@ final class BackupAdmin
         } finally {
             self::resumeSession();
             if (!MaintenanceMode::failed(self::root())) AdminRecoveryLogin::clear(self::root(), $appCfg);
-            if ($mfaBefore) self::raiseMfaFloor(time());
+            if ($mfaBefore !== null) self::raiseMfaFloor(time(), $mfaBefore);
         }
         try {
             AuditLog::log('backup', 0, null, ['remote_path' => $remotePath, 'files' => $withFiles, 'exit_code' => $code],
@@ -216,33 +216,72 @@ final class BackupAdmin
         return dirname(self::resultPath()) . DIRECTORY_SEPARATOR . 'mfa-floor.json';
     }
 
-    private static function liveMfa(): bool
+    /**
+     * R74 (review round 32, medium 1): the encrypted TOTP secrets of the live database's active admins with a second factor,
+     * null when none has one. Was: only whether one had, and any account that had one when downloading passed — a restored
+     * account without one enrolled a TOTP of its own in My account (password only) and downloaded the snapshot.
+     * @return list<string>|null
+     */
+    private static function liveMfaSecrets(): ?array
     {
         try {
-            return AdminIdentity::anyMfa();
+            $secrets = AdminIdentity::activeMfaSecrets();
+            return $secrets === [] ? null : $secrets;
         } catch (Throwable $e) {
             Logger::exception('backup.admin_mfa_unknown', $e);
-            return true; // unknown counts as a second factor in force: the stricter download rule
+            return []; // unknown counts as a second factor in force that no code matches: the stricter download rule
         }
     }
 
-    private static function raiseMfaFloor(int $time): void
+    /** Restores kept in the floor file (their pre-restore secrets): older backups answer to the oldest kept. */
+    private const MFA_FLOOR_RESTORES = 20;
+
+    private static function raiseMfaFloor(int $time, array $secrets): void
     {
-        if ($time <= self::mfaFloor()) return;
+        $floor = self::readMfaFloor();
+        if ($time <= (int)($floor['time'] ?? 0)) return;
+        $restores = is_array($floor['restores'] ?? null) ? $floor['restores'] : [];
+        $restores[] = ['time' => $time, 'secrets' => array_values($secrets)];
         try {
-            AdminRecoveryLogin::writeJson(self::mfaFloorPath(), ['time' => $time]);
+            AdminRecoveryLogin::writeJson(self::mfaFloorPath(), ['time' => $time, 'restores' => array_slice($restores, -self::MFA_FLOOR_RESTORES)]);
         } catch (Throwable $e) {
             Logger::exception('backup.admin_mfa_floor_unsaved', $e);
         }
     }
 
+    /** @return array<string, mixed> */
+    private static function readMfaFloor(): array
+    {
+        $path = self::mfaFloorPath();
+        if (is_link($path) || !is_file($path)) return [];
+        $floor = json_decode((string)@file_get_contents($path), true);
+        return is_array($floor) && is_int($floor['time'] ?? null) ? $floor : [];
+    }
+
     /** The time of the last admin restore while an active admin signed in with a second factor; 0 if none. */
     public static function mfaFloor(): int
     {
-        $path = self::mfaFloorPath();
-        if (is_link($path) || !is_file($path)) return 0;
-        $floor = json_decode((string)@file_get_contents($path), true);
-        return is_array($floor) && is_int($floor['time'] ?? null) ? $floor['time'] : 0;
+        return (int)(self::readMfaFloor()['time'] ?? 0);
+    }
+
+    /**
+     * R74 (review round 32, medium 1): the second factors a download of the backup $remotePath (one downloadNeedsMfa()) takes
+     * a code of: the encrypted TOTP secrets the live database had before the first admin restore after it was made. Null
+     * when the floor file predates R74 (no secrets kept): the downloading account's own second factor then.
+     * @return list<string>|null
+     */
+    public static function preRestoreSecrets(string $remotePath): ?array
+    {
+        $restores = self::readMfaFloor()['restores'] ?? null;
+        if (!is_array($restores) || $restores === []) return null;
+        $time = PHP_INT_MAX;
+        foreach (self::restorePoints() as $point) {
+            if ($point['path'] === $remotePath) $time = $point['time'];
+        }
+        foreach ($restores as $restore) {
+            if (is_array($restore) && (int)($restore['time'] ?? 0) >= $time) return array_values(array_filter((array)($restore['secrets'] ?? []), 'is_string'));
+        }
+        return [];
     }
 
     /** Whether downloading the listed backup $remotePath needs an account that signs in with a second factor. */
@@ -254,6 +293,34 @@ final class BackupAdmin
             if ($point['path'] === $remotePath) return $point['time'] <= $floor;
         }
         return true;
+    }
+
+    /**
+     * R73 (review round 31, medium 1): the second factor of every backup action that hands over or replaces the data — a
+     * download, a restore ($download null) and an upload (was: the download only; an upload and a restore of a bundle with an
+     * owner of the attacker's, then that owner downloading the "before restore" snapshot, took everything with the password
+     * alone). A restore run from the recovery window is exempt: its sign-in took a fresh code from the record kept outside the
+     * database. R74 (review round 32, medium 1): a backup made before a restore while admins had a second factor takes a code
+     * of one the live database had before that restore (preRestoreSecrets()); was: of the downloading account's, which a
+     * restored account set up for itself in My account. Low 9: the exemption is the record's sign-in only
+     * (AdminRecoveryLogin::signedIn()); was: any session while a window was open — the database session after a failed
+     * command-line restore (no record) restored with the password. Null when the action may go on, else the message's key.
+     */
+    public static function secondFactorRefusal(int $accountId, ?string $download, string $code): ?string
+    {
+        if ($download === null && AdminRecoveryLogin::signedIn()) return null;
+        if ($download !== null && self::downloadNeedsMfa($download)) {
+            $before = self::preRestoreSecrets($download);
+            if ($accountId === 0 || ($before === null && !AdminIdentity::mfaRequired($accountId))) return 'admin.backups.download_mfa_setup';
+            if ($before !== null) return AdminIdentity::confirmMfaWith($accountId, $before, $code) ? null : 'admin.backups.download_mfa_setup';
+        }
+        return $accountId > 0 && !AdminIdentity::confirmMfa($accountId, $code) ? 'admin.backups.download_mfa_invalid' : null;
+    }
+
+    /** Whether the backup forms ask the signed-in account $accountId a code (secondFactorRefusal()). */
+    public static function asksSecondFactor(int $accountId): bool
+    {
+        return $accountId > 0 && !AdminRecoveryLogin::signedIn() && (AdminIdentity::mfaRequired($accountId) || self::mfaFloor() > 0);
     }
 
     /** Lines of a restore's report kept for the page (lastRestore()); it is shown for RESULT_SHOWN seconds. */

@@ -156,37 +156,50 @@ class Rma {
         // R50 (review round 20, medium): a customer's return request is confirmed to them on a durable medium and the
         // merchant is told (neither got an e-mail; the request waited unseen in the admin queue).
         if ($customerId !== null && $customerId > 0) {
-            self::acknowledge($order, $rmaNumber, $reason, $selected);
+            // R74 (capability review 803, low 19's sibling): refused, rate-limited or only logged, the acknowledgement is sent
+            // again by its job (was: sent once inline, never again).
+            $acknowledged = self::acknowledge($rmaId);
+            if ($acknowledged !== null) WorkerJobs::retryCustomerMail('rma_received_mail', ['order_id' => $orderId, 'rma_id' => $rmaId], $acknowledged);
             JobQueue::push('merchant_notify', ['order_id' => $orderId, 'event' => 'return:' . $rmaId], 6);
         }
         return [true, $rmaId, null];
     }
 
-    /** The return request as received and when, e-mailed to the customer. */
-    private static function acknowledge(array $order, string $rmaNumber, string $reason, array $selected): void {
+    /**
+     * The return request as received and when, e-mailed to the customer on a durable medium. R74 (capability review 803):
+     * built from the return's row, so its job (rma_received_mail) sends it again (WorkerJobs::retryCustomerMail()).
+     * Null: nothing to send (unknown return).
+     */
+    public static function acknowledge(int $rmaId): ?array {
+        $rma = self::byId($rmaId);
+        $order = $rma !== null ? Orders::byId((int)$rma['order_id']) : null;
+        if ($rma === null || $order === null) return null;
         $seller = InvoiceService::sellerIdentity($order);
         $locale = (string)($order['locale'] ?? '');
+        $receivedAt = (string)$rma['created_at'];
         // R51 (low): a return within the withdrawal period (or after a timely withdrawal statement) needs no approval —
-        // the e-mail no longer says "we will let you know whether the return is approved" there.
-        $withdrawal = self::withinWithdrawal($order);
-        MailService::send('rma_received', (string)$order['customer_email'], $locale, [
+        // the e-mail no longer says "we will let you know whether the return is approved" there. As of the request.
+        $withdrawal = self::withinWithdrawal($order, strtotime($receivedAt . ' UTC') ?: null);
+        $provider = MailService::providerCode($order, $fellBack);
+        $result = MailService::send('rma_received', (string)$order['customer_email'], $locale, [
             'within_withdrawal' => $withdrawal,
             'needs_approval' => !$withdrawal,
             'customer_name' => (string)$order['customer_name'],
             'order_number' => (string)$order['order_number'],
-            'rma_number' => $rmaNumber,
-            'received_at' => ShopTime::stamp(gmdate('Y-m-d H:i:s'), $locale, (string)($order['store_id'] ?? '') ?: null),
-            'items' => array_map(static fn(array $sel): array => ['name' => (string)($sel['order_item']['name'] ?? ''), 'sku' => (string)($sel['order_item']['sku'] ?? ''),
-                'quantity' => (int)$sel['qty']], array_values($selected)),
-            'reason' => $reason,
+            'rma_number' => (string)$rma['rma_number'],
+            'received_at' => ShopTime::stamp($receivedAt, $locale, (string)($order['store_id'] ?? '') ?: null),
+            'items' => array_map(static fn(array $item): array => ['name' => (string)$item['name'], 'sku' => (string)$item['sku'],
+                'quantity' => (int)$item['quantity']], self::items($rmaId)),
+            'reason' => (string)$rma['reason'],
             'seller_name' => (string)($seller['name'] ?? ''),
             'seller_email' => (string)($seller['email'] ?? ''),
-        ], (int)$order['id']);
+        ], (int)$order['id'], [], $provider);
+        return ['fell_back' => $fellBack] + $result;
     }
 
     /** A return of $order within the withdrawal period (or after a timely withdrawal statement): it needs no approval. */
-    public static function withinWithdrawal(array $order): bool {
-        return Withdrawal::withinPeriod($order) || Withdrawal::forOrder((int)$order['id']) !== [];
+    public static function withinWithdrawal(array $order, ?int $now = null): bool {
+        return Withdrawal::withinPeriod($order, $now) || Withdrawal::forOrder((int)$order['id']) !== [];
     }
 
     /**
@@ -315,10 +328,14 @@ class Rma {
         $claimed = [];
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) $claimed[(int)$row['order_item_id']] = (int)$row['claimed'];
         $waived = Withdrawal::waivedItemIds($orderId);
+        // R74 (review round 32, low 13): of a cancelled order only the units that shipped, as create() takes them (was: the
+        // account offered every unit ordered, also the cancelled ones that never left).
+        $shippedOnly = (string)(Orders::byId($orderId)['status'] ?? '') === 'cancelled';
         $result = [];
         foreach ($items as $item) {
             if (isset($waived[(int)$item['id']])) continue;
-            $item['returnable_quantity'] = max(0, (int)$item['quantity'] - ($claimed[(int)$item['id']] ?? 0));
+            $ordered = $shippedOnly ? Fulfillment::shippedUnits($item) : (int)$item['quantity'];
+            $item['returnable_quantity'] = max(0, $ordered - ($claimed[(int)$item['id']] ?? 0));
             if ($item['returnable_quantity'] > 0) $result[] = $item;
         }
         return $result;

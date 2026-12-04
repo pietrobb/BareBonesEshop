@@ -71,9 +71,12 @@ try {
     $r71lBackupsSrc = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/Entrypoints/Admin/Backups.php');
     preg_match('/function handleBackupsDownload\(\): void \{(.*?)\n\}/s', $r71lBackupsSrc, $r71lDownload);
     // R73: the check is backupsSecondFactor() (upload and restore too; AuditRound73BackupMfaRegression.php over HTTP).
+    // R74: whose body is BackupAdmin::secondFactorRefusal().
     preg_match('/function backupsSecondFactor\(.*?\n\}/s', $r71lBackupsSrc, $r71lSecond);
+    preg_match('/function secondFactorRefusal\(.*?\n    \}/s', (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/BackupAdmin.php'), $r71lRefusal);
     $r71lAsks = str_contains($r71lDownload[1] ?? '', 'AdminIdentity::confirmMfa(')
-        || (str_contains($r71lDownload[1] ?? '', 'backupsSecondFactor(') && str_contains($r71lSecond[0] ?? '', 'AdminIdentity::confirmMfa('));
+        || (str_contains($r71lDownload[1] ?? '', 'backupsSecondFactor(') && (str_contains($r71lSecond[0] ?? '', 'AdminIdentity::confirmMfa(')
+            || (str_contains($r71lSecond[0] ?? '', 'BackupAdmin::secondFactorRefusal(') && str_contains($r71lRefusal[0] ?? '', 'AdminIdentity::confirmMfa('))));
     assert_equals([[false, false, true, false], true], [$r71lResults, $r71lAsks],
         'R71 low 15: a backup download (config.php, every admin\'s TOTP secret) needs a fresh TOTP code, used once (was: the password only)');
 } catch (Throwable $e) {

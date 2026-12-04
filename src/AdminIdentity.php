@@ -29,10 +29,14 @@ class AdminIdentity {
         return (int)Db::get()->query("SELECT COUNT(*) FROM admin_accounts WHERE status='active'")->fetchColumn();
     }
 
-    /** R73 (review round 31, medium 1): whether an active admin signs in with a second factor (BackupAdmin::restore()). */
-    public static function anyMfa(): bool {
-        if (!self::available()) return false;
-        return (bool)Db::get()->query("SELECT 1 FROM admin_accounts WHERE status='active' AND mfa_required=1 LIMIT 1")->fetchColumn();
+    /**
+     * R73 (review round 31, medium 1), R74: the encrypted TOTP secrets of the active admins who sign in with a second factor
+     * (BackupAdmin::restore()). An account that requires one with no secret enrolled adds '' (no code matches it).
+     * @return list<string>
+     */
+    public static function activeMfaSecrets(): array {
+        if (!self::available()) return [];
+        return array_map(static fn($s): string => (string)$s, Db::get()->query("SELECT totp_secret_encrypted FROM admin_accounts WHERE status='active' AND mfa_required=1 ORDER BY id")->fetchAll(PDO::FETCH_COLUMN));
     }
 
     public static function create(string $username, string $password, string $role = 'viewer', bool $mfaRequired = true): int {
@@ -295,6 +299,24 @@ class AdminIdentity {
         }
         Db::get()->prepare('UPDATE admin_accounts SET failed_attempts=0, locked_until=NULL WHERE id=:id')->execute([':id' => $accountId]);
         return true;
+    }
+
+    /**
+     * R74 (review round 32, medium 1): a TOTP code of one of $encryptedSecrets (the second factors the live database had before
+     * a restore, BackupAdmin::preRestoreSecrets()), counted, locked and single-use on the signed-in account as confirmMfa().
+     * Recovery codes do not count: they are the restored database's.
+     */
+    public static function confirmMfaWith(int $accountId, array $encryptedSecrets, string $code): bool {
+        if (self::accountById($accountId) === null || $encryptedSecrets === [] || trim($code) === '' || !self::claimMfaAttempt($accountId)) return false;
+        foreach ($encryptedSecrets as $encrypted) {
+            $counter = self::totpCounter((string)$encrypted, $code);
+            if ($counter === null) continue;
+            if (!self::claimTotpCounter($accountId, $counter)) break;
+            Db::get()->prepare('UPDATE admin_accounts SET failed_attempts=0, locked_until=NULL WHERE id=:id')->execute([':id' => $accountId]);
+            return true;
+        }
+        Logger::warning('admin.mfa_confirm_failed', ['account_id' => $accountId, 'before_restore' => true]);
+        return false;
     }
 
     public static function revokeSession(string $sessionId): void {

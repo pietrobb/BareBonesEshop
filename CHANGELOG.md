@@ -709,6 +709,50 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
 
 ### Changes
 
+- **A backup made before a restore downloads only with a code of an authenticator used before that restore (review
+  round 32).** Admin → My account sets up a new authenticator only with the current code as well as the password, and
+  Admin → Admin users sets the password of an account without a second factor only with the actor's code. During the
+  window a failed `php cli/restore.php` leaves, Admin → Backups asks the code for a restore too; only the sign-in kept by
+  an admin restore is exempt.
+- **What an order owes is one amount: its total less the rest cancelled before payment, the returns credited on its
+  unpaid invoice and the cash on delivery its delivered parcels collected (review round 32).** A two-parcel order with
+  the first delivered owes what the second still carries. The amount an admin records as paid is all the money received,
+  the door cash included: the door cash plus the transfer pays the order, booked once and flagged nowhere (was: the
+  remittance counted twice, the excess flagged for a refund with a critical incident); the carrier's remittance of the
+  door cash alone pays none of what is still owed and is refused, the order stays awaiting payment and its next parcel
+  still collects on delivery. Awaiting payments lists that amount and "Transfer received" records it (was:
+  the order total on an order not cancelled, e.g. 140 € for an invoice a 60 € return was credited on); money recorded by
+  hand above it is flagged for a manual refund as an overpayment and paid back without a credit note (was: not
+  refundable, and paying it back issued a second credit note). Two admins recording the same payment at once record it
+  once; was: the second flagged money the shop never received. Cash on delivery: a parcel delivered before the rest of
+  the order is cancelled is booked as paid by the cancellation (was: never, the return of its goods set against a
+  "debt" paid at the door), the last parcel delivered books what the parcels collected (was: net of the returns
+  credited), a return of goods whose parcel's cash was collected asks an IBAN and is paid out, and the rest of the order
+  is credited although the shipped part was paid first.
+- **A withdrawal from a paid order stays open until its money is back (review round 32).** Cancelling the order, as the
+  withdrawal panel advises, no longer kills the customer's e-mailed IBAN link nor shows the withdrawal settled while the
+  shop holds the payment. A withdrawal whose return came back reads "Came back — refund the payment" (was: "Already
+  sent — wait for the return" beside "Return: Received"). An erased statement gets no IBAN link mail, and its IBAN is
+  dropped once its own goods were refunded, also when the rest of the order stays paid. A cancelled order in whole
+  korunas or forints credits its shipped part as what the rounded rest leaves (was: 848,44 Kč beside 644 Kč for
+  1 492 Kč of goods). The account's Returns page offers only the units of a cancelled order that shipped.
+- **Customer e-mails are tried again the same way (review round 32).** Tries the mail server refused no longer spend
+  the recipient's hourly budget (a job retrying through an SMTP outage was rate-limited on its 11th try and ended as
+  done, the mail never sent). A rate-limited withdrawal IBAN link, invoice or payment link is queued again after the
+  window like order mail (was: dropped); a manual order's payment link the server refused is queued (was: never sent);
+  the withdrawal IBAN link only written to the log for a misconfigured provider is tried again (was: counted as sent).
+  The acknowledgement of a withdrawal statement is sent again by the new `withdrawal_received_mail` job when refused,
+  rate-limited or only logged (was: sent once while submitting); workers pick it up without configuration. So are the
+  acknowledgement of a customer's return request (`rma_received_mail`) and a complaint's receipt and decision
+  (`complaint_mail`).
+- **Storefront and admin details (review round 32).** The product form's main category picker reads "Clothing ›
+  T-shirts" like the extra categories (was: the slug path). "LOESCHEN" confirms a German account erasure. A line saved
+  for later that the store does not sell says "not sold in this store" without a price in another store's currency.
+  The account's return form refused for its IBAN keeps the quantities, reason and IBAN typed, the IBAN field marked
+  invalid and focused (theme `account-page.html`: items `value`, `reason`, `refund_iban`, `iban_invalid`,
+  `iban_focus`, `#account-return-message`). Tests: the sitemap cache test waits out a catalog change of the same
+  second; the PHP 8.5 source scan also finds fully qualified names, `?->setAccessible()`, `SplFileObject` CSV methods
+  without `$escape`, long cast names and backticks, and accepts a named `escape:`.
 - **A cart with a product this store does not sell can no longer reach the checkout (review round 31).** The cart names
   the product to remove or save for later; the checkout page and the order refuse it by name (`error_code`
   `checkout.error.not_sold_here`, was `checkout.error.mixed_currency`). The storefront API `payment_methods` also

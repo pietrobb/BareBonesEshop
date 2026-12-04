@@ -14,7 +14,8 @@ final class SyntheticCheckout
     private const MIN_TOKEN_LENGTH = 32;
     /** R64: jobs that reach a customer, the merchant or an integration; a synthetic order's are dropped by the worker. */
     private const SIDE_EFFECT_JOBS = ['email_send', 'merchant_notify', 'invoice_issue', 'digital_fulfill', 'erp_order_push',
-        'erp_order_update', 'payment_link_send', 'refund_credit_note', 'closure_credit_note', 'withdrawal_account_mail'];
+        'erp_order_update', 'payment_link_send', 'refund_credit_note', 'closure_credit_note', 'withdrawal_account_mail',
+        'withdrawal_received_mail', 'rma_received_mail', 'complaint_mail'];
     /** Rows of the order itself, deleted with it (foreign keys cascade on some engines only, so explicitly). */
     private const ORDER_ROWS = ['digital_entitlements', 'order_items', 'order_item_waiting_skus', 'payment_transactions', 'checkout_sessions', 'order_consents',
         'merchant_notifications', 'shipping_labels', 'coupon_uses', 'email_log'];

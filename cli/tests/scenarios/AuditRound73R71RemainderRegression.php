@@ -39,9 +39,10 @@ try {
     assert_true(str_contains($r73rRefunded, 'data-withdrawals-settled') && str_contains($r73rRefunded, $r73rSettledText) && !str_contains($r73rRefunded, $r73rSentText)
         && str_contains($r73rRefunded, esc(I18n::t('admin.withdrawal.line_settled'))) && !str_contains($r73rRefunded, esc(I18n::t('admin.withdrawal.line_sent'))),
         'R73 (R71 #18): a withdrawal whose return was refunded reads settled (was: "already sent, wait for the return; refund within 14 days")');
-    assert_true(!str_contains($r73rOpen, 'data-withdrawals-settled') && str_contains($r73rOpen, $r73rSentText) && !str_contains($r73rOpen, $r73rSettledText)
+    // R74 (review round 32, low 15): the return received says the goods came back, refund the payment (was: wait for it).
+    assert_true(!str_contains($r73rOpen, 'data-withdrawals-settled') && str_contains($r73rOpen, esc(I18n::t('admin.withdrawal.notice_returned'))) && !str_contains($r73rOpen, $r73rSettledText)
         && str_contains($r73rOpen, esc(I18n::format('admin.withdrawal.return_status', ['id' => (string)$r73rReceived, 'status' => adminCodeLabel('admin.rma.status.', 'received')]))),
-        'R73 (R71 #18): with another withdrawal\'s return still open the panel still asks to wait for it and names the return\'s state');
+        'R73 (R71 #18): with another withdrawal\'s return still to be refunded the panel is open and names the return\'s state');
     $r73rCancelled = $r73rPanel(['id' => $r73rOrderId, 'status' => 'cancelled', 'delivered_at' => null, 'payment_status' => 'cancelled'], [$r73rWithdrawal(null)]);
     $r73rUnsent = $r73rPanel(['id' => $r73rOrderId, 'status' => 'processing', 'delivered_at' => null, 'payment_status' => 'paid'], [$r73rWithdrawal(null)]);
     assert_true(str_contains($r73rCancelled, 'data-withdrawals-settled') && !str_contains($r73rUnsent, 'data-withdrawals-settled')

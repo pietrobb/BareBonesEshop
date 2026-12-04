@@ -297,6 +297,11 @@ class OrderWorkflow {
             $uncharged = max($unshipped, (int)$order['total'] - $cod);
         }
 
+        $payment = PaymentService::cancellationJobsWithin((int)$order['id'], $uncharged);
+        // R74 (review round 32, medium 3): every shipped parcel was delivered before the rest was cancelled: the cash the
+        // carrier collected at the door is booked now (no later delivery event will).
+        ShippingService::collectCodAfterCancel((int)$order['id']);
+
         return array_merge($labels, $invoice, [
             ['email_send', [
                 'template' => 'order_cancelled',
@@ -306,7 +311,7 @@ class OrderWorkflow {
             ], 5],
             // R15 high 4: an unpaid order's issued invoice (purchase on invoice) gets its cancellation credit note.
             ['closure_credit_note', ['order_id' => $order['id']], 3],
-        ], PaymentService::cancellationJobsWithin((int)$order['id'], $uncharged));
+        ], $payment);
     }
 
     /**

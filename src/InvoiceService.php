@@ -791,6 +791,7 @@ final class InvoiceService
         foreach ($orderItems as $position => $orderItem) $componentByItem[(int)$orderItem['id']] = $components[$position];
 
         $lines = [];
+        $shippedRounding = null;
         foreach ($quantities as $rmaItemId => $quantity) {
             $rmaItemId = (int)$rmaItemId;
             $quantity = (int)$quantity;
@@ -820,8 +821,12 @@ final class InvoiceService
             if (in_array((string)($order['status'] ?? ''), ['cancelled', 'refunded'], true)) {
                 [$shippedPart, $whole] = Fulfillment::shippedShare($orderItem);
                 $shippedUnits = Fulfillment::shippedUnits($orderItem);
-                if ($shippedUnits > 0 && $shippedPart * $ordered < $whole * $shippedUnits) {
-                    [$lineGross, $lineNet] = [intdiv($lineGross * $shippedPart, $whole), intdiv($lineNet * $shippedPart, $whole)];
+                // R74 (review round 32, low 12): the line that gives back the rounding of the rest refunded in whole units.
+                $rounding = ($shippedRounding ??= Fulfillment::shippedRounding($order))[0] === $orderItemId ? $shippedRounding[1] : 0;
+                if ($shippedUnits > 0 && ($shippedPart * $ordered < $whole * $shippedUnits || $rounding !== 0)) {
+                    [$fullGross, $fullNet] = [$lineGross, $lineNet];
+                    [$lineGross, $lineNet] = [intdiv($lineGross * $shippedPart, $whole) - $rounding, intdiv($lineNet * $shippedPart, $whole)];
+                    if ($rounding !== 0) $lineNet = min($lineGross, max(0, $lineNet - (int)round($rounding * $fullNet / max(1, $fullGross))));
                     if ($before + $quantity > $shippedUnits) throw new LogicException('Order item is already fully credited');
                     $ordered = $shippedUnits;
                 }
@@ -1845,8 +1850,12 @@ final class InvoiceService
     {
         $order = Orders::byId($orderId);
         if (!$order || !in_array((string)$order['status'], ['cancelled', 'returned'], true)) return null;
-        // Money that came in goes back through the refund ledger, whose bookings get their own credit notes.
-        if (in_array((string)($order['payment_status'] ?? ''), ['paid', 'partially_refunded', 'refunded', 'refund_pending', 'disputed'], true)) return null;
+        // Money that came in goes back through the refund ledger, whose bookings get their own credit notes. R74 (review round
+        // 32, medium 3): not the rest of a part-shipped order cancelled before payment (PaymentService::UNCHARGED), whose
+        // shipped part was paid before this job ran (cash on delivery collected at the door before the cancellation). Was:
+        // the invoice stayed at the whole order, the rest never charged.
+        $uncharged = (string)$order['status'] === 'cancelled' && PaymentService::chargedTotal($order) < (int)$order['total'];
+        if (!$uncharged && in_array((string)($order['payment_status'] ?? ''), ['paid', 'partially_refunded', 'refunded', 'refund_pending', 'disputed'], true)) return null;
         $unshipped = (string)$order['status'] === 'cancelled' ? self::unshippedParts($order) : null;
         // R73 (review round 31, low 17): the goods' slices rounded as the cancellation rounded them (whole forints, korunas).
         // Was: a credit note of -6 457,56 Ft next to a debt of 8 498,44 Ft.

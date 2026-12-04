@@ -1243,13 +1243,20 @@ class ShippingService
      * R73 (review round 31, medium 5): the last parcel of a cash-on-delivery order whose rest was cancelled before payment
      * is delivered: the carrier collected what it owes (PaymentService::owedAfterCancel()), recorded once. Was: nothing,
      * the order not being "shipped", so the money the carrier remitted could not be booked.
+     * R74 (review round 32, medium 3): what the shipped parcels collected (shippedParcelsCod()), not what the order owes
+     * net of returns credited (the carrier collects each parcel's COD whatever came back: 7000 booked, 11000 remitted);
+     * and also when the cancellation comes after the last parcel was delivered (OrderWorkflow::handleCancellation(); was:
+     * the cash paid at the door never booked, the return set against it and the remittance flagged as money on a
+     * cancelled order).
      */
-    private static function collectCodAfterCancel(int $orderId): bool
+    public static function collectCodAfterCancel(int $orderId): bool
     {
         $order = Orders::byId($orderId);
-        if (!$order || !OrderWorkflow::isCashOnDelivery($order) || self::parcelsOutstanding($orderId)) return false;
-        $owed = PaymentService::owedAfterCancel($order);
-        return $owed > 0 && PaymentService::transitionPayment($orderId, 'paid', 'cod.collected', $owed, 'cod_collected_' . $orderId, ['source' => 'delivery']);
+        if (!$order || (string)$order['status'] !== 'cancelled' || (string)($order['payment_status'] ?? '') !== 'cancelled'
+            || !OrderWorkflow::isCashOnDelivery($order) || PaymentService::chargedTotal($order) >= (int)$order['total']
+            || self::parcelsOutstanding($orderId)) return false;
+        $collected = self::shippedParcelsCod($orderId) ?? PaymentService::owedAfterCancel($order);
+        return $collected > 0 && PaymentService::transitionPayment($orderId, 'paid', 'cod.collected', $collected, 'cod_collected_' . $orderId, ['source' => 'delivery']);
     }
 
     private static function allParcelsDelivered(int $orderId): bool

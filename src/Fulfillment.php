@@ -576,6 +576,28 @@ class Fulfillment {
     }
 
     /**
+     * R74 (review round 32, low 12): the rounding unshippedGross() gave the cancelled rest (whole forints, korunas), as
+     * [order item id, cents]: the line with the largest shipped slice gives it back out of that slice, so the credit of the
+     * shipped goods complements the rest refunded (InvoiceService::credit()). Was: 644 Kč refunded for the rest plus
+     * 848,44 Kč credited for the shipped part of 1 492 Kč of goods. [0, 0] when nothing shipped or nothing was rounded.
+     * @return array{0: int, 1: int}
+     */
+    public static function shippedRounding(array $order): array {
+        $items = Orders::items((int)$order['id']);
+        $lines = self::lineGrosses($order, $items);
+        $raw = 0;
+        [$line, $largest] = [0, 0];
+        foreach ($items as $item) {
+            [$shipped, $whole] = self::shippedShare($item);
+            $slice = intdiv($lines[(int)$item['id']] * $shipped, $whole);
+            $raw += $lines[(int)$item['id']] - $slice;
+            if ($shipped > 0 && ($line === 0 || $slice > $largest)) [$line, $largest] = [(int)$item['id'], $slice];
+        }
+        $rounding = $line === 0 ? 0 : Money::round($raw, (string)($order['currency'] ?? '')) - $raw;
+        return $rounding !== 0 && $rounding <= $largest ? [$line, $rounding] : [0, 0];
+    }
+
+    /**
      * R21: gross of the goods one parcel carries, each order line's discounted gross sliced by its units in the parcel
      * (a bundle unit once each of its components is in it). The cash on delivery a parcel collects (ShippingService).
      */

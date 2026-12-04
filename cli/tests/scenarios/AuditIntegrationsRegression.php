@@ -237,7 +237,9 @@ assert_true(($aigDeferred['payload']['_rate_limit_retries'] ?? 0) === 1 && strto
 assert_true(!MailService::deferRateLimited(['template' => 'order_confirmation', 'order_id' => 880000, '_rate_limit_retries' => 3], $aigLimited)
     && !MailService::deferRateLimited(['template' => 'cart_reminder', 'to' => 'x@example.test'], $aigLimited), '5 mail: retries are capped, cart reminders are not retried');
 array_map('unlink', $aigQueueFiles());
-assert_true(str_contains($aigWorker, "'rate_limited') MailService::deferRateLimited(\$payload, \$result)"), '5 worker: email_send retries rate-limited mail instead of completing it');
+// R74 (review round 32, medium 7): every customer mail job goes through WorkerJobs::retryCustomerMail().
+assert_true(str_contains($aigWorker, "self::retryCustomerMail('email_send', \$payload,") && preg_match('/\'rate_limited\'\) \{\s*MailService::deferRateLimited\(\$payload, \$result, \$type\);/', $aigWorker) === 1,
+    '5 worker: email_send retries rate-limited mail instead of completing it');
 LogMail::clearCaptured();
 MailService::send('cart_reminder', 'aig-reminder@example.test', 'en', ['cart_url' => 'https://shop.example/?cart_recover=x', 'unsubscribe_url' => 'https://shop.example/?cart_unsubscribe=abc', 'cart_total' => '1 €', 'items' => []]);
 $aigHeaders = (array)(LogMail::lastCaptured()['headers'] ?? []);

@@ -112,6 +112,9 @@ try {
     $r73iExtras = productEditorExtrasHtml(CatalogScope::categoryLabels(), null);
     assert_equals([true, false], [str_contains($r73iExtras, 'Oblečenie R73I › Tričká R73I'), str_contains($r73iExtras, 'oblecenie-r73i/tricka-r73i')],
         'R73 (R72 #15): the product form\'s extra categories read "Oblečenie › Tričká" (was: "Tričká (oblecenie/tricka)")');
+    $r74cMain = array_column(BbfOptions::forAction('bbf_categories') ?? [], 'label', 'value');
+    assert_equals(['Oblečenie R73I › Tričká R73I', false], [$r74cMain['97312'] ?? null, in_array('oblecenie-r73i/tricka-r73i', $r74cMain, true)],
+        'R74 low 14: the product form\'s main category picker reads "Oblečenie › Tričká" too (was: the slug path "oblecenie/tricka")');
 } catch (Throwable $e) {
     $r73iFail('category picker', $e);
 }

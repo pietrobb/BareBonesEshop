@@ -21,8 +21,8 @@ function pageMyAccount(): void {
             . '<p><code>' . esc(implode('  ', array_map('strval', (array)$enrollment['recovery_codes']))) . '</code></p></div>';
     }
     $csrf = esc(Security::csrfToken());
-    $current = '<div class="form-row"><label>' . esc(I18n::t('admin.users.current_password'))
-        . '<input type="password" name="current_password" required autocomplete="current-password"></label></div>';
+    $current = '<div class="form-row"><label>' . esc(I18n::t('admin.users.current_password')) . '<input type="password" name="current_password" required autocomplete="current-password"></label></div>';
+    $code = (int)$account['mfa_required'] === 1 ? '<div class="form-row"><label>' . esc(I18n::t('admin.users.current_mfa')) . '<input type="text" name="current_mfa" inputmode="numeric" autocomplete="one-time-code" required></label></div>' : '';
     ?>
     <div class="card"><p><?= esc(I18n::format('admin.my_account.signed_in_as', ['user' => (string)$account['username'], 'role' => (string)$account['role']])) ?></p></div>
     <div class="card">
@@ -38,7 +38,7 @@ function pageMyAccount(): void {
         <h2><?= esc(I18n::t('admin.my_account.mfa_heading')) ?></h2>
         <p class="muted"><?= esc(I18n::t('admin.my_account.mfa_help')) ?></p>
         <form method="post" action="admin.php?p=my_account&amp;action=mfa" data-confirm="<?= esc(I18n::t('admin.my_account.mfa_submit')) ?>?">
-            <input type="hidden" name="csrf_token" value="<?= $csrf ?>"><?= $current ?>
+            <input type="hidden" name="csrf_token" value="<?= $csrf ?>"><?= $current . $code ?>
             <button class="btn" type="submit"><?= esc(I18n::t('admin.my_account.mfa_submit')) ?></button>
         </form>
     </div>
@@ -83,9 +83,14 @@ function handleMyAccountPassword(): void {
     myAccountDone();
 }
 
-/** A new TOTP secret and recovery codes replace the old ones; the material is shown once on the next page. */
+/** A new TOTP secret and recovery codes replace the old ones; the material is shown once on the next page. R74 (review round 32,
+ * medium 1): with a code of the account's second factor too (was: the password alone minted the code backups ask for). */
 function handleMyAccountMfa(): void {
     $account = myAccountReauthenticated();
+    if ($account !== null && !AdminIdentity::confirmMfa((int)$account['id'], (string)($_POST['current_mfa'] ?? ''))) {
+        setFlash('err', I18n::t('admin.users.current_mfa_invalid'));
+        $account = null;
+    }
     if ($account !== null && !AdminIdentity::mfaKeyConfigured()) {
         setFlash('err', I18n::t('admin.users.mfa_key_missing'));
         $account = null;

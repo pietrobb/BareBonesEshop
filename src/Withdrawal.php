@@ -211,8 +211,10 @@ class Withdrawal {
             return ['return_status' => $status, 'settled' => $status === 'refunded'];
         }
         $status = (string)($order['status'] ?? '');
+        // R74 (review round 32, medium 5): cancelled is settled only once nothing of its money is left at the shop (was:
+        // "settled" in green while the paid money still awaited its refund).
         $settled = (string)($order['payment_status'] ?? '') === 'refunded' || $status === 'refunded'
-            || ($status === 'cancelled' && !Fulfillment::hasShippedPart((int)$order['id']));
+            || ($status === 'cancelled' && !Fulfillment::hasShippedPart((int)$order['id']) && !self::moneyHeld($order));
         return ['return_status' => null, 'settled' => $settled];
     }
 
@@ -300,8 +302,17 @@ class Withdrawal {
         // still unpaid (the carrier collects it at the door) and owed back afterwards. Was: asked only while paid, so that
         // withdrawal gave no IBAN and its return never opened.
         // R73 (review round 31, low 16): so the shipped part of a cancelled order (was: closed, the IBAN dropped).
+        // R74 (review round 32, medium 5): nor an order closed while the shop still holds its money (withdrawn from, paid,
+        // then cancelled as the panel advises: its refund flagged for a payout by hand). Was: the e-mailed IBAN link dead,
+        // the IBAN "unconfirmed, do not pay to it" and the withdrawal shown settled with the money still at the shop.
         return ManualRefundPayout::paysOutMoney($order) && (string)($order['payment_status'] ?? '') !== 'refunded'
-            && (!in_array((string)($order['status'] ?? ''), self::CLOSED_STATUSES, true) || Fulfillment::isShippedPartOfCancelled($order));
+            && (!in_array((string)($order['status'] ?? ''), self::CLOSED_STATUSES, true) || Fulfillment::isShippedPartOfCancelled($order)
+                || self::moneyHeld($order));
+    }
+
+    /** R74 (review round 32, medium 5): whether the order's payment is money the shop received and has not all paid back. */
+    private static function moneyHeld(array $order): bool {
+        return in_array((string)($order['payment_status'] ?? ''), ['paid', 'partially_refunded', 'refund_pending', 'disputed'], true);
     }
 
     /**
@@ -442,13 +453,18 @@ class Withdrawal {
      * R71 (review round 30, medium 3): the statement of goods not delivered yet on an order whose money the shop holds
      * e-mails the link to give or confirm the refund's IBAN at once (refundAccountMail() of a return only follows a
      * delivery; a cancelled order never had one, so the IBAN typed on the public form was never confirmed, and a customer
-     * who gave none was never asked). Nothing once the IBAN is confirmed or a return took the statement over.
+     * who gave none was never asked). Nothing once the IBAN is confirmed or a return took the statement over. R74 (review
+     * round 32, low 19): $result is the mail's (fell_back: only logged for a misconfigured provider) for
+     * WorkerJobs::retryCustomerMail() (was: logged counted as sent, never mailed again).
      */
-    public static function statementAccountMail(array $order, int $statementId): string {
+    public static function statementAccountMail(array $order, int $statementId, ?array &$result = null): string {
+        $result = ['status' => 'skipped'];
         $stmt = Db::get()->prepare('SELECT * FROM withdrawal_requests WHERE id = ? AND store_id = ?');
         $stmt->execute([$statementId, StoreContext::current()->id()]);
         $statement = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
-        if ($statement === null || ManualRefundPayout::statementIbanConfirmed($statement) || !self::holdsPayment($order)) return 'skipped';
+        // R74 (review round 32, low 10): nothing to an erased statement (was: its job, queued before, mailed the erased address).
+        if ($statement === null || trim((string)($statement['erased_at'] ?? '')) !== '' || ManualRefundPayout::statementIbanConfirmed($statement)
+            || !self::holdsPayment($order)) return 'skipped';
         $previous = (string)($statement['iban_token'] ?? '');
         $token = ManualRefundPayout::issueStatementToken($statementId);
         if ($token === '') return 'skipped';
@@ -465,7 +481,8 @@ class Withdrawal {
 
     private static function sendRefundAccountMail(array $order, string $rmaNumber, string $token, string $iban): array {
         $seller = InvoiceService::sellerIdentity($order);
-        return MailService::send('refund_account', (string)$order['customer_email'], (string)($order['locale'] ?? ''), [
+        $provider = MailService::providerCode($order, $fellBack);
+        return ['fell_back' => $fellBack] + MailService::send('refund_account', (string)$order['customer_email'], (string)($order['locale'] ?? ''), [
             'customer_name' => (string)$order['customer_name'],
             'order_number' => (string)$order['order_number'],
             'rma_number' => $rmaNumber,
@@ -474,7 +491,7 @@ class Withdrawal {
             'iban_url' => self::absoluteUrl('/?page=refund-account&t=' . rawurlencode($token)),
             'seller_name' => (string)($seller['name'] ?? ''),
             'seller_email' => (string)($seller['email'] ?? ''),
-        ], (int)$order['id']);
+        ], (int)$order['id'], [], $provider);
     }
 
     /** $path of the active store as an absolute URL (the configured app_url, else the store-relative path). */
@@ -549,7 +566,10 @@ class Withdrawal {
             if ($db->inTransaction()) $db->rollBack();
             throw $e;
         }
-        $confirmation = self::acknowledge($id, $order, $name, $lines, $reason, $receivedAt);
+        // R74 (review round 32, low 19): refused, rate-limited or only logged, the acknowledgement is sent again by its job.
+        $acknowledged = self::acknowledgeStatement($id) ?? ['status' => 'failed'];
+        WorkerJobs::retryCustomerMail('withdrawal_received_mail', ['order_id' => (int)$order['id'], 'statement_id' => $id], $acknowledged);
+        $confirmation = MailService::shownStatus($acknowledged);
         JobQueue::push('merchant_notify', ['order_id' => (int)$order['id'], 'event' => 'withdrawal:' . $id], 6);
         // Delivered goods come back through a return carrying the IBAN (it takes the IBAN over from the statement). The
         // merchant is told of the withdrawal already, the customer got its acknowledgement: the return sends neither.
@@ -587,15 +607,32 @@ class Withdrawal {
         return $physical !== [] && !self::withdrewAllGoods($order, $physical);
     }
 
-    /** Acknowledgement of receipt on a durable medium: the statement as received and when. */
-    private static function acknowledge(int $id, array $order, string $name, array $lines, string $reason, string $receivedAt): string {
+    /**
+     * Acknowledgement of receipt on a durable medium: the statement as received and when. R74 (review round 32, low 19):
+     * built from the statement row, so its job (withdrawal_received_mail) sends it again when the mail server refused it,
+     * rate-limited it or it was only written to the log for a misconfigured provider (WorkerJobs::retryCustomerMail(); was:
+     * sent once inline, never again). Null: nothing to send (unknown, erased or already sent).
+     */
+    public static function acknowledgeStatement(int $id): ?array {
+        $stmt = Db::get()->prepare('SELECT * FROM withdrawal_requests WHERE id = ? AND store_id = ?');
+        $stmt->execute([$id, StoreContext::current()->id()]);
+        $statement = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+        $order = $statement ? Orders::byId((int)$statement['order_id']) : null;
+        if ($statement === null || $order === null || trim((string)($statement['erased_at'] ?? '')) !== ''
+            || (string)($statement['confirmation_status'] ?? '') === 'sent') return null;
+        $items = array_column(Orders::items((int)$order['id']), null, 'id');
+        $lines = [];
+        foreach ((array)(json_decode((string)$statement['items'], true) ?: []) as $itemId => $quantity) {
+            if (isset($items[(int)$itemId])) $lines[] = ['quantity' => (int)$quantity] + $items[(int)$itemId];
+        }
         $seller = InvoiceService::sellerIdentity($order);
+        $provider = MailService::providerCode($order, $fellBack);
         $result = MailService::send('withdrawal_received', (string)$order['customer_email'], (string)($order['locale'] ?? ''), [
-            'customer_name' => $name !== '' ? $name : (string)$order['customer_name'],
+            'customer_name' => (string)$statement['customer_name'],
             'order_number' => (string)$order['order_number'],
-            'received_at' => ShopTime::stamp($receivedAt, (string)($order['locale'] ?? ''), (string)($order['store_id'] ?? '') ?: null),
-            'items' => array_map(static fn(array $l): array => ['name' => (string)$l['name'], 'sku' => (string)$l['sku'], 'quantity' => (int)$l['quantity']], array_values($lines)),
-            'reason' => $reason,
+            'received_at' => ShopTime::stamp((string)$statement['received_at'], (string)($order['locale'] ?? ''), (string)($order['store_id'] ?? '') ?: null),
+            'items' => array_map(static fn(array $l): array => ['name' => (string)$l['name'], 'sku' => (string)$l['sku'], 'quantity' => (int)$l['quantity']], $lines),
+            'reason' => (string)($statement['reason'] ?? ''),
             // R69 (review round 28, low): cash on delivery is refunded by bank transfer, not "the same way you paid".
             'cash_on_delivery' => OrderWorkflow::isCashOnDelivery($order),
             // R70 (review round 29, low): the delivery is refunded only when all goods are withdrawn from
@@ -603,10 +640,9 @@ class Withdrawal {
             'partial_withdrawal' => self::partialWithdrawal($order),
             'seller_name' => (string)($seller['name'] ?? ''),
             'seller_email' => (string)($seller['email'] ?? ''),
-        ], (int)$order['id']);
+        ], (int)$order['id'], [], $provider);
         // R25: 'logged' when the log provider only wrote it down: the page and the admin do not say it was sent.
-        $status = MailService::shownStatus($result);
-        Db::get()->prepare('UPDATE withdrawal_requests SET confirmation_status = ? WHERE id = ?')->execute([$status, $id]);
-        return $status;
+        Db::get()->prepare('UPDATE withdrawal_requests SET confirmation_status = ? WHERE id = ?')->execute([MailService::shownStatus($result), $id]);
+        return ['fell_back' => $fellBack] + $result;
     }
 }

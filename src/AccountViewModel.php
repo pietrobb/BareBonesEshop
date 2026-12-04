@@ -10,11 +10,14 @@ final class AccountViewModel
     /**
      * The account erasure is confirmed by the word of the customer's language, in any letter case. R73 (review round 31,
      * low 22): with or without its diacritics ("VYMAZAT" for "VYMAZAŤ" — was refused, a keyboard without them could not erase).
+     * R74 (review round 32, low 16): and German umlauts written out ("LOESCHEN" for "LÖSCHEN", was refused).
      */
     public static function eraseConfirmed(string $typed): bool
     {
-        $word = Str::slug(I18n::t('account.gdpr_erase_word'));
-        return $word !== '' && Str::slug($typed) === $word;
+        $word = I18n::t('account.gdpr_erase_word');
+        $spelled = strtr($word, ['Ä' => 'AE', 'Ö' => 'OE', 'Ü' => 'UE', 'ä' => 'ae', 'ö' => 'oe', 'ü' => 'ue', 'ß' => 'ss', 'ẞ' => 'SS']);
+        $typed = Str::slug($typed);
+        return Str::slug($word) !== '' && in_array($typed, [Str::slug($word), Str::slug($spelled)], true);
     }
 
     public static function build(
@@ -326,11 +329,17 @@ final class AccountViewModel
             ];
         }
         $returnable = [];
+        // R74 (review round 32, low 18): the refused request's form as typed; a refused IBAN marked invalid and focused, as
+        // the withdrawal form's (was: quantities, reason and IBAN lost, no aria-invalid nor focus).
+        $typed = is_array($_SESSION['account_return_form'] ?? null) ? $_SESSION['account_return_form'] : [];
+        unset($_SESSION['account_return_form']);
         foreach (Customers::orders($customerId, 100) as $order) {
             // R73 (review round 31, low 16): and the shipped part of a cancelled order (was: not listed, no return possible).
             if ((($order['status'] ?? '') !== 'delivered' && !Fulfillment::isShippedPartOfCancelled($order)) || !Rma::withinReturnWindow($order)) continue;
             $items = Rma::returnableItems((int)$order['id']);
             if (!$items) continue;
+            $form = (int)($typed['order_id'] ?? 0) === (int)$order['id'] ? $typed : [];
+            $ibanRefused = str_starts_with((string)($form['error'] ?? ''), 'iban_');
             $returnable[] = [
                 'id' => (int)$order['id'], 'number' => (string)$order['order_number'],
                 'date' => I18n::dateTime((string)$order['created_at'], false),
@@ -339,7 +348,10 @@ final class AccountViewModel
                 'asks_iban' => ManualRefundPayout::paysOutMoney(Orders::byId((int)$order['id']) ?? ['payment_id' => '-']),
                 'items' => array_map(static fn(array $item): array => [
                     'id' => (int)$item['id'], 'name' => (string)$item['name'], 'maximum' => (int)$item['returnable_quantity'],
+                    'value' => min((int)($form['items'][(int)$item['id']] ?? 0), (int)$item['returnable_quantity']),
                 ], $items),
+                'reason' => (string)($form['reason'] ?? ''), 'refund_iban' => (string)($form['refund_iban'] ?? ''),
+                'iban_invalid' => $ibanRefused, 'iban_focus' => $ibanRefused,
             ];
         }
         $message = Security::str($_GET['msg'] ?? '');

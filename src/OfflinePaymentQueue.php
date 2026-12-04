@@ -29,7 +29,8 @@ class OfflinePaymentQueue {
             if (!self::awaitsTransfer($order, $snapshot)) continue;
             $owed = PaymentService::owedAfterCancel($order);
             if ((string)$order['status'] === 'cancelled' && $owed <= 0) continue;
-            $order['amount_due'] = $owed > 0 ? $owed : (int)$order['total'];
+            // R74 (review round 32, medium 4): what it owes on every order (PaymentService::debt()), not its total.
+            $order['amount_due'] = (string)$order['status'] === 'cancelled' ? $owed : PaymentService::debt($order);
             $created = strtotime((string)$order['created_at'] . ' UTC') ?: $now;
             $order['age_hours'] = max(0, intdiv($now - $created, 3600));
             $order['payment_label'] = (string)($snapshot['label'] ?? $snapshot['name'] ?? $order['payment_method'] ?? '');
@@ -56,12 +57,11 @@ class OfflinePaymentQueue {
         // money flagged for a manual refund with two critical incidents.
         if (PaymentService::chargedTotal($order) < (int)$order['total']) {
             if (!self::paysShippedPart($order)) return false;
-            $owed = PaymentService::owedAfterCancel($order);
-            PaymentService::recordAdminPayment($order, 'paid', $owed, 'Bank transfer received' . ($note !== '' ? ': ' . $note : ''), $actor);
+            // R74 (review round 32, medium 2): no amount: what it owes, read under the order lock.
+            PaymentService::recordAdminPayment($order, 'paid', 0, 'Bank transfer received' . ($note !== '' ? ': ' . $note : ''), $actor);
             return true;
         }
-        $recorded = PaymentService::transitionPayment($orderId, 'paid', 'admin.offline_payment_received', 0,
-            'offline_paid_' . $orderId, ['actor' => $actor, 'note' => $note]);
+        $recorded = PaymentService::recordDebtPaid($orderId, 'admin.offline_payment_received', 'offline_paid_' . $orderId, ['actor' => $actor, 'note' => $note]);
         PaymentService::settleCapture($orderId, 'Bank transfer received' . ($note !== '' ? ': ' . $note : ''));
         return $recorded;
     }
