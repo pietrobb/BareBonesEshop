@@ -39,7 +39,10 @@ final class ManualRefundPayout {
         // unpaid invoice, so cash on delivery or a bank transfer cancelled after a parcel shipped asked for an IBAN while
         // the credit note set the return against what the order still owes. A payment merely pending (cash on delivery on
         // its way, a transfer not booked yet) is still expected before the goods come back: its IBAN is asked (R68 M7b, L1).
-        return self::paidBackByHand($order) && !OrderWorkflow::isUnpaidInvoicePurchase($order) && PaymentService::owedAfterCancel($order) === 0;
+        // R74 (review round 32, medium 3): cash on delivery the delivered parcels collected (PaymentService::codCollected()) is
+        // money in: their goods returned are paid out. Was: set against a "debt" the customer had paid at the door.
+        return self::paidBackByHand($order) && !OrderWorkflow::isUnpaidInvoicePurchase($order)
+            && (PaymentService::owedAfterCancel($order) === 0 || PaymentService::codCollected($order) > 0);
     }
 
     /**
@@ -49,7 +52,8 @@ final class ManualRefundPayout {
      * RECEIVABLE_REFERENCE (PaymentService::debtCreditsSql()). Where paysOutMoney() is false this is true.
      */
     public static function creditLowersDebt(array $order): bool {
-        return self::paidBackByHand($order) && PaymentService::paymentAwaited($order);
+        // R74 (review round 32, medium 3): not once a parcel's cash on delivery was collected (paysOutMoney()).
+        return self::paidBackByHand($order) && PaymentService::paymentAwaited($order) && PaymentService::codCollected($order) === 0;
     }
 
     /** R69 (review round 28, low): days an e-mailed IBAN link stays valid; the admin may send a new one (resendIbanLink()). */

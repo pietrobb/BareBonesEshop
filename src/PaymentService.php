@@ -534,11 +534,13 @@ class PaymentService {
      * (chargedTotal()): the company paid the invoice's original total, the excess flagged for a manual refund
      * (flagManualRefundWithin()). Its return pays back an overpayment, not goods: no credit note, the payment stays paid,
      * and the shipped goods stay refundable. Was: refunded like goods, a second credit note (documents 20 € for 80 € kept,
-     * VAT and revenue too low) and 20 € left "refundable". 0 for every other order.
+     * VAT and revenue too low) and 20 € left "refundable". R74 (review round 32, medium 4): and on every order the money an
+     * admin recorded above what it owes (flagOverpaymentWithin(); was: such an order had none, whatever it received).
      */
     public static function excessReceived(array $order): int {
-        if (self::chargedTotal($order) >= (int)($order['total'] ?? 0)) return 0;
-        $stmt = Db::get()->prepare("SELECT COALESCE(SUM(amount), 0) FROM payment_transactions WHERE order_id = ? AND store_id = ? AND status = 'refund_manual_required'");
+        $partial = self::chargedTotal($order) < (int)($order['total'] ?? 0);
+        $stmt = Db::get()->prepare("SELECT COALESCE(SUM(amount), 0) FROM payment_transactions WHERE order_id = ? AND store_id = ? AND status = 'refund_manual_required'
+            AND (idempotency_key LIKE '" . self::OVERPAYMENT_FLAG . "%'" . ($partial ? " OR idempotency_key = 'order_refund_manual_" . (int)($order['id'] ?? 0) . "'" : '') . ')');
         $stmt->execute([(int)($order['id'] ?? 0), StoreContext::current()->id()]);
         return max(0, (int)$stmt->fetchColumn());
     }
@@ -1261,13 +1263,17 @@ class PaymentService {
         if ($newStatus !== 'paid' || $amount <= 0) return 0;
         if ((string)($order['status'] ?? '') === 'cancelled') return max(0, self::owedAfterCancel($order) - $amount);
         // R71 (review round 30, medium 11): returns credited on the unpaid invoice lowered what it owes (InvoiceService::credit()).
-        return max(0, (int)$order['total'] - self::offLedgerCredits($order) - $amount);
+        // R74 (review round 32, medium 4): what it owes is debt(), the definition every reader of the debt shares.
+        return max(0, self::debt($order) - $amount);
     }
 
-    /** R19: what an amount recorded as "paid" by hand exceeds the order total by (it passed without a word). */
+    /**
+     * R19: what an amount recorded as "paid" by hand exceeds what the order owes by. R74 (review round 32, medium 4): owes
+     * (debt()), not its total: 140 € recorded for an invoice a 60 € return was credited on passed without a word.
+     */
     public static function adminPaymentExcess(array $order, string $newStatus, int $amount): int {
-        if ($newStatus !== 'paid' || (string)($order['status'] ?? '') === 'cancelled') return 0;
-        return max(0, $amount - (int)$order['total']);
+        if ($newStatus !== 'paid' || (string)($order['status'] ?? '') === 'cancelled' || $amount <= 0) return 0;
+        return max(0, $amount - self::debt($order));
     }
 
     /**
@@ -1277,13 +1283,36 @@ class PaymentService {
      */
     public static function owedAfterCancel(array $order): int {
         if ((string)($order['status'] ?? '') !== 'cancelled' || (string)($order['payment_status'] ?? '') !== 'cancelled') return 0;
-        $charged = self::chargedTotal($order);
-        // R73 (review round 31, medium 3): less the returns credited on it (InvoiceService::credit() sets them against what
-        // it owes). Was: still owed in full after the goods came back and the invoice was fully credited.
-        if ($charged >= (int)$order['total']) return 0;
+        if (self::chargedTotal($order) >= (int)$order['total']) return 0;
+        return self::debt($order);
+    }
+
+    /**
+     * R74 (review round 32, medium 2–4): the one definition of what paying the order takes: what it charges
+     * (chargedTotal()) less the returns credited against it (debtCreditsSql(); R73 medium 3). The callers gate it by the
+     * payment status (owedAfterCancel(), adminPaymentShortfall(), OfflinePaymentQueue); those recording money read it under
+     * the order lock (recordAdminPayment(), recordDebtPaid()). Was: the order total on an order not cancelled (Awaiting
+     * payments listed 140 € for an invoice a 60 € return was credited on). Cash on delivery a delivered parcel collected
+     * stays in it until booked (ShippingService::collectCodAfterCancel()): the remittance an admin records meanwhile pays it.
+     */
+    public static function debt(array $order): int {
         $stmt = Db::get()->prepare('SELECT ' . self::debtCreditsSql('o') . ' FROM orders o WHERE o.id = :order AND o.store_id = :store');
         $stmt->execute([':order' => (int)$order['id'], ':store' => StoreContext::current()->id()]);
-        return max(0, $charged - (int)$stmt->fetchColumn());
+        return max(0, self::chargedTotal($order) - (int)$stmt->fetchColumn());
+    }
+
+    /**
+     * R74 (review round 32, medium 3): cash on delivery the delivered parcels of an order whose payment is not booked yet
+     * (pending, or closed unpaid when the rest was cancelled) collected at the door: the sum of their cod_amount. That
+     * money came in: a return of those goods is paid out, not set against the debt (ManualRefundPayout).
+     */
+    public static function codCollected(array $order): int {
+        if (!in_array((string)($order['payment_status'] ?? 'pending'), ['pending', 'authorized', '', 'cancelled'], true)
+            || !OrderWorkflow::isCashOnDelivery($order) || !Db::hasColumn('shipments', 'cod_amount')) return 0;
+        $stmt = Db::get()->prepare("SELECT COALESCE(SUM(cod_amount), 0) FROM shipments
+            WHERE order_id = ? AND store_id = ? AND status = 'shipped' AND tracking_status = 'delivered'");
+        $stmt->execute([(int)$order['id'], StoreContext::current()->id()]);
+        return max(0, (int)$stmt->fetchColumn());
     }
 
     /**
@@ -1323,15 +1352,6 @@ class PaymentService {
         $orderId = (int)$order['id'];
         $key = 'admin_payment_' . $orderId . '_' . $newStatus . '_' . time();
         $from = (string)($order['payment_status'] ?? '');
-        $owed = $newStatus === 'paid' ? self::owedAfterCancel($order) : 0;
-        if ($owed > 0) {
-            // The shipped part is paid; only money above it is flagged for a manual refund.
-            $paid = $amount > 0 ? $amount : $owed;
-            self::transitionPayment($orderId, 'paid', 'admin.paid', $paid, $key, ['actor' => $actor, 'note' => $note, 'owed' => $owed]);
-            if ($paid <= $owed) return false;
-            self::settleAdminPaymentOnCancelled($orderId, $paid - $owed, 'Admin payment above the shipped part: ' . $note);
-            return true;
-        }
         // R39 (medium 4): a refund the provider accepted (or whose answer was lost) is money out, not a request to drop:
         // "paid" released it, the ledger held 0 and its confirmation was gone. It is confirmed or marked not executed.
         if ($newStatus === 'paid' && $from === 'refund_pending' && self::refundAtProvider($order)) {
@@ -1346,20 +1366,66 @@ class PaymentService {
             if ($released) self::closeReleasedOrder($orderId, 'Admin payment: the money was refunded already');
             return false;
         }
-        self::transitionPayment($orderId, $newStatus, 'admin.' . $newStatus, $amount, $key, [
-            'actor' => $actor,
-            'note' => $note,
-        ]);
-        if ($newStatus !== 'paid') return false;
-        if ((string)$order['status'] === 'cancelled') {
-            // No gateway session captured it, so the recorded amount (the order total when none was entered) is
-            // flagged for a manual refund with an incident.
-            self::settleAdminPaymentOnCancelled($orderId, $amount > 0 ? $amount : (int)$order['total'], 'Admin payment: ' . $note);
+        if ($newStatus !== 'paid') {
+            self::transitionPayment($orderId, $newStatus, 'admin.' . $newStatus, $amount, $key, ['actor' => $actor, 'note' => $note]);
+            return false;
+        }
+        // R74 (review round 32, medium 2): what the order owes and the money above it are decided under the order lock, and
+        // only by the call whose transition recorded the money. Was: owed read before the lock and the transition's result
+        // ignored, so two admins recording the same payment flagged 6000 for a refund the shop never received.
+        $flagged = 0;
+        $cancelled = false;
+        $recorded = self::withLockedOrder($orderId, static function (array $current) use ($amount, $key, $actor, $note, &$flagged, &$cancelled): bool {
+            if (self::adminPaymentShortfall($current, 'paid', $amount) > 0) {
+                throw new \InvalidArgumentException('A payment below the order total does not pay the order');
+            }
+            $cancelled = (string)($current['status'] ?? '') === 'cancelled';
+            $owed = $cancelled ? self::owedAfterCancel($current) : self::debt($current);
+            // No amount entered: what it owes (the order total for money on an order cancelled whole).
+            $paid = $amount > 0 ? $amount : ($cancelled && $owed === 0 ? (int)$current['total'] : $owed);
+            if (!self::applyTransition($current, 'paid', 'admin.paid', $paid, $key, ['actor' => $actor, 'note' => $note, 'owed' => $owed])) return false;
+            $flagged = max(0, $paid - $owed);
+            if ($flagged > 0 && $cancelled) {
+                // No gateway session captured it: flagged for a manual refund (above the shipped part it pays, if any).
+                self::flagManualRefundWithin($current, $flagged, 'payment.captured_after_cancel: Admin payment' . ($owed > 0 ? ' above the shipped part' : '') . ': ' . $note);
+            } elseif ($flagged > 0) {
+                self::flagOverpaymentWithin($current, $flagged, $key, $note);
+            }
+            return true;
+        });
+        if ($recorded && $cancelled && $flagged > 0) {
+            IncidentMonitor::report('payment.captured_after_cancel', 'payment', 'critical', ['order_id' => $orderId]);
             return true;
         }
-        self::settleCapture($orderId, 'Admin payment' . ($note !== '' ? ': ' . $note : ''));
+        if (!$cancelled) self::settleCapture($orderId, 'Admin payment' . ($note !== '' ? ': ' . $note : ''));
         return false;
     }
+
+    /**
+     * R74 (review round 32, medium 4): money an admin recorded above what an order not cancelled owes (debt()): flagged
+     * for a manual refund as an overpayment (excessReceived()), so it is paid back without a credit note. Was: not
+     * refundable at all, and paying back the 60 € of an invoice a return was credited on issued a second credit note.
+     */
+    private static function flagOverpaymentWithin(array $order, int $amount, string $paymentKey, string $note): void {
+        $orderId = (int)$order['id'];
+        $snapshot = json_decode((string)($order['payment_method_snapshot'] ?? '{}'), true) ?: [];
+        self::logTransaction(orderId: $orderId, provider: (string)($snapshot['provider'] ?? $order['payment_method'] ?? ''), providerRef: '',
+            status: 'refund_manual_required', amount: $amount, currency: strtolower((string)($order['currency'] ?? 'eur')),
+            idempotencyKey: self::OVERPAYMENT_FLAG . $paymentKey, rawResponse: ['event_type' => 'refund.manual_required', 'reason' => 'overpayment: ' . $note],
+            failClosed: true);
+        AuditLog::log('order_refund', $orderId, 'paid', 'refund_manual_required', 'Overpayment of ' . AuditLogLabels::amount($amount, (string)($order['currency'] ?? 'eur')) . ' to pay back');
+    }
+
+    /**
+     * R74 (review round 32, medium 4): an offline payment received for what the order owes (debt(), read under the order
+     * lock). Was: the order total recorded, 140 € for an invoice a 60 € return was credited on.
+     */
+    public static function recordDebtPaid(int $orderId, string $eventType, string $key, array $payload): bool {
+        return self::withLockedOrder($orderId, static fn(array $order): bool => self::applyTransition($order, 'paid', $eventType, self::debt($order), $key, $payload));
+    }
+
+    /** Idempotency key prefix of the ledger row flagging an overpayment (flagOverpaymentWithin()). */
+    public const OVERPAYMENT_FLAG = 'order_overpayment_';
 
     /**
      * Money an admin recorded by hand on a cancelled order. No provider session captured it, so no

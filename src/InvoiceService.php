@@ -1845,8 +1845,12 @@ final class InvoiceService
     {
         $order = Orders::byId($orderId);
         if (!$order || !in_array((string)$order['status'], ['cancelled', 'returned'], true)) return null;
-        // Money that came in goes back through the refund ledger, whose bookings get their own credit notes.
-        if (in_array((string)($order['payment_status'] ?? ''), ['paid', 'partially_refunded', 'refunded', 'refund_pending', 'disputed'], true)) return null;
+        // Money that came in goes back through the refund ledger, whose bookings get their own credit notes. R74 (review round
+        // 32, medium 3): not the rest of a part-shipped order cancelled before payment (PaymentService::UNCHARGED), whose
+        // shipped part was paid before this job ran (cash on delivery collected at the door before the cancellation). Was:
+        // the invoice stayed at the whole order, the rest never charged.
+        $uncharged = (string)$order['status'] === 'cancelled' && PaymentService::chargedTotal($order) < (int)$order['total'];
+        if (!$uncharged && in_array((string)($order['payment_status'] ?? ''), ['paid', 'partially_refunded', 'refunded', 'refund_pending', 'disputed'], true)) return null;
         $unshipped = (string)$order['status'] === 'cancelled' ? self::unshippedParts($order) : null;
         // R73 (review round 31, low 17): the goods' slices rounded as the cancellation rounded them (whole forints, korunas).
         // Was: a credit note of -6 457,56 Ft next to a debt of 8 498,44 Ft.

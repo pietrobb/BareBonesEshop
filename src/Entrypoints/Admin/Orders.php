@@ -807,7 +807,7 @@ function handleOrderPaymentTransition(): void {
             $message = I18n::format('admin.order.msg.payment_changed', ['status' => OrderStatusLabels::payment($newStatus)]);
             $over = PaymentService::adminPaymentExcess($order, $newStatus, $amount);
             if ($over > 0) $message .= ' ' . I18n::format('admin.order.msg.paid_over', ['amount' => I18n::price($amount, (string)$order['currency']),
-                'total' => I18n::price((int)$order['total'], (string)$order['currency']), 'over' => I18n::price($over, (string)$order['currency'])]);
+                'total' => I18n::price($amount - $over, (string)$order['currency']), 'over' => I18n::price($over, (string)$order['currency'])]);
             setFlash('ok', $message);
         }
     } catch (\Throwable $e) {

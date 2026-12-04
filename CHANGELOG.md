@@ -714,6 +714,16 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   Admin → Admin users sets the password of an account without a second factor only with the actor's code. During the
   window a failed `php cli/restore.php` leaves, Admin → Backups asks the code for a restore too; only the sign-in kept by
   an admin restore is exempt.
+- **What an order owes is one amount: its total less the rest cancelled before payment and the returns credited on
+  its unpaid invoice (review round 32).** Awaiting payments lists that amount and "Transfer received" records it (was:
+  the order total on an order not cancelled, e.g. 140 € for an invoice a 60 € return was credited on); money recorded by
+  hand above it is flagged for a manual refund as an overpayment and paid back without a credit note (was: not
+  refundable, and paying it back issued a second credit note). Two admins recording the same payment at once record it
+  once; was: the second flagged money the shop never received. Cash on delivery: a parcel delivered before the rest of
+  the order is cancelled is booked as paid by the cancellation (was: never, the return of its goods set against a
+  "debt" paid at the door), the last parcel delivered books what the parcels collected (was: net of the returns
+  credited), a return of goods whose parcel's cash was collected asks an IBAN and is paid out, and the rest of the order
+  is credited although the shipped part was paid first.
 - **A cart with a product this store does not sell can no longer reach the checkout (review round 31).** The cart names
   the product to remove or save for later; the checkout page and the order refuse it by name (`error_code`
   `checkout.error.not_sold_here`, was `checkout.error.mixed_currency`). The storefront API `payment_methods` also
