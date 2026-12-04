@@ -163,6 +163,11 @@ try {
         (bool)preg_match('/value="' . $r71wLines['R71W-A'] . '"\s+checked/', $r71wHtml), (bool)preg_match('/value="' . $r71wLines['R71W-B'] . '"\s+checked/', $r71wHtml),
         str_contains($r71wHtml, 'name="qty[' . $r71wLines['R71W-A'] . ']" value="1"'), count(Withdrawal::forOrder($r71wId))],
         'R71 low 4: after an IBAN error the form keeps the lines and the units chosen, nothing is withdrawn yet');
+    preg_match('~<input id="withdrawal-iban"[^>]*>~', $r71wHtml, $r73wIban);
+    $r73wIban = $r73wIban[0] ?? '';
+    assert_equals([true, true, true, true], [str_contains($r73wIban, 'aria-invalid="true"'), str_contains($r73wIban, 'autofocus'),
+        str_contains($r73wIban, 'aria-describedby="withdrawal-error withdrawal-iban-hint"'), str_contains($r71wHtml, '<p class="form-error" id="withdrawal-error" role="alert">')],
+        'R73 low 23: the refused IBAN field is aria-invalid, described by the error and focused, as checkout fields are (was: no mark, focus at the top) ' . $r73wIban);
 } catch (Throwable $e) {
     $_POST = [];
     $_SERVER['REQUEST_METHOD'] = 'GET';

@@ -7,10 +7,14 @@ final class AccountViewModel
     /** Rma::create() error codes the returns page names after its generic error (?msg=). */
     private const RETURN_ERROR_CODES = ['invalid_order', 'order_not_returnable', 'not_owner', 'reason_required', 'no_items'];
 
-    /** The account erasure is confirmed by the word of the customer's language, in any letter case. */
+    /**
+     * The account erasure is confirmed by the word of the customer's language, in any letter case. R73 (review round 31,
+     * low 22): with or without its diacritics ("VYMAZAT" for "VYMAZAŤ" — was refused, a keyboard without them could not erase).
+     */
     public static function eraseConfirmed(string $typed): bool
     {
-        return mb_strtoupper(trim($typed)) === mb_strtoupper(I18n::t('account.gdpr_erase_word'));
+        $word = Str::slug(I18n::t('account.gdpr_erase_word'));
+        return $word !== '' && Str::slug($typed) === $word;
     }
 
     public static function build(

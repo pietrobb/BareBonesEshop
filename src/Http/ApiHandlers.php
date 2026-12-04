@@ -620,6 +620,10 @@ function apiPaymentMethods(): array {
         'amount' => $amount,
         'shipping_method' => $shippingMethod,
         'methods' => $methods,
+        // R73 (review round 31, low 21): why purchase on invoice is missing, as the server-rendered checkout says it (was: the
+        // method vanished without a word after a delivery change in JS).
+        'invoice_over_limit' => CheckoutService::invoiceOverLimitNotice($methods, $customerId > 0 ? $customerId : null, $country, $currency, $shippingMethod, $amount,
+            static fn(int $cents): string => I18n::price($cents, $currency)),
         // No method: what the buyer can do about it (another delivery, or the store's e-mail).
         'unavailable' => $methods !== [] ? '' : CheckoutService::paymentUnavailableMessage($cart['items'], $shipping !== null ? max(0, $amount - $shipping) : $amount,
             $country, $currency, $digitalOnly ? '' : $shippingMethod, $customerId > 0 ? $customerId : null),
@@ -775,10 +779,12 @@ function checkoutExecute(array $input, ?array $runtimeConfig = null): array {
     $cart = Cart::enriched($vatContext);
     if (empty($cart['items'])) return checkoutRefusal('cart_empty');
     $availableItems = array_values(array_filter($cart['items'], static fn(array $item): bool => $item['available'] ?? true));
+    // A line not priced in the store's currency is refused, never silently left out of the order. R73 (review round 31,
+    // medium 8): named, as the cart names it (was: "different currencies" for a product this store does not sell at all).
+    $notSoldHere = CheckoutService::notSoldHereMessage($cart['items']);
+    if ($notSoldHere !== '') return ['error' => $notSoldHere] + checkoutRefusal('checkout.error.not_sold_here', 422);
     // One order is charged in one currency; a mixed cart is refused, never summed into the first line's currency.
-    // A line not priced in the store's currency counts too: refused, never silently left out of the order.
-    $pricedItems = array_filter($cart['items'], static fn(array $item): bool => ($item['available'] ?? true) || ($item['unavailable_reason'] ?? null) === Cart::UNAVAILABLE_CURRENCY);
-    if (count(array_unique(array_map(static fn(array $item): string => strtolower((string)($item['currency'] ?? 'eur')), $pricedItems))) > 1) {
+    if (count(array_unique(array_map(static fn(array $item): string => strtolower((string)($item['currency'] ?? 'eur')), $availableItems))) > 1) {
         return checkoutRefusal('checkout.error.mixed_currency', 422);
     }
     if (empty($availableItems)) return checkoutRefusal('checkout.error.no_available_items');

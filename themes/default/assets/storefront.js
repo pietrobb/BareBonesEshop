@@ -311,7 +311,11 @@
     const shippingPrice = optionCents(checkedShipping);
     if (!selectedShipping) {
       box.innerHTML = `<div class="payment-empty">${escapeHtml(text.selectShipping)}</div>`;
-      updateCheckoutTotal(shippingPrice, 0, subtotal);
+      showInvoiceLimit(box, '');
+      // R73 (review round 31, low 18): goods to send and no delivery method is "—", as the server renders it (was: "Free shipping").
+      // A download-only order (no address required) has no delivery and stays "free".
+      const street = document.getElementById('checkout-street');
+      updateCheckoutTotal(street && street.required ? null : shippingPrice, 0, subtotal);
       return;
     }
     const previous = box.querySelector('input[name="payment"]:checked');
@@ -334,6 +338,7 @@
     if (request !== paymentRequest) return;
     // Pickup can change the goods VAT too; only a buyer change should trigger a server re-price.
     if (userChange === true && repriceCheckout(result.vat_scenario, undefined, result.vat_id_notice)) return;
+    showInvoiceLimit(box, result.invoice_over_limit || '');
     const methods = Array.isArray(result.methods) ? result.methods : [];
     if (!methods.length) {
       box.innerHTML = `<div class="payment-empty">${escapeHtml(result.unavailable || text.paymentUnavailable)}</div>`;
@@ -356,6 +361,21 @@
       box.appendChild(label);
     });
     updateCheckoutTotal(methodShipping(methods[selectedIndex]), parseInt(methods[selectedIndex].fee || 0, 10), subtotal);
+  }
+
+  // R73 (review round 31, low 21): why purchase on invoice is not offered (the company's credit limit), kept in step with
+  // the payment methods as the server-rendered page shows it; '' hides it.
+  function showInvoiceLimit(box, notice) {
+    let note = document.querySelector('.checkout-invoice-limit');
+    if (!note && notice) {
+      note = document.createElement('p');
+      note.className = 'checkout-invoice-limit';
+      note.setAttribute('role', 'status');
+      box.insertAdjacentElement('afterend', note);
+    }
+    if (!note) return;
+    note.textContent = notice;
+    note.hidden = !notice;
   }
 
   // Buyer VAT ID the order would use: the checkout takes it only together with a company name.
@@ -482,9 +502,11 @@
     await refreshCheckoutPayments(methods[selectedIndex].method_code || methods[selectedIndex].key || '');
   }
 
-  function updateCheckoutTotal(shipping, paymentFee, subtotal) {
+  function updateCheckoutTotal(deliveryPrice, paymentFee, subtotal) {
     // R49 (review round 19, low): free shipping reads "Free shipping" as the server renders it (was: "0,00 €").
-    document.getElementById('summary-shipping').textContent = shipping === 0 ? (text.freeShipping || text.free) : formatCents(shipping);
+    // R73 (low 18): null — no delivery method — reads "—".
+    const shipping = deliveryPrice === null ? 0 : deliveryPrice;
+    document.getElementById('summary-shipping').textContent = deliveryPrice === null ? '—' : (shipping === 0 ? (text.freeShipping || text.free) : formatCents(shipping));
     const payment = document.getElementById('summary-payment');
     if (payment) payment.textContent = paymentFee === 0 ? text.free : formatCents(paymentFee);
     const discountElement = document.getElementById('checkout-discount');

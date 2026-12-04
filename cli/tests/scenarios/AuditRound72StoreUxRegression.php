@@ -48,12 +48,13 @@ try {
     }
     assert_equals('explained', $r72uOutcome, 'R72 medium 8: the checkout of such a cart says no product can be ordered (was: a 500 from the VAT preview of no lines)');
 
-    // With a koruna line too: the euro line is labelled, the koruna one priced, and the checkout is offered.
+    // With a koruna line too: the euro line is labelled, the koruna one priced. R73 (review round 31, medium 8): no checkout
+    // until the euro line is removed or saved for later (the order refuses it), and the cart says so.
     $_SESSION['cart']['p_97921'] = ['product_id' => 97921, 'variant_id' => null, 'qty' => 1];
     $r72uHtml = renderCart();
-    assert_equals([true, true, true],
+    assert_equals([true, true, false],
         [str_contains($r72uHtml, I18n::t('cart.unavailable_currency')), str_contains($r72uHtml, I18n::price(49900, 'czk')), str_contains($r72uHtml, 'class="btn-checkout"')],
-        'R72 medium 8: next to a koruna line the euro line is labelled and the cart still goes to checkout');
+        'R72 medium 8: next to a koruna line the euro line is labelled (R73 medium 8: and the cart offers no checkout the order would refuse)');
 
     // R72 medium 9: a store added in the admin is not public until published; without a delivery method its cart says so.
     $r72uStoresFile = test_fixture_path('r72-store-ux-stores') . '.json';
