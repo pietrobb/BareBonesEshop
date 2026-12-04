@@ -12,7 +12,6 @@ try {
     $r34tLocale = I18n::locale();
     $r34tCall = static function (string $class, string $method, mixed ...$args): mixed {
         $reflection = new ReflectionMethod($class, $method);
-        $reflection->setAccessible(true);
         return $reflection->invoke(null, ...$args);
     };
 

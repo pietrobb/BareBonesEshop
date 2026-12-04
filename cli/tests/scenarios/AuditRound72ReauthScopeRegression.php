@@ -19,7 +19,6 @@ $r72aPost = $_POST;
 $r72aGet = $_GET;
 $r72aLocale = I18n::locale();
 $r72aStoresProp = new ReflectionProperty(Bootstrap::class, 'stores');
-$r72aStoresProp->setAccessible(true);
 $r72aStoresBefore = $r72aStoresProp->getValue();
 $r72aFail = static fn(string $case, Throwable $e) => assert_true(false, 'R72 reauth/scope ' . $case . ' (' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine() . ')');
 $r72aStore = static fn(string $country, array $extra = []): array => $extra + ['name' => 'R72 ' . $country, 'default_locale' => 'en', 'languages' => ['en'],

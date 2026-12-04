@@ -209,7 +209,6 @@ exit(0);');
         // 7. The claim file without flock is made in the app root's group (R26: root:root).
         $r27Grouped = $r27App('grouped', 0, 65534, 0755);
         $r27NoFlock = new ReflectionMethod(MaintenanceMode::class, 'claimWithoutFlock');
-        $r27NoFlock->setAccessible(true);
         $r27GroupedLock = $r27Grouped . '/' . MaintenanceMode::LOCK_FILE;
         $r27Claimed = $r27NoFlock->invoke(null, $r27GroupedLock);
         clearstatcache();

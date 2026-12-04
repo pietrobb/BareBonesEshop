@@ -45,7 +45,6 @@ if (DIRECTORY_SEPARATOR === '\\') {
         BackupService::init($r63pPdo, ['enabled' => true, 'storage' => 'local', 'storage_dir' => $r63pRoot . '/backups',
             'log_file' => $r63pRoot . '/backup.log'], $r63pRoot);
         $r63pSweep = new ReflectionMethod(BackupService::class, 'sweepRestoreTemps');
-        $r63pSweep->setAccessible(true);
         $r63pSweep->invoke(null, $r63pOwnDb, null);
         clearstatcache();
         assert_equals([false, true, true], [file_exists($r63pOwnTemp), file_exists($r63pOtherTemp), file_exists($r63pOtherRollback)],

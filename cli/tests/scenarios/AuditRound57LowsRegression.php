@@ -14,7 +14,6 @@ echo "\n--- Audit round 57: invisible names, private domains, doctor cron, plura
 $pdo ??= test_commerce_fixture();
 $r57lCall = static function (string $class, string $method, array $args) {
     $m = new ReflectionMethod($class, $method);
-    $m->setAccessible(true);
     return $m->invokeArgs(null, $args);
 };
 $r57lRepo = dirname(TEST_CLI_DIR);

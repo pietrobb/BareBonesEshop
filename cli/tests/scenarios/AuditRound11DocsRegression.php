@@ -24,7 +24,6 @@ $r11dMailer = new class implements MailAdapter {
 };
 MailService::useAdapter($r11dMailer);
 $r11dJobsProp = new ReflectionProperty(JobQueue::class, 'jobsDir');
-$r11dJobsProp->setAccessible(true);
 $r11dPrevJobs = $r11dJobsProp->getValue();
 $r11dJobsDir = test_fixture_path('r11d-jobs');
 JobQueue::setDir($r11dJobsDir);
@@ -146,7 +145,6 @@ try {
 
     // Changing the order status to refunded without money moving announces no refund.
     $r11dHandle = new ReflectionMethod(OrderWorkflow::class, 'handleRefund');
-    $r11dHandle->setAccessible(true);
     assert_equals([], array_values(array_filter($r11dHandle->invoke(null, Orders::byId(98986)), static fn(array $j): bool => $j[0] === 'email_send')),
         'R11 refund mail: the order status "refunded" itself queues no second refund mail');
 } catch (Throwable $e) {

@@ -1285,7 +1285,9 @@ final class StagingClone
     private static function openOwnSqlite(string $file, string $private, string $liveSqlite): PDO
     {
         $options = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION];
-        if (defined('PDO::SQLITE_ATTR_OPEN_FLAGS')) $options[PDO::SQLITE_ATTR_OPEN_FLAGS] = PDO::SQLITE_OPEN_READWRITE;
+        // R73 (review round 31, medium 9): Pdo\Sqlite's constants where PHP has them (PDO::SQLITE_* are deprecated in 8.5).
+        $sqlite = class_exists('Pdo\Sqlite') ? 'Pdo\Sqlite::' : 'PDO::SQLITE_';
+        if (defined($sqlite . 'ATTR_OPEN_FLAGS')) $options[constant($sqlite . 'ATTR_OPEN_FLAGS')] = constant($sqlite . 'OPEN_READWRITE');
         $db = new PDO('sqlite:' . $file, null, null, $options);
         $opened = '';
         foreach ($db->query('PRAGMA database_list')->fetchAll(PDO::FETCH_ASSOC) as $row) {

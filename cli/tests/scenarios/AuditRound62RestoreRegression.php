@@ -39,7 +39,6 @@ $r62rPdo = new PDO('sqlite:' . $r62rDbPath, null, null, [PDO::ATTR_ERRMODE => PD
 $r62rPdo->exec('CREATE TABLE x (id INTEGER PRIMARY KEY)');
 $r62rRecovery = $r62rRoot . '/recovery';
 $r62rSaltOf = new ReflectionMethod(GdprService::class, 'saltOf');
-$r62rSaltOf->setAccessible(true);
 $r62rDoctor = static function (array $config): array {
     $checks = [];
     foreach ((array)(Setup::doctor($config + ['db_driver' => 'sqlite'], dirname(TEST_CLI_DIR))['checks'] ?? []) as $check) $checks[(string)$check['name']] = $check;

@@ -17,7 +17,6 @@ $pdo ??= test_commerce_fixture();
 $r58tRepo = dirname(TEST_CLI_DIR);
 $r58tCall = static function (string $class, string $method, array $args) {
     $m = new ReflectionMethod($class, $method);
-    $m->setAccessible(true);
     return $m->invokeArgs(null, $args);
 };
 $r58tFail = static function (string $what, Throwable $e): void {

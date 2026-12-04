@@ -26,7 +26,6 @@ assert_true(str_contains(file_get_contents(dirname(__DIR__, 3) . '/src/Entrypoin
     'R18 paid: the order detail checks the amount and explains the shortfall before recording the payment');
 
 $r18pfCacheDir = new ReflectionProperty(Cache::class, 'cacheDir');
-if (PHP_VERSION_ID < 80100) $r18pfCacheDir->setAccessible(true);
 $r18pfPreviousCacheDir = $r18pfCacheDir->getValue();
 $r18pfRoot = test_fixture_path('r18-paid-feeds');
 mkdir($r18pfRoot . '/cache', 0700, true);
@@ -76,7 +75,6 @@ try {
     // A price/stock feed with the same price does not rewrite the product; another price does.
     $pdo->exec("UPDATE products SET updated_at = '2020-01-01 00:00:00' WHERE id = 9981");
     $r18pfPriceOnly = new ReflectionMethod(FeedImport::class, 'updatePriceOnly');
-    if (PHP_VERSION_ID < 80100) $r18pfPriceOnly->setAccessible(true);
     $pdo->beginTransaction(); // as in a feed run (the product.updated event is recorded in it)
     $r18pfPriceOnly->invoke(null, ['sku' => 'R18PF-STOCK', 'price' => '15.00'], $pdo);
     $r18pfSamePrice = $r18pfUpdated()[0];

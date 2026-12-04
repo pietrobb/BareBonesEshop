@@ -106,7 +106,7 @@ try {
         'R72 low 15: the import reports the product whose image file the shop does not have; a URL is not checked (was: imported broken without a word)');
     assert_true(str_contains((string)file_get_contents($r72aRoot . '/src/Entrypoints/Admin/Operations.php'), "I18n::t('admin.import.missing_images')"),
         'R72 low 15: the admin import flash names those products');
-    $r72aSample = array_map('str_getcsv', file($r72aRoot . '/import/test-products.csv', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES));
+    $r72aSample = array_map(static fn(string $line): array => str_getcsv($line, ',', '"', '\\'), file($r72aRoot . '/import/test-products.csv', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES));
     $r72aHead = array_shift($r72aSample);
     $r72aImages = $r72aCats = [];
     foreach ($r72aSample as $r72aRow) {

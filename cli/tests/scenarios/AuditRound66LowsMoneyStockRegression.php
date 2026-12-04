@@ -23,7 +23,6 @@ try {
             'gross' => 1000, 'net' => 813, 'vat' => 187, 'rate_basis_points' => 2300];
     }
     $r66lCap = new ReflectionMethod(InvoiceService::class, 'capToUncredited');
-    $r66lCap->setAccessible(true);
     [$r66lCapped] = $r66lCap->invoke(null, $r66lLines, [$r66lKey => ['gross' => 2999, 'net' => 2438]],
         ['vat_breakdown' => json_encode([$r66lKey => ['net' => 2439, 'vat' => 561]])]);
     $r66lGross = array_map(static fn(array $line): int => (int)$line['gross'], array_values($r66lCapped));

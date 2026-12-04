@@ -58,7 +58,6 @@ try {
 
 // A cached API listing or product is not served past the end (or before the start) of a sale.
 $r11oCacheProp = new ReflectionProperty(Cache::class, 'cacheDir');
-$r11oCacheProp->setAccessible(true);
 $r11oCacheBefore = $r11oCacheProp->getValue();
 $r11oCacheDir = sys_get_temp_dir() . '/bbe-r11o-cache-' . getmypid() . '-' . bin2hex(random_bytes(3));
 $r11oPromo = 'r11o-ended-' . bin2hex(random_bytes(3));

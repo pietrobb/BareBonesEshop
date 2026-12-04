@@ -19,7 +19,6 @@ assert_true(!str_contains((string)($r16lFields['price']['label'] ?? 'centy'), 'c
 
 // 2. A hero without an image was an empty grey 16:5 block with its heading at the bottom. It is now a text hero.
 $r16lSection = new ReflectionMethod(Template::class, 'renderSection');
-$r16lSection->setAccessible(true);
 $r16lHero = static fn(array $content): string => (string)$r16lSection->invoke(null, ['type' => 'hero', 'id' => 'r16l-hero', 'settings' => ['variant' => 'default'],
     'content' => $content, 'data' => []], ['t' => I18n::all()]);
 $r16lText = $r16lHero(['heading' => 'R16 hero']);
@@ -34,7 +33,6 @@ assert_true(str_contains((string)file_get_contents(dirname(TEST_CLI_DIR) . '/the
 assert_true(in_array('Slovensko', DeliveryNote::recipientLines(['address' => ['country' => 'sk'], 'order' => ['customer_name' => 'Jana R16']]), true),
     'R16 low: the delivery note names the country (Slovensko), not SK');
 $r16lMethod = new ReflectionMethod(DeliveryNote::class, 'shippingMethod');
-$r16lMethod->setAccessible(true);
 assert_equals(['R16 box delivery', 'R16 courier', ''], [
     $r16lMethod->invoke(null, ['order' => ['shipping_method' => 'r16_courier'], 'rate' => ['label' => 'R16 box delivery']]),
     $r16lMethod->invoke(null, ['order' => ['shipping_method' => 'r16_courier'], 'rate' => []]),

@@ -12,7 +12,6 @@ if (!function_exists('pageShipping')) {
 $r65sSession = $_SESSION ?? [];
 $r65sLocale = I18n::locale();
 $r65sStoresProp = new ReflectionProperty(Bootstrap::class, 'stores');
-$r65sStoresProp->setAccessible(true);
 $r65sStoresBefore = $r65sStoresProp->getValue();
 $r65sStore = static fn(string $country): array => ['name' => 'R65 ' . $country, 'default_locale' => 'en', 'languages' => ['en'], 'currency' => 'eur',
     'url_prefix' => strtolower($country), 'domains' => [], 'permissions' => ['*'], 'legal' => ['country' => $country]];

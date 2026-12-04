@@ -14,7 +14,6 @@ echo "\n--- Audit round 56: invisible names, worker cron, seeder, installer outs
 $pdo ??= test_commerce_fixture();
 $r56lCall = static function (string $class, string $method, array $args) {
     $m = new ReflectionMethod($class, $method);
-    $m->setAccessible(true);
     return $m->invokeArgs(null, $args);
 };
 $r56lRepo = dirname(TEST_CLI_DIR);

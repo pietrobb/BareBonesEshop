@@ -16,7 +16,6 @@ $r17qRemove = static function (string $path) use (&$r17qRemove): void {
 
 // 1. Which fatal errors mean broken extension code.
 $r17qBroken = new ReflectionMethod(Extensions::class, 'brokenCode');
-$r17qBroken->setAccessible(true);
 $r17qCases = [
     'out of memory' => [E_ERROR, 'Out of memory (allocated 2097152 bytes) (tried to allocate 70368744177696 bytes)', false],
     'memory limit' => [E_ERROR, 'Allowed memory size of 134217728 bytes exhausted (tried to allocate 20480 bytes)', false],
@@ -88,7 +87,6 @@ PHP);
     // 3. Without private_runtime_dir nothing is read from (or written to) the shared temp directory: a quarantine
     // planted under the old predictable name does not switch the extension off.
     $r17qFingerprint = new ReflectionMethod(Extensions::class, 'fingerprint');
-    $r17qFingerprint->setAccessible(true);
     $r17qExtensions = $r17qBase . '/extensions';
     $r17qOldPath = rtrim(sys_get_temp_dir(), '/\\') . '/bbeshop-' . substr(hash('sha256', str_replace('\\', '/', (string)realpath($r17qExtensions))), 0, 16) . '-extension-quarantine.json';
     file_put_contents($r17qOldPath, json_encode(['r17-pay' => ['error' => 'planted', 'at' => time(), 'fingerprint' => $r17qFingerprint->invoke(null, $r17qExtensions . '/r17-pay')]]));

@@ -71,6 +71,9 @@ jobs:
           extensions: pdo, pdo_sqlite, mbstring, json, dom, libxml, sodium, gd, redis
           coverage: none
           tools: none
+          # R73 (review round 31, medium 9): on the newest PHP every deprecation fails the suite (fail_on_php_error()
+          # honours error_reporting; the default production ini hid E_DEPRECATED, so the job was green over them).
+          ini-values: ${{ matrix.php == '8.5' && 'error_reporting=E_ALL' || '' }}
 
       # Tracked files only: each file is linted once, and the vendor/bbf submodule (its own repository) is skipped.
       - name: PHP syntax check (php -l) on all sources

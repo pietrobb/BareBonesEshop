@@ -11,7 +11,6 @@
 $pdo ??= test_commerce_fixture();
 $r55sCall = static function (string $class, string $method, array $args) {
     $m = new ReflectionMethod($class, $method);
-    $m->setAccessible(true);
     return $m->invokeArgs(null, $args);
 };
 

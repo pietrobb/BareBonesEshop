@@ -76,13 +76,11 @@ try {
 
         // 5. A file system without file locks: steps exclude each other by an exclusive claim file (R25 let all run).
         $r26lNoFlock = new ReflectionMethod(MaintenanceMode::class, 'claimWithoutFlock');
-        $r26lNoFlock->setAccessible(true);
         $r26lHeld = $r26lLock . MaintenanceMode::HELD_SUFFIX;
         @unlink($r26lHeld);
         file_put_contents($r26lRoot . '/noflock.php', '<?php
 require ' . var_export(dirname(TEST_CLI_DIR) . '/src/autoload.php', true) . ';
 $m = new ReflectionMethod(MaintenanceMode::class, "claimWithoutFlock");
-$m->setAccessible(true);
 echo $m->invoke(null, $argv[1]) ? "claimed" : "refused";
 ');
         $r26lChild = static fn(): string => trim((string)shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($r26lRoot . '/noflock.php') . ' ' . escapeshellarg($r26lLock) . ' 2>/dev/null'));
