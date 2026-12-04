@@ -370,7 +370,8 @@ class StockAlerts {
         // A partial delivery keeps the state (no duplicate to the inboxes that got it); none = retry.
         if ($errors) Logger::warning('stock_alert.delivery_failed', ['errors' => $errors, 'sent' => $sent]);
         if ($logged > 0) Logger::warning('stock_alert.logged_only', ['logged' => $logged, 'sent' => $sent]);
-        if ($sent === 0 && $errors !== []) throw new RuntimeException('Stock alert e-mail not delivered: ' . implode('; ', $errors));
+        // R73 (review round 31, medium 7): queued again past the queue's own backoff (WorkerJobs::handleStockAlert()).
+        if ($sent === 0 && $errors !== []) throw new MailDeliveryFailed('Stock alert e-mail not delivered: ' . implode('; ', $errors));
         return $sent;
     }
 

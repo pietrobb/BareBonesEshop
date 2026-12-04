@@ -69,14 +69,16 @@ class MerchantNotifier {
                     ], $items),
                 ], $orderId);
                 if (($result['status'] ?? '') !== 'sent') {
-                    throw new RuntimeException((string)($result['error'] ?? 'Mail send failed'));
+                    throw new MailDeliveryFailed((string)($result['error'] ?? 'Mail send failed'));
                 }
                 // R25: the log provider only wrote it down; the merchant was not told, so it is not recorded as sent.
                 self::finish($orderId, $event, $recipient, MailService::shownStatus($result), '');
                 $sent++;
             } catch (Throwable $e) {
                 self::finish($orderId, $event, $recipient, 'failed', $e->getMessage());
-                throw new RuntimeException("Merchant notification failed for {$recipient}", 0, $e);
+                // R73: a refused mail is queued again (WorkerJobs::handleMerchantNotify()); any other error fails as before.
+                $class = $e instanceof MailDeliveryFailed ? MailDeliveryFailed::class : RuntimeException::class;
+                throw new $class("Merchant notification failed for {$recipient}", 0, $e);
             }
         }
         return $sent;

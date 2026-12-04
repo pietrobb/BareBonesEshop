@@ -179,8 +179,14 @@ class BackInStock {
     }
 
     /** The `back_in_stock` job (cli/worker.php). */
-    public static function handleJob(array $payload): int {
-        return self::process(array_map('strval', (array)($payload['skus'] ?? [])));
+    public static function handleJob(array $payload, array $job = []): int {
+        try {
+            return self::process(array_map('strval', (array)($payload['skus'] ?? [])));
+        } catch (MailDeliveryFailed $e) {
+            // R73 (review round 31, medium 7): the requests whose mail was refused stay and are tried again later.
+            if (WorkerJobs::requeueMailAfterError('back_in_stock', $payload, $job)) return 0;
+            throw $e;
+        }
     }
 
     /**
@@ -249,7 +255,7 @@ class BackInStock {
             Logger::warning('back_in_stock.mail_deferred', $context);
             JobQueue::pushDelayed('back_in_stock', ['skus' => $skus, '_store_id' => $store], $retryIn);
         }
-        if ($failed) throw new RuntimeException('back_in_stock.delivery_failed');
+        if ($failed) throw new MailDeliveryFailed('back_in_stock.delivery_failed');
         return $sent;
     }
 

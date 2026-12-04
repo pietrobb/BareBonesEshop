@@ -553,7 +553,10 @@ class Withdrawal {
         } else {
             // R71 (review round 30, medium 3): goods not delivered yet, money held: the IBAN link goes out now.
             try {
-                self::statementAccountMail($order, $id);
+                // R73 (review round 31, medium 7): a link the mail server refused is sent again by the worker (was: never).
+                if (self::statementAccountMail($order, $id) === 'failed') {
+                    JobQueue::push('withdrawal_account_mail', ['order_id' => (int)$order['id'], 'statement_id' => $id], 6);
+                }
             } catch (Throwable $e) {
                 Logger::warning('withdrawal.account_mail_failed', ['order_id' => (int)$order['id'], 'statement_id' => $id, 'exception_type' => get_class($e)]);
             }
