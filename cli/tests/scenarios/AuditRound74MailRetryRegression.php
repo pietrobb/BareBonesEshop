@@ -136,6 +136,73 @@ try {
         $r74mFail('acknowledgement', $e);
     }
 
+    // Capability review 803 (low 19's siblings): the return request's acknowledgement and the complaint's receipt and
+    // decision, receipts on a durable medium, refused inline are sent by their jobs (was: sent once inline, never again).
+    try {
+        $pdo->prepare("INSERT INTO customers (store_id, email, password_hash, name, status) VALUES ('default', 'r74m-rma@example.test', '!test!', 'R74M Buyer', 'active')")->execute();
+        $r74mCustomer = (int)$pdo->lastInsertId();
+        $pdo->prepare("INSERT INTO orders (order_number, status, payment_status, customer_id, customer_name, customer_email, payment_method, subtotal, total, currency, store_id, locale, delivered_at)
+            VALUES (?, 'delivered', 'paid', ?, 'R74M Buyer', 'r74m-rma@example.test', 'card', 2000, 2000, 'eur', 'default', 'en', ?)")
+            ->execute(['R74MR-' . bin2hex(random_bytes(3)), $r74mCustomer, gmdate('Y-m-d H:i:s', time() - 2 * 86400)]);
+        $r74mRmaOrder = (int)$pdo->lastInsertId();
+        $pdo->prepare("INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, total) VALUES (?, 974201, 'R74M-W', 'R74M-W', 2, 1000, 2000)")->execute([$r74mRmaOrder]);
+        $r74mRmaLine = (int)$pdo->lastInsertId();
+        MailService::useAdapter($r74mRefuse);
+        [$r74mRmaOk, $r74mRmaId] = Rma::create($r74mRmaOrder, $r74mCustomer, 'R74M too small', [$r74mRmaLine => 1]);
+        $r74mComplaint = Complaints::submit(Orders::byId($r74mRmaOrder), $r74mRmaLine, 'R74M Buyer', 'R74M cracked leg', 'repair');
+        $r74mDecided = Complaints::setStatus((int)$r74mComplaint['id'], 'accepted', 'R74M we repair it');
+        $r74mRmaJobs = $r74mQueued('rma_received_mail');
+        $r74mComplaintJobs = $r74mQueued('complaint_mail');
+        usort($r74mComplaintJobs, static fn(array $a, array $b): int => strcmp((string)($b['template'] ?? ''), (string)($a['template'] ?? '')));
+        $r74mQueued('merchant_notify');
+        assert_equals([true, true, 'failed', null, 1, ['complaint_received', 'complaint_decided']],
+            [$r74mRmaOk, $r74mComplaint['ok'], $r74mComplaint['confirmation'], $r74mDecided, count($r74mRmaJobs), array_column($r74mComplaintJobs, 'template')],
+            'R74 capability 803: the return acknowledgement and the complaint receipt and decision the server refused are queued (was: no job, never sent again)');
+        MailService::useAdapter($r74mCapture);
+        $r74mSent->exchangeArray([]);
+        foreach ($r74mRmaJobs as $r74mPayload) WorkerJobs::handleRmaReceivedMail($r74mPayload, $r74mFresh);
+        foreach ($r74mComplaintJobs as $r74mPayload) WorkerJobs::handleComplaintMail($r74mPayload, $r74mFresh);
+        $r74mBodies = implode(' ', array_map(static fn(array $msg): string => (string)($msg['html'] ?? ''), (array)$r74mSent));
+        $r74mRmaNumber = (string)(Rma::byId((int)$r74mRmaId)['rma_number'] ?? '-');
+        $r74mComplaintRow = Complaints::byId((int)$r74mComplaint['id']) ?? [];
+        assert_equals([['rma_received', 'complaint_received', 'complaint_decided'], array_fill(0, 3, 'r74m-rma@example.test'), 'sent', [true, true, true, true]],
+            [$r74mTemplates(), array_column((array)$r74mSent, 'to'), (string)($r74mComplaintRow['confirmation_status'] ?? ''),
+             [str_contains($r74mBodies, $r74mRmaNumber), str_contains($r74mBodies, 'R74M too small'), str_contains($r74mBodies, (string)($r74mComplaintRow['complaint_number'] ?? '-')),
+              str_contains($r74mBodies, 'R74M we repair it')]],
+            'R74 capability 803: the worker sends each of them, built from the return and the complaint (was: never sent)');
+    } catch (Throwable $e) {
+        $r74mFail('return and complaint receipts', $e);
+    }
+
+    // Capability review 803: every MailService::send() in src/ is one of these; a new one fails here until it is decided
+    // whether its result reaches WorkerJobs::retryCustomerMail().
+    $r74mSends = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($r74mRoot . '/src', FilesystemIterator::SKIP_DOTS)) as $r74mFile) {
+        if ($r74mFile->getExtension() !== 'php') continue;
+        preg_match_all('/MailService::send\(\s*([^,\s]+)\s*,/', (string)file_get_contents($r74mFile->getPathname()), $r74mCalls);
+        foreach ($r74mCalls[1] as $r74mCall) $r74mSends[] = $r74mFile->getFilename() . ' ' . trim($r74mCall, "'");
+    }
+    sort($r74mSends);
+    $r74mClassified = [
+        // Customer mail whose result goes to WorkerJobs::retryCustomerMail() (inline: queued as its job; in a job: requeued).
+        'Complaints.php $template', 'PaymentLink.php order_payment_link', 'Rma.php rma_received', 'Withdrawal.php refund_account',
+        'Withdrawal.php withdrawal_received', 'WorkerJobs.php $template', 'WorkerJobs.php invoice_issued',
+        // Retried by their own job (requeueMailAfterError(), requeueLoggedMail(), per-request next_try_at).
+        'WorkerJobs.php digital_delivery', 'BackInStock.php back_in_stock',
+        // Answer to a request the customer is looking at (the page says whether it went), or an admin resend shown in the admin.
+        'AccountViewModel.php account_welcome', 'BackInStock.php back_in_stock_confirm', 'Customers.php account_password_reset',
+        'Customers.php account_email_verification', 'GuestCheckoutAccount.php account_offer', 'GuestCheckoutAccount.php account_welcome',
+        'Orders.php invoice_issued',
+        // To the merchant, not the customer.
+        'IncidentMonitor.php merchant_incident', 'IncidentMonitor.php merchant_incident', 'MerchantNotifier.php $template', 'StockAlerts.php merchant_stock_low',
+    ];
+    sort($r74mClassified);
+    $r74mSource = static fn(string $path): string => (string)file_get_contents($r74mRoot . '/src/' . $path);
+    assert_true($r74mSends === $r74mClassified && str_contains($r74mSource('Rma.php'), "WorkerJobs::retryCustomerMail('rma_received_mail'")
+        && substr_count($r74mSource('Complaints.php'), "WorkerJobs::retryCustomerMail('complaint_mail'") === 2,
+        'R74 capability 803: every customer mail in src/ is classified, the receipts on a durable medium are retried through WorkerJobs::retryCustomerMail() (new or gone: '
+        . json_encode(array_values(array_merge(array_diff($r74mSends, $r74mClassified), array_diff($r74mClassified, $r74mSends)))) . ')');
+
     // Medium 6: the IBAN link rate-limited by the recipient's budget is queued again after the window (was: the job ended as done).
     try {
         $r74mSent->exchangeArray([]);

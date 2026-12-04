@@ -147,10 +147,15 @@ try {
 $r51uMails = [];
 try {
     MailService::useAdapter($r51uMailer);
-    $r51uAck = new ReflectionMethod(Rma::class, 'acknowledge');
-    $r51uBase = ['id' => 0, 'order_number' => 'R51U-RMA', 'customer_name' => 'R51U', 'customer_email' => 'r51u-rma@example.test', 'locale' => 'en', 'store_id' => 'default', 'status' => 'processing'];
-    $r51uAck->invoke(null, $r51uBase + ['created_at' => gmdate('Y-m-d H:i:s', time() - 3 * 86400)], 'RMA-R51U-1', '', []);
-    $r51uAck->invoke(null, $r51uBase + ['created_at' => gmdate('Y-m-d H:i:s', time() - 800 * 86400)], 'RMA-R51U-2', '', []);
+    // R74 (capability review 803): the acknowledgement is built from the return's row.
+    foreach ([1 => 3, 2 => 800] as $r51uNo => $r51uDaysAgo) {
+        $pdo->prepare("INSERT INTO orders (order_number, status, payment_status, customer_name, customer_email, payment_method, subtotal, total, currency, store_id, locale, created_at)
+            VALUES (?, 'processing', 'paid', 'R51U', 'r51u-rma@example.test', 'card', 1000, 1000, 'eur', 'default', 'en', ?)")
+            ->execute(['R51U-RMA-' . $r51uNo . '-' . bin2hex(random_bytes(3)), gmdate('Y-m-d H:i:s', time() - $r51uDaysAgo * 86400)]);
+        $pdo->prepare("INSERT INTO rma_requests (store_id, rma_number, order_id, status, reason) VALUES ('default', ?, ?, 'requested', '')")
+            ->execute(['RMA-R51U-' . $r51uNo . '-' . bin2hex(random_bytes(3)), (int)$pdo->lastInsertId()]);
+        Rma::acknowledge((int)$pdo->lastInsertId());
+    }
     $r51uRecent = strip_tags((string)($r51uMails[0]['html'] ?? ''));
     $r51uLate = strip_tags((string)($r51uMails[1]['html'] ?? ''));
     assert_true(!str_contains($r51uRecent, 'whether the return is approved') && str_contains($r51uRecent, 'without our approval') && str_contains($r51uRecent, 'Keep this e-mail'),

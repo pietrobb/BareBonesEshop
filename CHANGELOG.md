@@ -742,7 +742,9 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   window like order mail (was: dropped); a manual order's payment link the server refused is queued (was: never sent);
   the withdrawal IBAN link only written to the log for a misconfigured provider is tried again (was: counted as sent).
   The acknowledgement of a withdrawal statement is sent again by the new `withdrawal_received_mail` job when refused,
-  rate-limited or only logged (was: sent once while submitting); workers pick it up without configuration.
+  rate-limited or only logged (was: sent once while submitting); workers pick it up without configuration. So are the
+  acknowledgement of a customer's return request (`rma_received_mail`) and a complaint's receipt and decision
+  (`complaint_mail`).
 - **Storefront and admin details (review round 32).** The product form's main category picker reads "Clothing ›
   T-shirts" like the extra categories (was: the slug path). "LOESCHEN" confirms a German account erasure. A line saved
   for later that the store does not sell says "not sold in this store" without a price in another store's currency.

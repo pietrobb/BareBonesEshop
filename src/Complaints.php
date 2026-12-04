@@ -77,9 +77,11 @@ class Complaints {
         ]);
         $id = (int)Db::get()->lastInsertId();
         AuditLog::log('complaint', $id, null, ['order_id' => (int)$order['id'], 'order_item_id' => $orderItemId, 'remedy' => $remedy, 'received_at' => $receivedAt]);
-        $complaint = self::byId($id) ?? [];
-        $status = self::mail('complaint_received', $complaint, $order);
-        Db::get()->prepare('UPDATE complaints SET confirmation_status = ? WHERE id = ?')->execute([$status, $id]);
+        // R74 (capability review 803, low 19's sibling): refused, rate-limited or only logged, the receipt is sent again by
+        // its job (was: sent once inline, never again).
+        $received = self::receipt($id) ?? ['status' => 'failed'];
+        WorkerJobs::retryCustomerMail('complaint_mail', ['order_id' => (int)$order['id'], 'complaint_id' => $id, 'template' => 'complaint_received'], $received);
+        $status = MailService::shownStatus($received);
         JobQueue::push('merchant_notify', ['order_id' => (int)$order['id'], 'event' => 'complaint:' . $id], 6);
         return ['ok' => true, 'error' => null, 'id' => $id, 'number' => $number, 'received_at' => $receivedAt, 'confirmation' => $status];
     }
@@ -106,10 +108,37 @@ class Complaints {
         if ($stmt->rowCount() !== 1) return 'transition_refused';
         AuditLog::log('complaint', $id, ['status' => $complaint['status']], ['status' => $status, 'note' => $note] + ($assessment !== '' ? ['assessment' => $assessment] : []));
         if ($decision) {
-            $order = Orders::byId((int)$complaint['order_id']) ?? [];
-            self::mail('complaint_decided', self::byId($id) ?? [], $order);
+            $decided = self::decisionMail($id, $status);
+            if ($decided !== null) WorkerJobs::retryCustomerMail('complaint_mail', ['order_id' => (int)$complaint['order_id'], 'complaint_id' => $id,
+                'template' => 'complaint_decided', 'status' => $status], $decided);
         }
         return null;
+    }
+
+    /**
+     * R74 (capability review 803): the complaint's receipt, from its row, recording how it went (confirmation_status). Its
+     * job (complaint_mail) sends it again when refused, rate-limited or only logged (WorkerJobs::retryCustomerMail()).
+     * Null: nothing to send (unknown complaint or receipt already sent).
+     */
+    public static function receipt(int $id): ?array {
+        $complaint = self::byId($id);
+        $order = $complaint !== null ? Orders::byId((int)$complaint['order_id']) : null;
+        if ($complaint === null || $order === null || (string)($complaint['confirmation_status'] ?? '') === 'sent') return null;
+        $result = self::mail('complaint_received', $complaint, $order);
+        // R25: 'logged' when the log provider only wrote it down: the page and the admin do not say it was sent.
+        Db::get()->prepare('UPDATE complaints SET confirmation_status = ? WHERE id = ?')->execute([MailService::shownStatus($result), $id]);
+        return $result;
+    }
+
+    /**
+     * R74 (capability review 803): the decision $status e-mailed to the consumer, from the complaint's row; sent again by
+     * its job. Null: nothing to send (unknown complaint, or decided anew since: that decision has its own e-mail).
+     */
+    public static function decisionMail(int $id, string $status): ?array {
+        $complaint = self::byId($id);
+        $order = $complaint !== null ? Orders::byId((int)$complaint['order_id']) : null;
+        if ($complaint === null || $order === null || (string)$complaint['status'] !== $status) return null;
+        return self::mail('complaint_decided', $complaint, $order);
     }
 
     public static function byId(int $id): ?array {
@@ -132,10 +161,12 @@ class Complaints {
         return ShopTime::addDays($received, self::DECISION_DAYS);
     }
 
-    private static function mail(string $template, array $complaint, array $order): string {
+    /** @return array MailService::send()'s result, 'fell_back' when written to the log for a misconfigured provider. */
+    private static function mail(string $template, array $complaint, array $order): array {
         $locale = (string)($order['locale'] ?? '');
-        $seller = $order ? InvoiceService::sellerIdentity($order) : [];
-        $adr = ($complaint['status'] ?? '') === 'rejected' && $order ? ConsumerNotice::adr(ConsumerNotice::sellerLegal($order)) : ['name' => '', 'url' => ''];
+        $seller = InvoiceService::sellerIdentity($order);
+        $adr = ($complaint['status'] ?? '') === 'rejected' ? ConsumerNotice::adr(ConsumerNotice::sellerLegal($order)) : ['name' => '', 'url' => ''];
+        $provider = MailService::providerCode($order, $fellBack);
         $result = MailService::send($template, (string)$complaint['customer_email'], $locale, [
             'customer_name' => (string)$complaint['customer_name'],
             'order_number' => (string)$complaint['order_number'],
@@ -151,8 +182,7 @@ class Complaints {
             'adr_name' => $adr['name'], 'adr_url' => $adr['url'],
             'seller_name' => (string)($seller['name'] ?? ''),
             'seller_email' => (string)($seller['email'] ?? ''),
-        ], (int)$complaint['order_id']);
-        // R25: 'logged' when the log provider only wrote it down: the page and the admin do not say it was sent.
-        return MailService::shownStatus($result);
+        ], (int)$complaint['order_id'], [], $provider);
+        return ['fell_back' => $fellBack] + $result;
     }
 }

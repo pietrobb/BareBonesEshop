@@ -325,6 +325,21 @@ final class WorkerJobs
         if ($result !== null) self::retryCustomerMail('withdrawal_received_mail', $payload, $result, $job);
     }
 
+    /** R74 (capability review 803): the acknowledgement of a customer's return request (Rma::acknowledge()). */
+    public static function handleRmaReceivedMail(array $payload, array $job): void {
+        $result = Rma::acknowledge((int)($payload['rma_id'] ?? 0));
+        if ($result !== null) self::retryCustomerMail('rma_received_mail', $payload, $result, $job);
+    }
+
+    /** R74 (capability review 803): a complaint's receipt (Complaints::receipt()) or decision (Complaints::decisionMail()). */
+    public static function handleComplaintMail(array $payload, array $job): void {
+        $id = (int)($payload['complaint_id'] ?? 0);
+        $result = ($payload['template'] ?? '') === 'complaint_decided'
+            ? Complaints::decisionMail($id, (string)($payload['status'] ?? ''))
+            : Complaints::receipt($id);
+        if ($result !== null) self::retryCustomerMail('complaint_mail', $payload, $result, $job);
+    }
+
     public static function handleStockAlert(array $payload, array $job): void {
         // Jobs without a SKU list (legacy {threshold} payloads) re-evaluate every tracked SKU.
         $skus = isset($payload['skus']) && is_array($payload['skus']) ? $payload['skus'] : null;
