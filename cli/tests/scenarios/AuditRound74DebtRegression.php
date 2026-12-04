@@ -146,33 +146,48 @@ try {
     $r74dTwoAdminLast = $r74dShip($r74dTwoAdmin, [1 => 1], 3000);
     $r74dDeliver($r74dTwoAdminFirst);
     OrderWorkflow::transition($r74dTwoAdmin, 'cancelled', 'R74D rest out of stock');
-    assert_equals([0, 1000], [PaymentService::adminPaymentShortfall(Orders::byId($r74dTwoAdmin), 'paid', 3000), PaymentService::adminPaymentShortfall(Orders::byId($r74dTwoAdmin), 'paid', 2000)],
-        'R74 capability 799: 30 € pays what it owes, 20 € is 10 € short (was: refused, 80 € short of 110 €)');
-    assert_equals(false, PaymentService::recordAdminPayment(Orders::byId($r74dTwoAdmin), 'paid', 3000, 'the 30 € by transfer', 'r74d-admin'),
-        'R74 capability 799: the 30 € recorded flags nothing');
+    // R74 (capability review 801): the amount is all the money received, the 80 € the carrier remits included.
+    assert_equals([0, 8000], [PaymentService::adminPaymentShortfall(Orders::byId($r74dTwoAdmin), 'paid', 11000), PaymentService::adminPaymentShortfall(Orders::byId($r74dTwoAdmin), 'paid', 3000)],
+        'R74 capability 801: 110 € (80 € at the door, 30 € by transfer) pays it; 30 € alone leaves the 80 € at the door unreceived');
+    assert_equals(false, PaymentService::recordAdminPayment(Orders::byId($r74dTwoAdmin), 'paid', 11000, 'the 80 € remitted and 30 € by transfer', 'r74d-admin'),
+        'R74 capability 799: the 110 € recorded flags nothing');
     $r74dDeliver($r74dTwoAdminLast);
     assert_equals([[['cancelled_unpaid', 3000], ['paid', 11000]], 0, 'paid'],
         [$r74dLedger($r74dTwoAdmin), PaymentService::owedAfterCancel(Orders::byId($r74dTwoAdmin)), (string)Orders::byId($r74dTwoAdmin)['payment_status']],
         'R74 capability 799: the ledger holds the 80 € paid at the door with the 30 € once, the last delivery books nothing more');
 
-    // R74 (capability review 800): the carrier's remittance of the first parcel's 80 € recorded by hand while the second is on
-    // its way is the cash collected at the door, not money on top of it: booked once, nothing flagged.
+    // R74 (capability review 800/801): the carrier's remittance of the first parcel's 80 € recorded by hand while the second is
+    // on its way is the cash collected at the door: it pays none of what is still owed. Refused, nothing booked or flagged.
+    $r74dRefused = static function (int $orderId, int $amount): bool {
+        try {
+            PaymentService::recordAdminPayment(Orders::byId($orderId), 'paid', $amount, 'carrier remittance parcel 1', 'r74d-admin');
+            return false;
+        } catch (InvalidArgumentException) {
+            return true;
+        }
+    };
     $r74dRemit = $r74dOrder('r74d-cod-two-remit', 'cod');
     $r74dRemitFirst = $r74dShip($r74dRemit, [0 => 2], 8000);
     $r74dShip($r74dRemit, [1 => 1], 3000);
     $r74dDeliver($r74dRemitFirst);
     OrderWorkflow::transition($r74dRemit, 'cancelled', 'R74D rest out of stock');
-    assert_equals([false, [['cancelled_unpaid', 3000], ['paid', 11000]]],
-        [PaymentService::recordAdminPayment(Orders::byId($r74dRemit), 'paid', 8000, 'carrier remittance parcel 1', 'r74d-admin'), $r74dLedger($r74dRemit)],
-        'R74 capability 800: the 80 € remittance of a cancelled order books what it charges once, no refund flagged and no incident (was: 160 € paid, 50 € flagged for a refund, a critical incident)');
+    assert_equals([3000, true, [['cancelled_unpaid', 3000]], 3000, 0],
+        [PaymentService::adminPaymentShortfall(Orders::byId($r74dRemit), 'paid', 8000), $r74dRefused($r74dRemit, 8000), $r74dLedger($r74dRemit),
+            PaymentService::owedAfterCancel(Orders::byId($r74dRemit)), PaymentService::adminPaymentExcess(Orders::byId($r74dRemit), 'paid', 8000)],
+        'R74 capability 801: the 80 € remittance of a cancelled order is 30 € short of the 110 € it charges: refused, it still owes the 30 € on the way (was: 110 € booked; 800: 160 € and 50 € flagged)');
     $r74dRemitOpen = $r74dOrder('r74d-cod-open-remit', 'cod');
     $r74dRemitOpenFirst = $r74dShip($r74dRemitOpen, [0 => 2], 8000);
     $r74dShip($r74dRemitOpen, [1 => 1], 3000);
     $r74dDeliver($r74dRemitOpenFirst);
-    assert_equals([0, false, [['paid', 14000]]],
-        [PaymentService::adminPaymentExcess(Orders::byId($r74dRemitOpen), 'paid', 8000),
-            PaymentService::recordAdminPayment(Orders::byId($r74dRemitOpen), 'paid', 8000, 'carrier remittance parcel 1', 'r74d-admin'), $r74dLedger($r74dRemitOpen)],
-        'R74 capability 800: on an order not cancelled the 80 € remittance is no overpayment either: the order total booked once, nothing flagged (was: 160 € paid, 20 € flagged as an overpayment)');
+    assert_equals([6000, true, [], 'pending', 6000, true],
+        [PaymentService::adminPaymentShortfall(Orders::byId($r74dRemitOpen), 'paid', 8000), $r74dRefused($r74dRemitOpen, 8000), $r74dLedger($r74dRemitOpen),
+            (string)Orders::byId($r74dRemitOpen)['payment_status'], PaymentService::debt(Orders::byId($r74dRemitOpen)), PaymentService::paymentAwaited(Orders::byId($r74dRemitOpen))],
+        'R74 capability 801: on an order not cancelled the 80 € remittance pays none of the 60 € still owed: refused, the order stays awaiting payment (was: 140 € booked "paid")');
+    $r74dRemitOpenLast = $r74dShip($r74dRemitOpen, [1 => 1]);
+    assert_equals(3000, ShippingService::parcelCodAmount(Orders::byId($r74dRemitOpen), $r74dRemitOpenLast),
+        'R74 capability 801: the rest shipped afterwards still collects its 30 € at the door (was: a prepaid label, 30 € never collected)');
+    assert_equals([0, 0], [PaymentService::adminPaymentShortfall(Orders::byId($r74dRemitOpen), 'paid', 14000), PaymentService::adminPaymentExcess(Orders::byId($r74dRemitOpen), 'paid', 14000)],
+        'R74 capability 801: the whole 140 € received (80 € at the door included) pays it exactly');
 } catch (Throwable $e) {
     $r74dFail('medium 3', $e);
 }

@@ -1261,10 +1261,14 @@ class PaymentService {
      */
     public static function adminPaymentShortfall(array $order, string $newStatus, int $amount): int {
         if ($newStatus !== 'paid' || $amount <= 0) return 0;
-        if ((string)($order['status'] ?? '') === 'cancelled') return max(0, self::owedAfterCancel($order) - $amount);
         // R71 (review round 30, medium 11): returns credited on the unpaid invoice lowered what it owes (InvoiceService::credit()).
         // R74 (review round 32, medium 4): what it owes is debt(), the definition every reader of the debt shares.
-        return max(0, self::debt($order) - $amount);
+        $owed = (string)($order['status'] ?? '') === 'cancelled' ? self::owedAfterCancel($order) : self::debt($order);
+        if ($owed === 0 && (string)($order['status'] ?? '') === 'cancelled') return 0;
+        // R74 (capability review 801): the amount is all the money received, the cash collected at the door (not in debt())
+        // included. Was: compared with debt() alone, so the carrier's 80 € remittance of that cash "paid" the 60 € still owed
+        // and the order was booked paid 140 €.
+        return max(0, $owed + self::codCollected($order) - $amount);
     }
 
     /**
@@ -1388,9 +1392,9 @@ class PaymentService {
             // (once paid, no later delivery books it: ShippingService::collectCodAfterCancel(), OrderWorkflow::handleDelivered()).
             $atDoor = self::codCollected($current);
             // No amount entered: what it owes (the order total for money on an order cancelled whole).
-            $paid = $amount > 0 ? $amount : ($cancelled && $owed === 0 && $atDoor === 0 ? (int)$current['total'] : $owed);
-            // R74 (capability review 800): the amount entered covers that cash first, not on top of it: the carrier's 80 €
-            // remittance of a delivered parcel is the cash collected. Was: booked 80 + 80 € and 50 € flagged for a refund.
+            $paid = $amount > 0 ? $amount : ($cancelled && $owed === 0 && $atDoor === 0 ? (int)$current['total'] : $owed + $atDoor);
+            // R74 (capability review 800/801): the amount entered is all the money received, that cash included, never added
+            // on top of it (was: 80 + 80 € booked, 50 € flagged); adminPaymentShortfall() makes it cover both.
             if (!self::applyTransition($current, 'paid', 'admin.paid', max($paid, $owed + $atDoor), $key, ['actor' => $actor, 'note' => $note, 'owed' => $owed, 'cod_collected' => $atDoor])) return false;
             $flagged = max(0, $paid - $owed - $atDoor);
             if ($flagged > 0 && $cancelled) {

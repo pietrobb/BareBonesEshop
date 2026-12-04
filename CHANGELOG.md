@@ -716,9 +716,11 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   an admin restore is exempt.
 - **What an order owes is one amount: its total less the rest cancelled before payment, the returns credited on its
   unpaid invoice and the cash on delivery its delivered parcels collected (review round 32).** A two-parcel order with
-  the first delivered owes what the second still carries; the admin records that (was: refused, "below the order total"),
-  and the door cash is booked with it; the carrier's remittance of that cash recorded instead is the same money, booked
-  once and flagged nowhere (was: counted twice, the excess flagged for a refund with a critical incident). Awaiting payments lists that amount and "Transfer received" records it (was:
+  the first delivered owes what the second still carries. The amount an admin records as paid is all the money received,
+  the door cash included: the door cash plus the transfer pays the order, booked once and flagged nowhere (was: the
+  remittance counted twice, the excess flagged for a refund with a critical incident); the carrier's remittance of the
+  door cash alone pays none of what is still owed and is refused, the order stays awaiting payment and its next parcel
+  still collects on delivery. Awaiting payments lists that amount and "Transfer received" records it (was:
   the order total on an order not cancelled, e.g. 140 € for an invoice a 60 € return was credited on); money recorded by
   hand above it is flagged for a manual refund as an overpayment and paid back without a credit note (was: not
   refundable, and paying it back issued a second credit note). Two admins recording the same payment at once record it
