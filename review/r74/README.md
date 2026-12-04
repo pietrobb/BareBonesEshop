@@ -4,7 +4,7 @@ Review-only material for the instance that fixes the R74 findings. **Do not merg
 part of the shop, and the scripts carry hard-coded local paths.
 
 - `R74.md`: the full report (Slovak). Each finding names its repro script, relative to this folder.
-- `brief.md`: the brief the review agents worked from. `gates.txt`: gate results at ffbe94e.
+- `brief.md`: the brief the review agents worked from. `gates.txt`: gate results at dbf58e8.
 - `sec/`: backup MFA, My account TOTP rotation, admin users, recovery window, reviews, Referer keys, withdrawal
   statement IBAN / GDPR, staging leftovers, IPv6 /48 (`sec/scripts/lib.sh` holds the helpers).
 - `money/`: partial cancellation and debt, concurrency (`conc74.sh`), COD, overpayment, HUF/CZK, property test
