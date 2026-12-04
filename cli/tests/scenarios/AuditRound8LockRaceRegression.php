@@ -202,6 +202,9 @@ $a->exec("INSERT INTO orders (order_number, status, payment_status, customer_nam
 $o10 = (int)$a->lastInsertId();
 $a->prepare("INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, total, attrs, reserved_qty, backordered_qty)
     VALUES (?, 97310, 'R8K-BO', 'R8K bo', 2, 1000, 2000, ?, 0, 2)")->execute([$o10, json_encode(['_inventory_allocations' => [['warehouse_id' => null, 'qty' => 2, 'status' => 'backorder']]])]);
+// R73: index the waiting line as Orders::insertItems() does, before the older snapshot starts.
+Db::init($a, 'mysql');
+BackorderAllocation::syncWaiting($o10);
 $b->beginTransaction();
 $b->query("SELECT backordered_qty FROM order_items WHERE order_id = {$o10}")->fetchAll();
 $out['backorder'][] = $try($a, static fn() => Warehouse::adjustStock($wh, 'R8K-BO', 4, 'adjustment', 'test', 'r8k-bo'));
@@ -219,6 +222,8 @@ $a->exec("INSERT INTO orders (order_number, status, payment_status, customer_nam
 $o10b = (int)$a->lastInsertId();
 $a->prepare("INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, total, attrs, reserved_qty, backordered_qty)
     VALUES (?, 97312, 'R8K-BO2', 'R8K bo2', 2, 1000, 2000, ?, 0, 2)")->execute([$o10b, json_encode(['_inventory_allocations' => [['warehouse_id' => null, 'qty' => 2, 'status' => 'backorder']]])]);
+Db::init($a, 'mysql');
+BackorderAllocation::syncWaiting($o10b);
 $b->beginTransaction();
 $b->query("SELECT backordered_qty FROM order_items WHERE order_id = {$o10b}")->fetchAll();
 Db::init($a, 'mysql');
@@ -239,6 +244,8 @@ $o11 = (int)$a->lastInsertId();
 $a->prepare("INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, total, attrs, reserved_qty, backordered_qty)
     VALUES (?, 97311, 'R8K-B11', 'R8K b11', 2, 1000, 2000, ?, 0, 2)")->execute([$o11, json_encode(['_inventory_allocations' => [['warehouse_id' => null, 'qty' => 2, 'status' => 'backorder']]])]);
 $i11 = (int)$a->lastInsertId();
+Db::init($a, 'mysql');
+BackorderAllocation::syncWaiting($o11);
 $b->beginTransaction();
 $b->query("SELECT * FROM order_items WHERE order_id = {$o11}")->fetchAll();
 $out['ship_allocated'][] = $try($a, static fn() => Warehouse::adjustStock($wh, 'R8K-B11', 2, 'adjustment', 'test', 'r8k-b11'));
