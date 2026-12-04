@@ -72,6 +72,12 @@ try {
     http_response_code(200);
     assert_equals(['checkout.error.not_sold_here', $r73uNamed], [$r73uRefused['error_code'] ?? null, $r73uRefused['error'] ?? null],
         'R73 medium 8: the order names the line not sold here (was: 422 "products in different currencies")');
+    // R74 (review round 32, low 17): saved for later, as the cart advises, the phone says it is not sold here, without a euro price.
+    $r74uSaved = SavedForLater::saveFromCart('p_97931');
+    $r74uRow = array_values(array_filter(SavedForLater::view(null, '/cart', 'r73u')['items'], static fn(array $item): bool => $item['sku'] === 'R73U-PHONE'))[0] ?? [];
+    assert_equals([true, I18n::t('cart.unavailable_currency'), '', false], [$r74uSaved['ok'] ?? null, $r74uRow['unavailable'] ?? null, $r74uRow['price'] ?? null, $r74uRow['can_move'] ?? null],
+        'R74 low 17: a line saved for later that this store does not sell says so, without a price in euros (was: "Momentálně nedostupné", 142,69 € in the CZK store)');
+    SavedForLater::clear();
 
     // A sold-out line is not in the checkout summary (was: "R73U Sold out … 0 Kč").
     $_SESSION = ['csrf_token' => 'r73u', 'cart' => ['p_97932' => $r73uLine(97932), 'p_97933' => $r73uLine(97933)]];
@@ -147,6 +153,8 @@ assert_equals([true, true, true, false, false], [AccountViewModel::eraseConfirme
     'R73 low 22: "VYMAZAT" confirms the erasure like "VYMAZAŤ" (was: refused, the message said capitals)');
 I18n::setLocale('de');
 assert_true(AccountViewModel::eraseConfirmed('loschen'), 'R73 low 22: "loschen" confirms a German erasure ("LÖSCHEN")');
+assert_equals([true, true, false], [AccountViewModel::eraseConfirmed('LOESCHEN'), AccountViewModel::eraseConfirmed(' Löschen '), AccountViewModel::eraseConfirmed('LOESCHE')],
+    'R74 low 16: "LOESCHEN" (ö written out) confirms a German erasure (was: refused)');
 foreach (['sk' => 'veľkými', 'cs' => 'velkými', 'en' => 'uppercase', 'de' => 'Großbuchstaben', 'es' => 'mayúsculas', 'hu' => 'nagybetű', 'pl' => 'wielkimi'] as $r73uLang => $r73uCaps) {
     $r73uText = (string)((require $r73uRoot . "/lang/{$r73uLang}.php")['account.gdpr_erase_confirm_required'] ?? '');
     assert_true($r73uText !== '' && !str_contains($r73uText, $r73uCaps), "R73 low 22: the {$r73uLang} erase message does not ask for capitals ({$r73uText})");

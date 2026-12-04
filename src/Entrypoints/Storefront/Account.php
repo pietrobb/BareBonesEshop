@@ -357,17 +357,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $reason = trim((string)($_POST['reason'] ?? ''));
         $rawItems = $_POST['items'] ?? [];
         $items = [];
-        if (is_array($rawItems)) {
-            foreach ($rawItems as $oiId => $qty) {
-                $q = (int)$qty;
-                if ($q > 0) $items[(int)$oiId] = $q;
-            }
-        }
+        foreach (is_array($rawItems) ? $rawItems : [] as $oiId => $qty) if ((int)$qty > 0) $items[(int)$oiId] = (int)$qty;
         // R65 (review round 25, medium 8): the IBAN the form asks for an order paid back by hand (absent: an older theme copy).
         $typedIban = isset($_POST['refund_iban']) ? mb_substr(Security::str($_POST['refund_iban']), 0, 64) : null;
         // R70 (review round 29, medium 3): a domestic account is shown as its IBAN to check and enter, not saved as typed.
         $_SESSION['account_iban_check'] = ManualRefundPayout::confirmationPrompt($typedIban)['text'] ?? null;
         [$ok, $rmaId, $err] = $_SESSION['account_iban_check'] !== null ? [false, null, 'iban_converted'] : Rma::create($orderId, $cid, $reason, $items, $typedIban);
+        // R74 (review round 32, low 18): a refused request shows its form again as typed (was: quantities, reason and IBAN lost).
+        $_SESSION['account_return_form'] = $ok ? null : ['order_id' => $orderId, 'items' => $items, 'reason' => mb_substr($reason, 0, 2000), 'refund_iban' => (string)$typedIban, 'error' => (string)$err];
         header('Location: ' . Template::storeUrl('/account.php?p=returns&msg=' . urlencode($ok ? 'ok' : (string)$err)));
         exit;
     }

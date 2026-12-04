@@ -740,6 +740,14 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   the withdrawal IBAN link only written to the log for a misconfigured provider is tried again (was: counted as sent).
   The acknowledgement of a withdrawal statement is sent again by the new `withdrawal_received_mail` job when refused,
   rate-limited or only logged (was: sent once while submitting); workers pick it up without configuration.
+- **Storefront and admin details (review round 32).** The product form's main category picker reads "Clothing ›
+  T-shirts" like the extra categories (was: the slug path). "LOESCHEN" confirms a German account erasure. A line saved
+  for later that the store does not sell says "not sold in this store" without a price in another store's currency.
+  The account's return form refused for its IBAN keeps the quantities, reason and IBAN typed, the IBAN field marked
+  invalid and focused (theme `account-page.html`: items `value`, `reason`, `refund_iban`, `iban_invalid`,
+  `iban_focus`, `#account-return-message`). Tests: the sitemap cache test waits out a catalog change of the same
+  second; the PHP 8.5 source scan also finds fully qualified names, `?->setAccessible()`, `SplFileObject` CSV methods
+  without `$escape`, long cast names and backticks, and accepts a named `escape:`.
 - **A cart with a product this store does not sell can no longer reach the checkout (review round 31).** The cart names
   the product to remove or save for later; the checkout page and the order refuse it by name (`error_code`
   `checkout.error.not_sold_here`, was `checkout.error.mixed_currency`). The storefront API `payment_methods` also

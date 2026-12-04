@@ -155,6 +155,16 @@ try {
     $r74wOffered = array_map(static fn(array $item): array => [(string)$item['sku'], (int)$item['returnable_quantity']], Rma::returnableItems($r74wReturned));
     assert_equals([['R74W-A', 1]], $r74wOffered, 'R74 low 13: the account offers the one shipped unit for return (was: A x2 and B x1, never sent)');
     $r74wLine = (int)Orders::items($r74wReturned)[0]['id'];
+    // Low 18: the request refused for its IBAN shows the form again as typed, the IBAN marked invalid and focused.
+    $pdo->prepare('UPDATE orders SET customer_id = 974999 WHERE id = ?')->execute([$r74wReturned]);
+    $_SESSION['account_return_form'] = ['order_id' => $r74wReturned, 'items' => [$r74wLine => 1], 'reason' => 'R74W <cracked>', 'refund_iban' => 'SK00 R74W', 'error' => 'iban_invalid'];
+    $r74wAccount = (new ReflectionMethod(AccountViewModel::class, 'returns'))->invoke(null, 974999);
+    $r74wForm = Template::render('storefront/account-page', ['account' => ['is_returns' => true] + $r74wAccount, 't' => I18n::all()]);
+    assert_equals([false, true, true, true, true],
+        [isset($_SESSION['account_return_form']), str_contains($r74wForm, 'name="items[' . $r74wLine . ']" value="1"'), str_contains($r74wForm, '>R74W &lt;cracked&gt;</textarea>'),
+         (bool)preg_match('~name="refund_iban" value="SK00 R74W"[^>]* aria-invalid="true" aria-describedby="account-return-message [^"]*" autofocus>~', $r74wForm),
+         str_contains((string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/Entrypoints/Storefront/Account.php'), "\$_SESSION['account_return_form'] = \$ok ? null :")],
+        'R74 low 18: the account\'s return form refused for its IBAN keeps the quantity, reason and IBAN, the field invalid and focused (was: all lost, no aria-invalid nor focus)');
     $r74wWithdrawal = Withdrawal::submit(Orders::byId($r74wReturned), 'R74W', [$r74wLine], '', $r74wIban, [$r74wLine => 1]);
     assert_true((bool)$r74wWithdrawal['ok'], 'R74 low 15: the shipped unit is withdrawn from');
     $r74wReturnId = (int)($r74wStatement($r74wReturned)['rma_id'] ?? 0);

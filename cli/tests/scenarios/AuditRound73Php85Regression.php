@@ -17,49 +17,84 @@ foreach (['src', 'cli', 'adapters', 'extensions', 'themes', 'tests'] as $r73pDir
     }
 }
 foreach (glob($r73pRoot . '/*.php') ?: [] as $r73pTop) $r73pFiles[] = $r73pTop;
-$r73pFound = ['pdo' => [], 'setAccessible' => [], 'csv' => [], 'http_response_header' => []];
-$r73pEscapeArg = ['str_getcsv' => 4, 'fgetcsv' => 5, 'fputcsv' => 5];
-foreach ($r73pFiles as $r73pFile) {
-    $r73pTokens = array_values(array_filter(token_get_all((string)file_get_contents($r73pFile)), static fn($t): bool => !is_array($t) || !in_array($t[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)));
-    $r73pAt = static fn(int $i): string => substr($r73pFile, strlen($r73pRoot) + 1) . ':' . ($r73pTokens[$i][2] ?? '?');
-    $r73pText = static fn(int $i): string => is_array($r73pTokens[$i] ?? null) ? $r73pTokens[$i][1] : (string)($r73pTokens[$i] ?? '');
-    foreach ($r73pTokens as $r73pI => $r73pToken) {
-        if (!is_array($r73pToken)) continue;
+// R74 (review round 32, low 21): one scan of a file's code, also for \PDO::SQLITE_*, ?->setAccessible(), \str_getcsv(),
+// SplFileObject::fgetcsv()/fputcsv()/setCsvControl() without $escape, the non-canonical casts and the backtick operator, and
+// a named escape: argument counts (was: missed, and str_getcsv($l, escape: '') reported).
+$r73pScan = static function (string $code, string $label): array {
+    $found = ['pdo' => [], 'setAccessible' => [], 'csv' => [], 'http_response_header' => [], 'cast' => [], 'backtick' => []];
+    $escapeArg = ['str_getcsv' => 4, 'fgetcsv' => 5, 'fputcsv' => 5];
+    $escapeMethodArg = ['fgetcsv' => 3, 'fputcsv' => 4, 'setcsvcontrol' => 3];
+    $tokens = array_values(array_filter(token_get_all($code), static fn($t): bool => !is_array($t) || !in_array($t[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)));
+    $at = static fn(int $i): string => $label . ':' . ($tokens[$i][2] ?? '?');
+    $text = static fn(int $i): string => is_array($tokens[$i] ?? null) ? $tokens[$i][1] : (string)($tokens[$i] ?? '');
+    // A name as written, without the leading backslash of a fully qualified one (\PDO, \str_getcsv).
+    $name = static fn(int $i): string => is_array($tokens[$i] ?? null) && in_array($tokens[$i][0], [T_STRING, T_NAME_FULLY_QUALIFIED], true) ? ltrim($tokens[$i][1], '\\') : '';
+    // Whether the call opened at $open passes $need arguments or names escape:.
+    $passes = static function (int $open, int $need) use ($tokens, $text): bool {
+        $depth = 0;
+        $args = 1;
+        for ($j = $open; isset($tokens[$j]); $j++) {
+            $t = $text($j);
+            if (in_array($t, ['(', '[', '{'], true) || (is_array($tokens[$j]) && in_array($tokens[$j][0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true))) $depth++;
+            elseif (in_array($t, [')', ']', '}'], true) && --$depth === 0) break;
+            elseif ($t === ',' && $depth === 1) $args++;
+            elseif ($depth === 1 && strcasecmp($t, 'escape') === 0 && $text($j + 1) === ':' && in_array($text($j - 1), ['(', ','], true)) return true;
+        }
+        return $args >= $need;
+    };
+    foreach ($tokens as $i => $token) {
+        if ($token === '`') {
+            $found['backtick'][] = $at($i - 1);
+            continue;
+        }
+        if (!is_array($token)) continue;
         // PDO::SQLITE_x / PDO::MYSQL_x as code (a constant('PDO::…') fallback string is fine).
-        if ($r73pToken[0] === T_STRING && strcasecmp($r73pToken[1], 'PDO') === 0 && $r73pText($r73pI + 1) === '::' && preg_match('/^(SQLITE|MYSQL)_/', $r73pText($r73pI + 2))) {
-            $r73pFound['pdo'][] = $r73pAt($r73pI) . ' PDO::' . $r73pText($r73pI + 2);
+        if (strcasecmp($name($i), 'PDO') === 0 && $text($i + 1) === '::' && preg_match('/^(SQLITE|MYSQL)_/', $text($i + 2))) {
+            $found['pdo'][] = $at($i) . ' PDO::' . $text($i + 2);
         }
-        if ($r73pToken[0] === T_STRING && $r73pToken[1] === 'setAccessible' && $r73pText($r73pI - 1) === '->') $r73pFound['setAccessible'][] = $r73pAt($r73pI);
+        $previous = $text($i - 1);
+        $method = in_array($previous, ['->', '?->'], true);
+        if ($token[0] === T_STRING && $token[1] === 'setAccessible' && $method) $found['setAccessible'][] = $at($i);
         // CSV functions: called without $escape, or passed as a callable string.
-        if ($r73pToken[0] === T_CONSTANT_ENCAPSED_STRING && isset($r73pEscapeArg[trim($r73pToken[1], '\'"')]) && $r73pText($r73pI - 1) === '('
-            && is_array($r73pTokens[$r73pI - 2] ?? null) && $r73pTokens[$r73pI - 2][0] === T_STRING) $r73pFound['csv'][] = $r73pAt($r73pI) . ' ' . $r73pToken[1] . ' as a callable';
-        if ($r73pToken[0] === T_STRING && isset($r73pEscapeArg[strtolower($r73pToken[1])]) && $r73pText($r73pI + 1) === '(' && !in_array($r73pText($r73pI - 1), ['->', '::', 'function'], true)) {
-            $r73pDepth = 0;
-            $r73pArgs = 1;
-            for ($r73pJ = $r73pI + 1; isset($r73pTokens[$r73pJ]); $r73pJ++) {
-                $r73pT = $r73pText($r73pJ);
-                if (in_array($r73pT, ['(', '[', '{'], true) || (is_array($r73pTokens[$r73pJ]) && in_array($r73pTokens[$r73pJ][0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true))) $r73pDepth++;
-                elseif (in_array($r73pT, [')', ']', '}'], true) && --$r73pDepth === 0) break;
-                elseif ($r73pT === ',' && $r73pDepth === 1) $r73pArgs++;
-            }
-            if ($r73pArgs < $r73pEscapeArg[strtolower($r73pToken[1])]) $r73pFound['csv'][] = $r73pAt($r73pI) . " {$r73pToken[1]}() with {$r73pArgs} arguments";
+        if ($token[0] === T_CONSTANT_ENCAPSED_STRING && isset($escapeArg[ltrim(trim($token[1], '\'"'), '\\')]) && $previous === '('
+            && $name($i - 2) !== '') $found['csv'][] = $at($i) . ' ' . $token[1] . ' as a callable';
+        $called = strtolower($name($i));
+        if ($called !== '' && $text($i + 1) === '(') {
+            $need = $method ? ($escapeMethodArg[$called] ?? null) : (!in_array($previous, ['::', 'function'], true) ? ($escapeArg[$called] ?? null) : null);
+            if ($need !== null && !$passes($i + 1, $need)) $found['csv'][] = $at($i) . ' ' . ($method ? '->' : '') . $name($i) . '() without $escape';
         }
+        // The long cast names (integer, boolean, double, binary): deprecated in PHP 8.5 for (int), (bool), (float), (string).
+        if (in_array($token[0], [T_INT_CAST, T_BOOL_CAST, T_DOUBLE_CAST, T_STRING_CAST], true)
+            && in_array(trim(strtolower(preg_replace('/\s+/', '', $token[1])), '()'), ['integer', 'boolean', 'double', 'binary'], true)) $found['cast'][] = $at($i) . ' ' . $token[1];
         // $http_response_header read (not `?? …`, not `[…] ?? …`).
-        if ($r73pToken[0] === T_VARIABLE && $r73pToken[1] === '$http_response_header') {
-            $r73pJ = $r73pI + 1;
-            if ($r73pText($r73pJ) === '[') {
-                for ($r73pDepth = 0; isset($r73pTokens[$r73pJ]); $r73pJ++) {
-                    if ($r73pText($r73pJ) === '[') $r73pDepth++;
-                    elseif ($r73pText($r73pJ) === ']' && --$r73pDepth === 0) break;
+        if ($token[0] === T_VARIABLE && $token[1] === '$http_response_header') {
+            $j = $i + 1;
+            if ($text($j) === '[') {
+                for ($depth = 0; isset($tokens[$j]); $j++) {
+                    if ($text($j) === '[') $depth++;
+                    elseif ($text($j) === ']' && --$depth === 0) break;
                 }
-                $r73pJ++;
+                $j++;
             }
-            if ($r73pText($r73pJ) !== '??') $r73pFound['http_response_header'][] = $r73pAt($r73pI);
+            if ($text($j) !== '??') $found['http_response_header'][] = $at($i);
         }
     }
+    return $found;
+};
+$r73pNone = ['pdo' => [], 'setAccessible' => [], 'csv' => [], 'http_response_header' => [], 'cast' => [], 'backtick' => []];
+$r73pFound = $r73pNone;
+foreach ($r73pFiles as $r73pFile) {
+    $r73pFound = array_merge_recursive($r73pFound, $r73pScan((string)file_get_contents($r73pFile), substr($r73pFile, strlen($r73pRoot) + 1)));
 }
+$r73pProbe = static fn(string $code): array => array_keys(array_filter($r73pScan("<?php\n" . $code, 'probe')));
+assert_equals([['pdo'], ['setAccessible'], ['csv'], ['csv'], ['csv'], ['cast'], ['cast'], ['backtick'], [], [], [], []],
+    [$r73pProbe('$a = \PDO::SQLITE_ATTR_OPEN_FLAGS;'), $r73pProbe('$p?->setAccessible(true);'), $r73pProbe('\str_getcsv($l);'),
+     $r73pProbe('$f->fgetcsv(",");'), $r73pProbe('$f->setCsvControl(";", "\"");'), $r73pProbe('$n = (inte' . 'ger)$v;'), $r73pProbe('$b = (boo' . 'lean) $v;'),
+     $r73pProbe('$o = `ls`;'), $r73pProbe('str_getcsv($l, escape: "");'), $r73pProbe('$f->fgetcsv(",", "\"", "");'), $r73pProbe('$n = (int)$v;'),
+     $r73pProbe('$h = $http_response_header ?? null;')],
+    'R74 low 21: the scan finds \PDO::SQLITE_*, ?->setAccessible(), \str_getcsv(), SplFileObject CSV methods without $escape, the long cast names and backticks; a named escape: passes (was: missed, and the named one reported)');
 assert_true(count($r73pFiles) > 500, 'R73 medium 9: the scan reads the code and the tests (' . count($r73pFiles) . ' files)');
-assert_equals(['pdo' => [], 'setAccessible' => [], 'csv' => [], 'http_response_header' => []], $r73pFound,
+assert_equals($r73pNone, $r73pFound,
     'R73 medium 9: no PDO::SQLITE_*/MYSQL_* constant, setAccessible(), CSV call without $escape or $http_response_header read (all deprecated in PHP 8.5)');
 
 // The 8.5 job reports deprecations: its setup-php step sets error_reporting=E_ALL.

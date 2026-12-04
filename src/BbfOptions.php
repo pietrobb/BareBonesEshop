@@ -36,8 +36,10 @@ class BbfOptions {
         return $route !== null && str_starts_with($route['action'], 'bbf_') ? self::forAction($route['action']) : null;
     }
 
+    /** R74 (review round 32, low 14): "Clothing › T-shirts", as the extra category picker (was: the slug path "oblecenie/tricka"). */
     private static function categories(): array {
-        return array_map(static fn(array $r): array => ['value' => (string)$r['id'], 'label' => $r['path'] ?: $r['name']], CatalogScope::categories());
+        $labels = CatalogScope::categoryLabels();
+        return array_map(static fn(int|string $id, string $label): array => ['value' => (string)$id, 'label' => $label], array_keys($labels), array_values($labels));
     }
 
     /** R58 (review round 23, low): each type by its catalog.json name in the admin's language ("Digital Download"), not "Downloadable". */

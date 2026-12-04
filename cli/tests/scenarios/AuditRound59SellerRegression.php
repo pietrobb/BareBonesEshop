@@ -78,6 +78,9 @@ try {
 // 4. The sitemap cache follows the store configuration (a language added in Admin → Stores).
 try {
     $r59sStoresProp->setValue(null, $r59sRoot);
+    // R74 (review round 32, low 20): a catalog change of an earlier scenario in this second (or stamped by PHP a few seconds
+    // ahead) is 'racy' and legitimately rebuilds the cache once more: wait it out (was: 3 builds instead of 2 in the full suite).
+    for ($r59sWait = 0; PublicFeedCache::catalogState()['racy'] && $r59sWait < 80; $r59sWait++) usleep(100000);
     $r59sBuilt = 0;
     $r59sWriter = static function ($out) use (&$r59sBuilt): void { $r59sBuilt++; fwrite($out, 'sitemap ' . json_encode(Bootstrap::stores()['stores']['cz']['languages'] ?? [])); };
     $r59sSend = static function () use ($r59sWriter): string { ob_start(); PublicFeedCache::send('r59-sitemap', 'https://shop.example', $r59sWriter); return (string)ob_get_clean(); };

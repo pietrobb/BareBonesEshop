@@ -223,12 +223,15 @@ final class SavedForLater
             ];
         }
         foreach ($priced as $item) {
+            // R74 (review round 32, low 17): a line this store does not sell says so, without a price in another store's
+            // currency (was: "Currently unavailable" and 142.69 € in a CZK store, as the cart now advises saving it).
+            $notSoldHere = ($item['unavailable_reason'] ?? null) === Cart::UNAVAILABLE_CURRENCY;
             $items[(string)$item['key']] = [
                 'key' => (string)$item['key'],
                 'url' => Template::storeUrl('/product/' . rawurlencode((string)$item['slug'])),
                 'name' => (string)$item['name'], 'variant_name' => (string)($item['variant_name'] ?? ''), 'sku' => (string)$item['sku'],
-                'quantity' => (int)$item['qty'], 'price' => (string)$item['price_formatted'],
-                'unavailable' => empty($item['available']) ? I18n::t('saved_for_later_unavailable') : '',
+                'quantity' => (int)$item['qty'], 'price' => $notSoldHere ? '' : (string)$item['price_formatted'],
+                'unavailable' => $notSoldHere ? I18n::t('cart.unavailable_currency') : (empty($item['available']) ? I18n::t('saved_for_later_unavailable') : ''),
                 // R29: a sold-out line's button is disabled; a product that has variants now links to its page instead.
                 'can_move' => !empty($item['available']) && !$item['choose_variant'],
                 'choose_variant' => $item['choose_variant'] ? I18n::t('saved_for_later_choose_variant_link') : '',
