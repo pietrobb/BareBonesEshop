@@ -2528,6 +2528,8 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.withdrawal.notice' => 'Az ügyfél elállt ezektől a tételektől. Ne küldje ki őket; a fizetést az elállástól számított 14 napon belül térítse vissza.',
     'admin.withdrawal.notice_sent' => 'A vásárló elállt ezektől a már elküldött tételektől. Várja meg, amíg visszaérkeznek (vagy a feladás igazolását), és az elállástól számított 14 napon belül térítse vissza a fizetést.',
     'admin.withdrawal.line_sent' => 'Már elküldve — várja meg a visszaküldést',
+    'admin.withdrawal.line_returned' => 'Visszaérkezett — térítse vissza a fizetést',
+    'admin.withdrawal.notice_returned' => 'Az elállással érintett áru visszaérkezett. A fizetést az elállástól számított 14 napon belül térítse vissza.',
     'admin.withdrawal.line_not_sent' => 'Még nincs elküldve — ne küldje el',
     'admin.withdrawal.line_partly_sent' => '{qty} darabból {sent} elküldve — várja meg ezek visszaküldését, a többit ne küldje el',
     'admin.withdrawal.received_at' => 'Beérkezett',

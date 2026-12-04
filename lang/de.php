@@ -2528,6 +2528,8 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.withdrawal.notice' => 'Der Kunde hat diese Artikel widerrufen. Nicht versenden; die Zahlung innerhalb von 14 Tagen nach dem Widerruf erstatten.',
     'admin.withdrawal.notice_sent' => 'Der Kunde hat diese bereits versandten Artikel widerrufen. Warten Sie auf die Rücksendung (oder den Nachweis, dass der Kunde sie abgeschickt hat) und erstatten Sie die Zahlung binnen 14 Tagen nach dem Widerruf.',
     'admin.withdrawal.line_sent' => 'Bereits versandt — Rücksendung abwarten',
+    'admin.withdrawal.line_returned' => 'Zurückerhalten — Zahlung erstatten',
+    'admin.withdrawal.notice_returned' => 'Die widerrufene Ware ist zurück. Erstatten Sie die Zahlung binnen 14 Tagen nach dem Widerruf.',
     'admin.withdrawal.line_not_sent' => 'Noch nicht versandt — nicht versenden',
     'admin.withdrawal.line_partly_sent' => '{sent} von {qty} versandt — Rücksendung dieser abwarten, den Rest nicht versenden',
     'admin.withdrawal.received_at' => 'Eingegangen',

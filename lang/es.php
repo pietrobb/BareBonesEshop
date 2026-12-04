@@ -2474,6 +2474,8 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.withdrawal.notice' => 'El cliente desistió de estos artículos. No los envíe; reembolse el pago en 14 días desde el desistimiento.',
     'admin.withdrawal.notice_sent' => 'El cliente desistió de estos artículos, que ya se enviaron. Espere a que vuelvan (o a la prueba de que el cliente los envió) y reembolse el pago en los 14 días siguientes al desistimiento.',
     'admin.withdrawal.line_sent' => 'Ya enviado — espere la devolución',
+    'admin.withdrawal.line_returned' => 'Devuelto — reembolse el pago',
+    'admin.withdrawal.notice_returned' => 'Los artículos desistidos han vuelto. Reembolse el pago en un plazo de 14 días desde la declaración.',
     'admin.withdrawal.line_not_sent' => 'Aún no enviado — no lo envíe',
     'admin.withdrawal.line_partly_sent' => '{sent} de {qty} enviados — espere su devolución, no envíe el resto',
     'admin.withdrawal.received_at' => 'Recibido',

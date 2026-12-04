@@ -1433,26 +1433,6 @@ class PaymentService {
     public const OVERPAYMENT_FLAG = 'order_overpayment_';
 
     /**
-     * Money an admin recorded by hand on a cancelled order. No provider session captured it, so no
-     * gateway refund is attempted: the recorded amount is flagged for a manual refund and a critical
-     * incident raised. Captures reported by a gateway go through settleCapture().
-     */
-    public static function settleAdminPaymentOnCancelled(int $orderId, int $amount, string $note): void {
-        $order = Orders::byId($orderId);
-        if (!$order || (string)$order['status'] !== 'cancelled' || $amount <= 0) return;
-        $db = Db::get();
-        $db->beginTransaction();
-        try {
-            self::flagManualRefundWithin($order, $amount, 'payment.captured_after_cancel: ' . $note);
-            $db->commit();
-        } catch (\Throwable $e) {
-            if ($db->inTransaction()) $db->rollBack();
-            throw $e;
-        }
-        IncidentMonitor::report('payment.captured_after_cancel', 'payment', 'critical', ['order_id' => $orderId]);
-    }
-
-    /**
      * Once per order: a ledger row (status refund_manual_required) and a critical incident record
      * captured money no provider refund can return, so it is never kept silently.
      */

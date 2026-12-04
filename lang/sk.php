@@ -2558,6 +2558,8 @@ return [
     'admin.withdrawal.notice' => 'Zákazník od týchto položiek odstúpil. Neexpedujte ich; platbu vráťte do 14 dní od odstúpenia.',
     'admin.withdrawal.notice_sent' => 'Zákazník odstúpil od týchto položiek, ktoré už boli odoslané. Počkajte, kým sa vrátia (alebo na doklad, že ich zákazník odoslal), a platbu vráťte do 14 dní od odstúpenia.',
     'admin.withdrawal.line_sent' => 'Už odoslané — počkajte na vrátenie',
+    'admin.withdrawal.line_returned' => 'Vrátené — vráťte platbu',
+    'admin.withdrawal.notice_returned' => 'Odstúpený tovar sa vrátil. Platbu vráťte do 14 dní od odstúpenia.',
     'admin.withdrawal.line_not_sent' => 'Ešte neodoslané — neexpedujte',
     'admin.withdrawal.line_partly_sent' => 'Odoslané {sent} z {qty} ks — odoslané počkajte na vrátenie, zvyšok neexpedujte',
     'admin.withdrawal.received_at' => 'Prijaté',

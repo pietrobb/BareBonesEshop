@@ -714,8 +714,10 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   Admin → Admin users sets the password of an account without a second factor only with the actor's code. During the
   window a failed `php cli/restore.php` leaves, Admin → Backups asks the code for a restore too; only the sign-in kept by
   an admin restore is exempt.
-- **What an order owes is one amount: its total less the rest cancelled before payment and the returns credited on
-  its unpaid invoice (review round 32).** Awaiting payments lists that amount and "Transfer received" records it (was:
+- **What an order owes is one amount: its total less the rest cancelled before payment, the returns credited on its
+  unpaid invoice and the cash on delivery its delivered parcels collected (review round 32).** A two-parcel order with
+  the first delivered owes what the second still carries; the admin records that (was: refused, "below the order total"),
+  and the door cash is booked with it. Awaiting payments lists that amount and "Transfer received" records it (was:
   the order total on an order not cancelled, e.g. 140 € for an invoice a 60 € return was credited on); money recorded by
   hand above it is flagged for a manual refund as an overpayment and paid back without a credit note (was: not
   refundable, and paying it back issued a second credit note). Two admins recording the same payment at once record it
@@ -724,6 +726,13 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   "debt" paid at the door), the last parcel delivered books what the parcels collected (was: net of the returns
   credited), a return of goods whose parcel's cash was collected asks an IBAN and is paid out, and the rest of the order
   is credited although the shipped part was paid first.
+- **A withdrawal from a paid order stays open until its money is back (review round 32).** Cancelling the order, as the
+  withdrawal panel advises, no longer kills the customer's e-mailed IBAN link nor shows the withdrawal settled while the
+  shop holds the payment. A withdrawal whose return came back reads "Came back — refund the payment" (was: "Already
+  sent — wait for the return" beside "Return: Received"). An erased statement gets no IBAN link mail, and its IBAN is
+  dropped once its own goods were refunded, also when the rest of the order stays paid. A cancelled order in whole
+  korunas or forints credits its shipped part as what the rounded rest leaves (was: 848,44 Kč beside 644 Kč for
+  1 492 Kč of goods). The account's Returns page offers only the units of a cancelled order that shipped.
 - **A cart with a product this store does not sell can no longer reach the checkout (review round 31).** The cart names
   the product to remove or save for later; the checkout page and the order refuse it by name (`error_code`
   `checkout.error.not_sold_here`, was `checkout.error.mixed_currency`). The storefront API `payment_methods` also

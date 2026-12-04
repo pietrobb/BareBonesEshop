@@ -2528,6 +2528,8 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.withdrawal.notice' => 'Klient odstąpił od tych pozycji. Nie wysyłaj ich; zwróć płatność w ciągu 14 dni od odstąpienia.',
     'admin.withdrawal.notice_sent' => 'Klient odstąpił od tych pozycji, które zostały już wysłane. Poczekaj na ich zwrot (lub dowód nadania przez klienta) i zwróć płatność w ciągu 14 dni od odstąpienia.',
     'admin.withdrawal.line_sent' => 'Już wysłane — poczekaj na zwrot',
+    'admin.withdrawal.line_returned' => 'Zwrócone — zwróć płatność',
+    'admin.withdrawal.notice_returned' => 'Towar objęty odstąpieniem wrócił. Zwróć płatność w ciągu 14 dni od oświadczenia.',
     'admin.withdrawal.line_not_sent' => 'Jeszcze niewysłane — nie wysyłaj',
     'admin.withdrawal.line_partly_sent' => 'Wysłano {sent} z {qty} szt. — poczekaj na zwrot wysłanych, reszty nie wysyłaj',
     'admin.withdrawal.received_at' => 'Otrzymano',

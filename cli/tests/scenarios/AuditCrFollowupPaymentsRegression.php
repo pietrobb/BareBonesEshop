@@ -98,8 +98,7 @@ try {
     // 7. An admin recording a payment on a cancelled online order: its gateway session captured nothing,
     // so no provider refund is queued; the amount the admin recorded is flagged for a manual refund.
     $crfp7 = $crfpOrder('cancelled', 'cancelled', 'mock', 'mock_crfp_7');
-    PaymentService::transitionPayment($crfp7, 'paid', 'admin.paid', 700, 'crfp_7_paid');
-    PaymentService::settleAdminPaymentOnCancelled($crfp7, 700, 'CRFP admin paid');
+    assert_true(PaymentService::recordAdminPayment(Orders::byId($crfp7), 'paid', 700, 'CRFP admin paid', 'crfp-admin'), 'CRFP 7: the admin payment on the cancelled order is flagged');
     assert_equals(['cancelled', 'paid'], $crfpState($crfp7), 'CRFP 7: an admin payment on a cancelled online order keeps the order cancelled');
     assert_equals([[], [700]], [$crfpLedger($crfp7, 'refund_pending'), $crfpLedger($crfp7, 'refund_manual_required')],
         'CRFP 7: no provider refund is requested; the recorded amount is flagged for a manual refund');

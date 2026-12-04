@@ -21,8 +21,8 @@ try {
     $pdo->exec("INSERT INTO warehouses (store_id, code, name, priority, is_default) VALUES ('default', 'r74d-wh', 'R74D', -74, 0)");
     $r74dWh = (int)$pdo->query("SELECT id FROM warehouses WHERE code = 'r74d-wh'")->fetchColumn();
     $pdo->exec("INSERT INTO products (id, store_id, category_id, sku, slug, product_type, name, price, currency, stock, status, inventory_policy) VALUES
-        (98741, 'default', {$r74dCategory}, 'R74D-A', 'r74d-a', 'simple', 'R74D A', 4000, 'eur', 100, 'active', 'deny'),
-        (98742, 'default', {$r74dCategory}, 'R74D-B', 'r74d-b', 'simple', 'R74D B', 3000, 'eur', 100, 'active', 'deny')");
+        (97441, 'default', {$r74dCategory}, 'R74D-A', 'r74d-a', 'simple', 'R74D A', 4000, 'eur', 100, 'active', 'deny'),
+        (97442, 'default', {$r74dCategory}, 'R74D-B', 'r74d-b', 'simple', 'R74D B', 3000, 'eur', 100, 'active', 'deny')");
     Warehouse::setStock($r74dWh, 'R74D-A', 100, 'count', 'test', 'r74d-opening-a');
     Warehouse::setStock($r74dWh, 'R74D-B', 100, 'count', 'test', 'r74d-opening-b');
 
@@ -38,13 +38,13 @@ try {
     // A x2 (80 €) and B x2 (60 €), accepted and unpaid, its invoice issued (140 €); on invoice, or by cash on delivery.
     $r74dOrder = static function (string $code, string $method = 'invoice') use ($pdo, $r74dLine, $r74dCompany): int {
         $member = $r74dCompany($code);
-        $orderId = Orders::create([$r74dLine(98741, 'R74D-A', 2, 4000), $r74dLine(98742, 'R74D-B', 2, 3000)],
+        $orderId = Orders::create([$r74dLine(97441, 'R74D-A', 2, 4000), $r74dLine(97442, 'R74D-B', 2, 3000)],
             ['name' => 'R74D', 'email' => $code . '@example.test', 'phone' => '', 'address' => [], 'shipping_cost' => 0, 'tax_amount' => 0, 'coupon_discount' => 0, 'currency' => 'eur'], 'bank_transfer');
         $context = ['seller_country' => 'SK', 'customer_country' => 'SK', 'tax_provider' => 'vat'];
         $vatLine = static fn(int $id, string $sku, int $qty, int $price): array => ['product_id' => $id, 'variant_id' => null, 'sku' => $sku, 'price' => $price, 'qty' => $qty,
             'total' => $price * $qty, 'available' => true, 'currency_mismatch' => false, 'product_type' => 'simple', 'vat_class' => 'standard', 'currency' => 'eur',
             'price_formatted' => '', 'total_formatted' => ''];
-        $vatItems = Cart::applyVat(['items' => [$vatLine(98741, 'R74D-A', 2, 4000), $vatLine(98742, 'R74D-B', 2, 3000)], 'subtotal' => 14000, 'currency' => 'eur'], $context)['items'];
+        $vatItems = Cart::applyVat(['items' => [$vatLine(97441, 'R74D-A', 2, 4000), $vatLine(97442, 'R74D-B', 2, 3000)], 'subtotal' => 14000, 'currency' => 'eur'], $context)['items'];
         $snapshot = VatService::buildSnapshot($vatItems, $context, ['currency' => 'eur', 'effective_date' => ShopTime::date('Y-m-d')]);
         $payment = $method === 'invoice' ? ['code' => 'invoice', 'service_type' => 'invoice', 'payment_terms_days' => 14] : ['code' => $method, 'service_type' => $method];
         $pdo->prepare("UPDATE orders SET status = 'processing', payment_method = ?, payment_method_snapshot = ?, customer_id = ?, vat_scenario = 'domestic', financial_snapshot = ? WHERE id = ?")

@@ -2528,6 +2528,8 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.withdrawal.notice' => 'Zákazník od těchto položek odstoupil. Neexpedujte je; platbu vraťte do 14 dnů od odstoupení.',
     'admin.withdrawal.notice_sent' => 'Zákazník odstoupil od těchto položek, které už byly odeslány. Počkejte, až se vrátí (nebo na doklad, že je zákazník odeslal), a platbu vraťte do 14 dnů od odstoupení.',
     'admin.withdrawal.line_sent' => 'Již odesláno — čekejte na vrácení',
+    'admin.withdrawal.line_returned' => 'Vráceno — vraťte platbu',
+    'admin.withdrawal.notice_returned' => 'Odstoupené zboží se vrátilo. Platbu vraťte do 14 dnů od odstoupení.',
     'admin.withdrawal.line_not_sent' => 'Ještě neodesláno — neodesílejte',
     'admin.withdrawal.line_partly_sent' => 'Odesláno {sent} z {qty} ks — odeslané počkejte na vrácení, zbytek neodesílejte',
     'admin.withdrawal.received_at' => 'Přijato',

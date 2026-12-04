@@ -315,10 +315,14 @@ class Rma {
         $claimed = [];
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) $claimed[(int)$row['order_item_id']] = (int)$row['claimed'];
         $waived = Withdrawal::waivedItemIds($orderId);
+        // R74 (review round 32, low 13): of a cancelled order only the units that shipped, as create() takes them (was: the
+        // account offered every unit ordered, also the cancelled ones that never left).
+        $shippedOnly = (string)(Orders::byId($orderId)['status'] ?? '') === 'cancelled';
         $result = [];
         foreach ($items as $item) {
             if (isset($waived[(int)$item['id']])) continue;
-            $item['returnable_quantity'] = max(0, (int)$item['quantity'] - ($claimed[(int)$item['id']] ?? 0));
+            $ordered = $shippedOnly ? Fulfillment::shippedUnits($item) : (int)$item['quantity'];
+            $item['returnable_quantity'] = max(0, $ordered - ($claimed[(int)$item['id']] ?? 0));
             if ($item['returnable_quantity'] > 0) $result[] = $item;
         }
         return $result;

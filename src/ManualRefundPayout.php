@@ -221,7 +221,10 @@ final class ManualRefundPayout {
     public static function issueStatementToken(int $statementId, ?int $now = null): string {
         if ($statementId <= 0 || !Db::hasColumn('withdrawal_requests', 'iban_token')) return '';
         $token = self::newLinkToken($now);
-        $stmt = Db::get()->prepare('UPDATE withdrawal_requests SET iban_token = ? WHERE id = ? AND store_id = ? AND rma_id IS NULL AND iban_confirmed_at IS NULL');
+        // R74 (review round 32, low 10): nor once its customer's data is erased (a withdrawal_account_mail job queued before
+        // the erasure retries for hours: it minted a token on the erased statement and mailed a dead link).
+        $notErased = Db::hasColumn('withdrawal_requests', 'erased_at') ? ' AND erased_at IS NULL' : '';
+        $stmt = Db::get()->prepare('UPDATE withdrawal_requests SET iban_token = ? WHERE id = ? AND store_id = ? AND rma_id IS NULL AND iban_confirmed_at IS NULL' . $notErased);
         $stmt->execute([hash('sha256', $token), $statementId, StoreContext::current()->id()]);
         return $stmt->rowCount() === 1 ? $token : '';
     }

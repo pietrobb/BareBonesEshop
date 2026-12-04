@@ -2549,6 +2549,8 @@ return [
     'admin.withdrawal.notice' => 'The customer withdrew from these items. Do not ship them; refund the payment within 14 days of the statement.',
     'admin.withdrawal.notice_sent' => 'The customer withdrew from these items, which have already been sent. Wait for them to come back (or for proof that the customer sent them) and refund the payment within 14 days of the statement.',
     'admin.withdrawal.line_sent' => 'Already sent — wait for the return',
+    'admin.withdrawal.line_returned' => 'Came back — refund the payment',
+    'admin.withdrawal.notice_returned' => 'The withdrawn goods came back. Refund the payment within 14 days of the statement.',
     'admin.withdrawal.line_not_sent' => 'Not sent yet — do not ship',
     'admin.withdrawal.line_partly_sent' => '{sent} of {qty} sent — wait for those to return, do not ship the rest',
     'admin.withdrawal.received_at' => 'Received',

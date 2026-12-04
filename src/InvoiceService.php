@@ -791,6 +791,7 @@ final class InvoiceService
         foreach ($orderItems as $position => $orderItem) $componentByItem[(int)$orderItem['id']] = $components[$position];
 
         $lines = [];
+        $shippedRounding = null;
         foreach ($quantities as $rmaItemId => $quantity) {
             $rmaItemId = (int)$rmaItemId;
             $quantity = (int)$quantity;
@@ -820,8 +821,12 @@ final class InvoiceService
             if (in_array((string)($order['status'] ?? ''), ['cancelled', 'refunded'], true)) {
                 [$shippedPart, $whole] = Fulfillment::shippedShare($orderItem);
                 $shippedUnits = Fulfillment::shippedUnits($orderItem);
-                if ($shippedUnits > 0 && $shippedPart * $ordered < $whole * $shippedUnits) {
-                    [$lineGross, $lineNet] = [intdiv($lineGross * $shippedPart, $whole), intdiv($lineNet * $shippedPart, $whole)];
+                // R74 (review round 32, low 12): the line that gives back the rounding of the rest refunded in whole units.
+                $rounding = ($shippedRounding ??= Fulfillment::shippedRounding($order))[0] === $orderItemId ? $shippedRounding[1] : 0;
+                if ($shippedUnits > 0 && ($shippedPart * $ordered < $whole * $shippedUnits || $rounding !== 0)) {
+                    [$fullGross, $fullNet] = [$lineGross, $lineNet];
+                    [$lineGross, $lineNet] = [intdiv($lineGross * $shippedPart, $whole) - $rounding, intdiv($lineNet * $shippedPart, $whole)];
+                    if ($rounding !== 0) $lineNet = min($lineGross, max(0, $lineNet - (int)round($rounding * $fullNet / max(1, $fullGross))));
                     if ($before + $quantity > $shippedUnits) throw new LogicException('Order item is already fully credited');
                     $ordered = $shippedUnits;
                 }

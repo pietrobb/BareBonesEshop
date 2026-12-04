@@ -22,12 +22,12 @@ function renderOrderWithdrawals(array $order, array $withdrawals): void {
         if ($state !== 'partly_sent') return I18n::t('admin.withdrawal.line_' . $state);
         return strtr(I18n::t('admin.withdrawal.line_partly_sent'), ['{sent}' => (string)$sentUnits($itemId), '{qty}' => (string)(int)$lines[$itemId]['quantity']]);
     };
-    // R73 (R71 #18): settled withdrawals say so (was: "wait for the return, refund within 14 days" after the refund).
+    // R73 (R71 #18), R74 (low 15): settled withdrawals and those whose return came back say so (was: "wait for the return").
     $settlements = array_map(static fn(array $withdrawal): array => Withdrawal::settlement($withdrawal, $order), $withdrawals);
-    $allSettled = !in_array(false, array_column($settlements, 'settled'), true);
-    $notices = $allSettled ? ['admin.withdrawal.notice_settled' => true] : [];
+    $notices = ($allSettled = !in_array(false, array_column($settlements, 'settled'), true)) ? ['admin.withdrawal.notice_settled' => true] : [];
+    $returned = array_map(static fn(array $s): bool => in_array((string)$s['return_status'], ['received', 'refunded'], true), $settlements);
     foreach ($withdrawals as $i => $withdrawal) {
-        if ($settlements[$i]['settled']) continue;
+        if ($settlements[$i]['settled'] || ($returned[$i] && ($notices['admin.withdrawal.notice_returned'] = true))) continue;
         foreach (array_keys((array)(json_decode((string)$withdrawal['items'], true) ?: [])) as $itemId) {
             $state = $lineState((int)$itemId);
             if ($state !== 'not_sent') $notices['admin.withdrawal.notice_sent'] = true;
@@ -38,7 +38,7 @@ function renderOrderWithdrawals(array $order, array $withdrawals): void {
     ?>
     <div class="card" id="withdrawals" data-withdrawals<?= $allSettled ? ' data-withdrawals-settled' : '' ?> style="border-left:4px solid <?= $allSettled ? '#2e7d32' : '#c62828' ?>">
         <h3><?= esc(I18n::t('admin.withdrawal.heading')) ?></h3>
-        <?php foreach (['admin.withdrawal.notice', 'admin.withdrawal.notice_sent', 'admin.withdrawal.notice_settled'] as $notice): if (isset($notices[$notice])): ?>
+        <?php foreach (['admin.withdrawal.notice', 'admin.withdrawal.notice_sent', 'admin.withdrawal.notice_returned', 'admin.withdrawal.notice_settled'] as $notice): if (isset($notices[$notice])): ?>
         <p><?= esc(I18n::t($notice)) ?></p>
         <?php endif; endforeach; ?>
         <table>
@@ -49,7 +49,7 @@ function renderOrderWithdrawals(array $order, array $withdrawals): void {
                 <td><ul class="muted" style="margin:0;padding-left:16px">
                     <?php foreach ((array)(json_decode((string)$withdrawal['items'], true) ?: []) as $itemId => $qty): ?>
                     <li><?= esc((string)($lines[(int)$itemId]['name'] ?? ('#' . (int)$itemId))) ?> (<?= (int)$qty ?>×)
-                        — <?= esc($settled ? I18n::t('admin.withdrawal.line_settled') : $lineText((int)$itemId)) ?></li>
+                        — <?= esc($settled ? I18n::t('admin.withdrawal.line_settled') : ($returned[$i] ? I18n::t('admin.withdrawal.line_returned') : $lineText((int)$itemId))) ?></li>
                     <?php endforeach; ?>
                 </ul><?php if ($returnStatus !== ''): ?><span class="muted" data-withdrawal-return><?= esc(I18n::format('admin.withdrawal.return_status', ['id' => (string)(int)$withdrawal['rma_id'], 'status' => adminCodeLabel('admin.rma.status.', $returnStatus)])) ?></span><?php endif; ?></td>
                 <td><?= esc((string)($withdrawal['reason'] ?? '')) ?: '—' ?>
