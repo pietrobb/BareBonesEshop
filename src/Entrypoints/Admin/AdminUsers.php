@@ -33,7 +33,9 @@ function pageAdminUsers(): void {
             <tr><th><?= esc(I18n::t('admin.users.username')) ?></th><th><?= esc(I18n::t('admin.users.role')) ?></th><th><?= esc(I18n::t('admin.users.status')) ?></th>
                 <th>MFA</th><th><?= esc(I18n::t('admin.users.last_login')) ?></th><th><?= esc(I18n::t('admin.users.store_permissions')) ?> (<?= esc($storeId) ?>)</th><th></th></tr>
             <?php foreach (AdminIdentity::accounts() as $a): $id = (int)$a['id'];
-                $currentPassword = adminUsersIsSelf($a) || $a['role'] === 'owner' ? '<input type="password" name="current_password" required autocomplete="current-password" placeholder="' . esc(I18n::t('admin.users.current_password')) . '" aria-label="' . esc(I18n::t('admin.users.current_password')) . '">' : ''; ?>
+                $passwordInput = '<input type="password" name="current_password" required autocomplete="current-password" placeholder="' . esc(I18n::t('admin.users.current_password')) . '" aria-label="' . esc(I18n::t('admin.users.current_password')) . '">';
+                $currentPassword = adminUsersIsSelf($a) || $a['role'] === 'owner' ? $passwordInput : '';
+                $mfaReauth = $currentPassword !== '' || adminUsersActorMfa() ? $passwordInput . adminUsersMfaField() : ''; ?>
             <tr>
                 <td><?= esc((string)$a['username']) ?></td>
                 <td><?= esc(adminCodeLabel('admin.user.role.', (string)$a['role'])) ?></td>
@@ -54,7 +56,7 @@ function pageAdminUsers(): void {
                         <button class="btn btn-sm" type="submit"><?= esc(I18n::t($a['status'] === 'active' ? 'admin.users.disable' : 'admin.users.enable')) ?></button>
                     </form>
                     <form method="post" action="admin.php?p=admin_users&amp;action=mfa" data-confirm="<?= esc(I18n::t('admin.users.mfa_reset')) ?>?">
-                        <input type="hidden" name="csrf_token" value="<?= esc($csrf) ?>"><input type="hidden" name="account_id" value="<?= $id ?>"><?= $currentPassword ?>
+                        <input type="hidden" name="csrf_token" value="<?= esc($csrf) ?>"><input type="hidden" name="account_id" value="<?= $id ?>"><?= $mfaReauth ?>
                         <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.users.mfa_reset')) ?></button>
                     </form>
                     <form method="post" action="admin.php?p=admin_users&amp;action=revoke_sessions">
@@ -80,7 +82,8 @@ function pageAdminUsers(): void {
                 <?php foreach ($roles as $role): ?><option value="<?= esc($role) ?>"<?= $role === 'viewer' ? ' selected' : '' ?>><?= esc(adminCodeLabel('admin.user.role.', $role)) ?></option><?php endforeach; ?>
             </select></div>
             <div class="form-row"><label for="au-password"><?= esc(I18n::t('admin.users.password')) ?></label><input id="au-password" type="password" name="password" minlength="12" required autocomplete="new-password"></div>
-            <div class="form-row"><label for="au-current"><?= esc(I18n::t('admin.users.current_password')) ?></label><input id="au-current" type="password" name="current_password" autocomplete="current-password"></div>
+            <div class="form-row"><label for="au-current"><?= esc(I18n::t('admin.users.current_password')) ?></label><input id="au-current" type="password" name="current_password" autocomplete="current-password"<?= adminUsersActorMfa() ? ' required' : '' ?>></div>
+            <?php if (adminUsersActorMfa()): ?><div class="form-row"><label for="au-current-mfa"><?= esc(I18n::t('admin.users.current_mfa')) ?></label><?= str_replace('<input ', '<input id="au-current-mfa" ', adminUsersMfaField()) ?></div><?php endif; ?>
             <button class="btn btn-primary" type="submit"><?= esc(I18n::t('admin.users.create')) ?></button>
         </form>
     </div>
@@ -155,12 +158,39 @@ function adminUsersIsSelf(array $target): bool {
     return !empty($_SESSION['admin_identity_id']) && (int)$_SESSION['admin_identity_id'] === (int)$target['id'];
 }
 
-/** Own or owner credentials (password, TOTP, a new owner) change only with the actor's current password (throttled): a hijacked session must not take an owner account over. */
-function adminUsersReauthenticated(array $target): bool {
-    if (!adminUsersIsSelf($target) && ($target['role'] ?? '') !== 'owner') return true;
-    $result = AdminIdentity::reauthenticate((int)($_SESSION['admin_identity_id'] ?? 0), (string)($_POST['current_password'] ?? ''), (string)($_SESSION['admin_session_id'] ?? ''));
-    if ($result !== 'ok') setFlash('err', I18n::t($result === 'locked' ? 'admin.users.reauth_locked' : 'admin.users.current_password_invalid'));
-    return $result === 'ok';
+/**
+ * Own or owner credentials (password, TOTP, a new owner) change only with the actor's current password (throttled): a hijacked session must not take an owner account over.
+ * R73 (review round 31, medium 1, the same gap): an action that hands the actor a new TOTP secret ($mints: a new account of
+ * any role, a TOTP reset of any account) takes an actor who signs in with a second factor its password and a code. Was: the
+ * password alone (or nothing, for a weaker account), so a stolen session with the password reset the owner's TOTP or made an
+ * admin, and had the code every backup action asks for.
+ */
+function adminUsersReauthenticated(array $target, bool $mints = false): bool {
+    $mints = $mints && adminUsersActorMfa();
+    if (!$mints && !adminUsersIsSelf($target) && ($target['role'] ?? '') !== 'owner') return true;
+    $actor = (int)($_SESSION['admin_identity_id'] ?? 0);
+    $result = AdminIdentity::reauthenticate($actor, (string)($_POST['current_password'] ?? ''), (string)($_SESSION['admin_session_id'] ?? ''));
+    if ($result !== 'ok') {
+        setFlash('err', I18n::t($result === 'locked' ? 'admin.users.reauth_locked' : 'admin.users.current_password_invalid'));
+        return false;
+    }
+    if ($mints && !AdminIdentity::confirmMfa($actor, (string)($_POST['current_mfa'] ?? ''))) {
+        setFlash('err', I18n::t('admin.users.current_mfa_invalid'));
+        return false;
+    }
+    return true;
+}
+
+function adminUsersActorMfa(): bool {
+    $actor = (int)($_SESSION['admin_identity_id'] ?? 0);
+    return $actor > 0 && AdminIdentity::mfaRequired($actor);
+}
+
+/** R73: the actor's second-factor field of a minting action (adminUsersReauthenticated()), for an actor who signs in with one. */
+function adminUsersMfaField(): string {
+    if (!adminUsersActorMfa()) return '';
+    return '<input type="text" name="current_mfa" inputmode="numeric" autocomplete="one-time-code" required size="8" placeholder="'
+        . esc(I18n::t('admin.users.current_mfa')) . '" aria-label="' . esc(I18n::t('admin.users.current_mfa')) . '">';
 }
 
 /** The legacy session that created the first DB account ends here; the TOTP material is shown on this page only. */
@@ -199,7 +229,7 @@ function handleAdminUserCreate(): void {
         adminUsersDone();
     }
     // The legacy bootstrap (only while no account exists, M1) has no DB password to confirm.
-    if ($role === 'owner' && !empty($_SESSION['admin_identity_id']) && !adminUsersReauthenticated(['id' => 0, 'role' => 'owner'])) adminUsersDone();
+    if (!empty($_SESSION['admin_identity_id']) && !adminUsersReauthenticated(['id' => 0, 'role' => $role], true)) adminUsersDone();
     // Every account created here gets TOTP, enrolled in the same transaction: a web session must not mint a
     // password-only admin (php cli/admin-user.php create --no-mfa, which needs shell access, still can).
     if (!AdminIdentity::mfaKeyConfigured()) {
@@ -256,7 +286,7 @@ function handleAdminUserPassword(): void {
 function handleAdminUserMfa(): void {
     Security::adminRequire('admins.manage');
     $target = adminUsersTarget(true);
-    if ($target && !adminUsersReauthenticated($target)) $target = null;
+    if ($target && !adminUsersReauthenticated($target, true)) $target = null;
     if ($target && !AdminIdentity::mfaKeyConfigured()) {
         setFlash('err', I18n::t('admin.users.mfa_key_missing'));
         $target = null;

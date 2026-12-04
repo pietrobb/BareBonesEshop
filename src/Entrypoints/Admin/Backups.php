@@ -52,6 +52,24 @@ function backupsMfaField(): string {
 }
 
 /**
+ * R73 (review round 31, medium 1): the second factor of every backup action that hands over or replaces the data — a
+ * download, a restore and an upload (was: the download only; an upload and a restore of a bundle with an owner of the
+ * attacker's, then that owner downloading the "before restore" snapshot, took everything with the password alone). A
+ * backup made before a restore while admins had a second factor downloads only for an account with one. A restore run
+ * from the recovery window is exempt: its sign-in took a fresh code from the record kept outside the database.
+ * Null when the action may go on, else the message.
+ */
+function backupsSecondFactor(?string $download = null): ?string {
+    if ($download === null && MaintenanceMode::recovery() !== []) return null;
+    $id = (int)($_SESSION['admin_identity_id'] ?? 0);
+    if ($download !== null && BackupAdmin::downloadNeedsMfa($download) && ($id === 0 || !AdminIdentity::mfaRequired($id))) {
+        return I18n::t('admin.backups.download_mfa_setup');
+    }
+    if ($id > 0 && !AdminIdentity::confirmMfa($id, (string)($_POST['current_mfa'] ?? ''))) return I18n::t('admin.backups.download_mfa_invalid');
+    return null;
+}
+
+/**
  * R71 (review round 30, low 15): the result of the last restore, also after it signed the admin out (sessions restored),
  * and, outside a restore's window ($open), the database copies a killed restore left, to delete here.
  */
@@ -126,7 +144,7 @@ function pageBackups(): void {
         <h3><?= $t('upload') ?></h3>
         <form method="post" action="admin.php?p=backups&amp;action=upload" enctype="multipart/form-data"><?= $csrf ?>
             <p class="muted"><?= esc(I18n::format('admin.backups.upload_hint', ['limit' => backupsSize(backupsUploadLimit())])) ?></p>
-            <input type="file" name="bundle" accept=".tar,application/x-tar" required><?= integrationsPasswordField() ?>
+            <input type="file" name="bundle" accept=".tar,application/x-tar" required><?= integrationsPasswordField() ?><?= backupsMfaField() ?>
             <button class="btn" type="submit"><?= $t('upload_run') ?></button></form>
     </div>
     <?php
@@ -153,9 +171,8 @@ function handleBackupsDownload(): void {
     if ($path === null) backupsDone(I18n::t('admin.backups.unknown'));
     if (!Security::rateLimit('admin_backup_download', 10, 3600)) backupsDone(I18n::t('admin.backups.limited'));
     // R71 (review round 30, low 15): the bundle holds config.php and every admin's TOTP secret: the second factor too.
-    if (!empty($_SESSION['admin_identity_id']) && !AdminIdentity::confirmMfa((int)$_SESSION['admin_identity_id'], (string)($_POST['current_mfa'] ?? ''))) {
-        backupsDone(I18n::t('admin.backups.download_mfa_invalid'));
-    }
+    $refused = backupsSecondFactor($path);
+    if ($refused !== null) backupsDone($refused);
     try {
         BackupAdmin::sendBundle($path, Security::adminUser());
     } catch (Throwable $e) {
@@ -172,6 +189,8 @@ function handleBackupsRestore(): void {
     if ($path === null) backupsDone(I18n::t('admin.backups.unknown'));
     if (($_POST['confirm_restore'] ?? '') !== '1') backupsDone(I18n::t('admin.backups.restore_unconfirmed'));
     if (!Security::rateLimit('admin_backup_restore', 3, 3600)) backupsDone(I18n::t('admin.backups.limited'));
+    $refused = backupsSecondFactor();
+    if ($refused !== null) backupsDone($refused);
     try {
         $result = BackupAdmin::restore($path, ($_POST['files'] ?? '') === '1', Security::adminUser());
     } catch (Throwable $e) {
@@ -201,6 +220,8 @@ function handleBackupsUpload(): void {
     if (!integrationsEveryStore()) backupsDone(I18n::t('admin.backups.every_store'));
     if (!integrationsReauthenticated()) backupsDone();
     if (!Security::rateLimit('admin_backup_upload', 6, 3600)) backupsDone(I18n::t('admin.backups.limited'));
+    $refused = backupsSecondFactor();
+    if ($refused !== null) backupsDone($refused);
     $file = $_FILES['bundle'] ?? null;
     if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_string($file['tmp_name'] ?? null) || !is_uploaded_file($file['tmp_name'])) {
         $tooLarge = is_array($file) && in_array($file['error'] ?? null, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true);
