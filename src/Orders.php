@@ -575,6 +575,7 @@ class Orders {
                 ':namount'=> $oi['net_amount'] ?? 0,
             ]);
         }
+        BackorderAllocation::syncWaiting($orderId);
     }
 
     private static function assertSnapshotItems(array $snapshot, array $orderItems): void {
@@ -777,6 +778,7 @@ class Orders {
                     $skus[] = (string)$line['sku'];
                 }
             }
+            BackorderAllocation::forgetOrder($orderId);
             // The released or returned units go to orders waiting for them first.
             BackorderAllocation::allocate($skus);
 

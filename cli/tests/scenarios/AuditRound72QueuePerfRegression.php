@@ -43,9 +43,11 @@ preg_match('/function awaitingForRma.*?prepare\("(.*?)"\)/s', (string)file_get_c
 $r72qRmaPlan = isset($r72qMatch[1]) ? $r72qPlan($r72qMatch[1]) : 'no SELECT found';
 assert_true($r72qIndex('order_refunds', 'idx_order_refunds_rma') && ($r72qMysql || str_contains($r72qRmaPlan, 'idx_order_refunds_rma')),
     "R71 medium 6: a return's awaiting payouts are read by (store_id, rma_id, status) ({$r72qRmaPlan})");
-preg_match('/function allocate.*?prepare\("(.*?)"\)/s', (string)file_get_contents($r72qRoot . '/src/BackorderAllocation.php'), $r72qMatch);
+// R73: the worker's sweep (waitingLines(null)) still reads every waiting line of the store, by this index.
+preg_match('/function waitingLines.*?prepare\("(.*?)"\)/s', (string)file_get_contents($r72qRoot . '/src/BackorderAllocation.php'), $r72qMatch);
 // waitingLineJoin(): STRAIGHT_JOIN on MySQL, CROSS JOIN on SQLite; either way order_items (oi) is read first.
-$r72qLinePlan = isset($r72qMatch[1]) ? $r72qPlan(str_replace('{$join}', $r72qMysql ? 'STRAIGHT_JOIN' : 'CROSS JOIN', $r72qMatch[1])) : 'no SELECT found';
+$r72qLinePlan = isset($r72qMatch[1]) ? $r72qPlan(str_replace(['{$join}', '{$open}'], [$r72qMysql ? 'STRAIGHT_JOIN' : 'CROSS JOIN',
+    "oi.backordered_qty > 0 AND o.stock_restored = 0 AND o.status IN ('pending', 'paid', 'processing')"], $r72qMatch[1])) : 'no SELECT found';
 assert_true($r72qIndex('order_items', 'idx_oi_backordered') && ($r72qMysql ? str_starts_with($r72qLinePlan, 'SIMPLE oi')
         : str_contains($r72qLinePlan, 'idx_oi_backordered') && !str_contains($r72qLinePlan, 'idx_orders_store')),
     "R72 medium 6: a stock increase finds the waiting lines by their index, not through every order of the store ({$r72qLinePlan})");

@@ -18,16 +18,7 @@ class BackorderAllocation {
         $skus = array_values(array_unique(array_filter(array_map('strval', $skus), static fn(string $sku): bool => $sku !== '')));
         if (!$skus) return 0;
         $db = Db::get();
-        // R72 (review round 31, medium 6): from the few waiting lines (idx_oi_backordered; CROSS JOIN keeps SQLite on that
-        // side, STRAIGHT_JOIN MySQL), not through every order of the store. Was: each stock increase read the store's whole
-        // order history. Not filtered by SKU in SQL: a bundle line waits for its components' SKUs (lineSkus(), attrs).
-        $join = self::waitingLineJoin();
-        $candidates = $db->prepare("SELECT oi.id, oi.order_id, oi.sku, oi.attrs FROM order_items oi {$join} orders o ON o.id = oi.order_id
-            WHERE o.store_id = :store AND oi.backordered_qty > 0 AND o.stock_restored = 0
-              AND o.status IN ('pending', 'paid', 'processing')
-            ORDER BY o.created_at, o.id, oi.id");
-        $candidates->execute([':store' => StoreContext::current()->id()]);
-        $rows = $candidates->fetchAll(PDO::FETCH_ASSOC);
+        $rows = self::waitingLines($skus);
         if (!$rows) return 0;
 
         $own = !$db->inTransaction();
@@ -35,9 +26,17 @@ class BackorderAllocation {
         try {
             $allocated = 0;
             $touched = [];
-            $wanted = array_flip($skus);
+            $dry = [];
             foreach ($rows as $row) {
-                if (!array_intersect_key(array_flip(self::lineSkus($row)), $wanted)) continue;
+                $lineSkus = array_values(array_intersect(self::lineSkus($row), $skus));
+                if (!$lineSkus) continue;
+                // R73: a SKU without stock left reserves nothing more: the lines still waiting for it alone are neither
+                // locked nor read (was: 5 units received for 20 000 waiting lines locked and read every one of them).
+                foreach ($lineSkus as $sku) if (!isset($dry[$sku]) && Warehouse::totalAvailable($sku) <= 0) $dry[$sku] = true;
+                if (!array_diff($lineSkus, array_keys($dry))) {
+                    if (count($dry) === count($skus)) break;
+                    continue;
+                }
                 if (!self::lockUnlessHeld((int)$row['order_id'])) continue;
                 $item = self::orderItem((int)$row['id']);
                 if ($item === null || (int)$item['backordered_qty'] <= 0) continue;
@@ -47,7 +46,10 @@ class BackorderAllocation {
                     $touched[(int)$row['order_id']] = true;
                 }
             }
-            foreach (array_keys($touched) as $orderId) Fulfillment::refreshOrderItemStatuses($orderId);
+            foreach (array_keys($touched) as $orderId) {
+                self::syncWaiting($orderId);
+                Fulfillment::refreshOrderItemStatuses($orderId);
+            }
             if ($allocated > 0) Warehouse::syncProductStock($skus);
             if ($own) $db->commit();
             return $allocated;
@@ -62,16 +64,106 @@ class BackorderAllocation {
      * order, or whose stock arrived without passing through allocate(). Returns the units allocated.
      */
     public static function sweep(): int {
-        $stmt = Db::get()->prepare('SELECT oi.sku, oi.attrs FROM order_items oi ' . self::waitingLineJoin() . " orders o ON o.id = oi.order_id
-            WHERE o.store_id = :store AND oi.backordered_qty > 0 AND o.stock_restored = 0
-              AND o.status IN ('pending', 'paid', 'processing')");
-        $stmt->execute([':store' => StoreContext::current()->id()]);
         $skus = [];
-        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $rows = self::waitingLines(null);
+        if ($rows && self::tracked()) {
+            // R73: a waiting line written around Orders::insertItems() is indexed here, so allocate() finds it from now on.
+            $stmt = Db::get()->prepare('SELECT DISTINCT order_item_id FROM order_item_waiting_skus WHERE store_id = :store');
+            $stmt->execute([':store' => StoreContext::current()->id()]);
+            $known = array_flip(array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)));
+            $missing = [];
+            foreach ($rows as $row) if (!isset($known[(int)$row['id']])) $missing[(int)$row['order_id']] = true;
+            foreach (array_keys($missing) as $orderId) self::syncWaiting($orderId);
+        }
+        foreach ($rows as $row) {
             foreach (self::lineSkus($row) as $sku) $skus[$sku] = true;
         }
         $skus = array_values(array_filter(array_map('strval', array_keys($skus)), static fn(string $sku): bool => Warehouse::totalAvailable($sku) > 0));
         return $skus ? self::allocate($skus) : 0;
+    }
+
+    /** R73: the SKU index of waiting lines (order_item_waiting_skus) is migrated. */
+    private static function tracked(): bool {
+        return Db::tableExists('order_item_waiting_skus');
+    }
+
+    /**
+     * Waiting lines of open orders of the active store, oldest order first: of these SKUs (null: all).
+     * R73 (review round 31, medium 6): read by store and SKU from order_item_waiting_skus, one row per SKU a line waits for
+     * (a bundle line: its waiting components). Was (R72): every waiting line of the store, whatever SKU it waits for —
+     * 20 000 open preorders of another SKU made a 199-row CSV import take 11 s on SQLite and 35-49 s on MySQL/MariaDB,
+     * holding the stock locks checkout waits for.
+     * @return list<array{id: int|string, order_id: int|string, sku: string, attrs: ?string}>
+     */
+    private static function waitingLines(?array $skus): array {
+        $db = Db::get();
+        $join = self::waitingLineJoin();
+        $open = "oi.backordered_qty > 0 AND o.stock_restored = 0 AND o.status IN ('pending', 'paid', 'processing')";
+        if ($skus === null || !self::tracked()) {
+            // R72: from the few waiting lines (idx_oi_backordered; CROSS JOIN keeps SQLite on that side, STRAIGHT_JOIN MySQL).
+            $stmt = $db->prepare("SELECT oi.id, oi.order_id, oi.sku, oi.attrs FROM order_items oi {$join} orders o ON o.id = oi.order_id
+                WHERE o.store_id = :store AND {$open} ORDER BY o.created_at, o.id, oi.id");
+            $stmt->execute([':store' => StoreContext::current()->id()]);
+            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            if ($skus === null) return $rows;
+            $wanted = array_flip($skus);
+            return array_values(array_filter($rows, static fn(array $row): bool => (bool)array_intersect_key(array_flip(self::lineSkus($row)), $wanted)));
+        }
+        $rows = [];
+        foreach (array_chunk($skus, 500) as $chunk) {
+            $in = implode(', ', array_fill(0, count($chunk), '?'));
+            $stmt = $db->prepare("SELECT oi.id, oi.order_id, oi.sku, oi.attrs, o.created_at FROM order_item_waiting_skus w
+                {$join} order_items oi {$join} orders o
+                WHERE w.store_id = ? AND w.sku IN ({$in}) AND oi.id = w.order_item_id AND o.id = oi.order_id AND {$open}");
+            $stmt->execute([StoreContext::current()->id(), ...$chunk]);
+            foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) $rows[(int)$row['id']] = $row;
+        }
+        usort($rows, static fn(array $a, array $b): int => [(string)$a['created_at'], (int)$a['order_id'], (int)$a['id']]
+            <=> [(string)$b['created_at'], (int)$b['order_id'], (int)$b['id']]);
+        return $rows;
+    }
+
+    /**
+     * R73: rebuild the order's rows of order_item_waiting_skus from its lines (after checkout, an edit of its items, or an
+     * allocation). Inside the caller's transaction.
+     */
+    public static function syncWaiting(int $orderId): void {
+        if (!self::tracked()) return;
+        $db = Db::get();
+        $db->prepare('DELETE FROM order_item_waiting_skus WHERE order_id = :order')->execute([':order' => $orderId]);
+        $stmt = $db->prepare('SELECT oi.id, oi.sku, oi.attrs, o.store_id FROM order_items oi JOIN orders o ON o.id = oi.order_id
+            WHERE oi.order_id = :order AND oi.backordered_qty > 0 AND o.stock_restored = 0');
+        $stmt->execute([':order' => $orderId]);
+        $insert = $db->prepare('INSERT INTO order_item_waiting_skus (order_item_id, sku, order_id, store_id) VALUES (?, ?, ?, ?)');
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $line) {
+            foreach (self::waitingSkus($line) as $sku) $insert->execute([(int)$line['id'], $sku, $orderId, (string)$line['store_id']]);
+        }
+    }
+
+    /**
+     * R73 (review round 31, medium 6): the order's stock was released or returned (cancelled, refunded, returned): its lines
+     * wait for nothing any more. Was: their backordered_qty stayed, so every stock increase read them again, forever.
+     */
+    public static function forgetOrder(int $orderId): void {
+        Db::get()->prepare('UPDATE order_items SET backordered_qty = 0 WHERE order_id = :order AND backordered_qty > 0')
+            ->execute([':order' => $orderId]);
+        if (self::tracked()) Db::get()->prepare('DELETE FROM order_item_waiting_skus WHERE order_id = :order')->execute([':order' => $orderId]);
+    }
+
+    /**
+     * @return list<string> the SKUs a waiting order line waits for: a bundle line its components still waiting (all of
+     * them when the snapshot names none), else its own SKU
+     */
+    public static function waitingSkus(array $item): array {
+        $attrs = json_decode((string)($item['attrs'] ?? '{}'), true) ?: [];
+        if (empty($attrs['_bundle_components'])) return [(string)$item['sku']];
+        $skus = [];
+        foreach ($attrs['_bundle_components'] as $line) {
+            if ((int)($line['backordered_qty'] ?? 0) > 0 || self::waitingQuantity((array)($line['allocations'] ?? [])) > 0) {
+                $skus[] = (string)$line['sku'];
+            }
+        }
+        return array_values(array_unique($skus ?: self::lineSkus($item)));
     }
 
     /**

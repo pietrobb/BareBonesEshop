@@ -32,6 +32,8 @@ final class PacketaTracking
     public const FAILURE_LIMIT = 5;
     /** R68: seconds one run may poll (all stores together); the rest waits for the next run. */
     public const TIME_BUDGET_SECONDS = 120;
+    /** R73: an open parcel older than RECENT_DAYS is asked about once in this many seconds (a recent one every run). */
+    public const OLDER_RECHECK_SECONDS = 86400;
 
     /**
      * Queue one tracking job when tracking is on and the last one was queued INTERVAL_SECONDS ago or longer. The marker is
@@ -68,6 +70,11 @@ final class PacketaTracking
         if (!PacketaSettings::trackingEnabled()) return $totals;
         // R68 (review round 27, low): one run shares a time budget and the count of consecutive Packeta failures.
         $run = ['deadline' => microtime(true) + self::TIME_BUDGET_SECONDS, 'failures' => 0, 'stopped' => false];
+        // R73 (review round 31, low 25): every open parcel not checked since the run began (an older one: for
+        // OLDER_RECHECK_SECONDS) is asked about, page by page; a run whose time budget ends goes on in a follow-up job with
+        // the same start. Was: one page of BATCH per store and run, so at most 800 parcels a day — 2000 open parcels of the
+        // last 30 days were each checked once in ~3 days.
+        $dueAt = (int)($payload['due_at'] ?? 0) ?: time();
         $previous = StoreContext::current();
         try {
             foreach (array_keys(Bootstrap::stores()['stores'] ?? []) as $storeCode) {
@@ -75,7 +82,7 @@ final class PacketaTracking
                 try {
                     Bootstrap::initStoreContext('/', '', (string)$storeCode);
                     if (!StoreContext::current()->allows('shipping')) continue;
-                    foreach (self::pollStore(null, self::BATCH, $run) as $key => $count) {
+                    foreach (self::pollDue(null, $run, $dueAt) as $key => $count) {
                         if ($key !== 'stopped') $totals[$key] += $count;
                     }
                 } catch (JobLeaseLost $e) {
@@ -87,6 +94,26 @@ final class PacketaTracking
         } finally {
             StoreContext::activate($previous);
         }
+        $totals['stopped'] = $run['stopped'];
+        // Stopped by the time budget, not by Packeta failing: the parcels still due wait for the follow-up job only.
+        if ($run['stopped'] && $run['failures'] < self::FAILURE_LIMIT) JobQueue::push(self::JOB, ['due_at' => $dueAt], 8);
+        return $totals;
+    }
+
+    /**
+     * R73: poll the current store's open parcels page by page until none is due at $dueAt (pollStore()) or the run stops.
+     * Each asked parcel is touched, so every page is new and the loop ends.
+     * @param array{deadline: ?float, failures: int, stopped: bool} $run
+     * @param-out array{deadline: ?float, failures: int, stopped: bool} $run
+     * @return array{polled: int, updated: int, flagged: int, stopped: bool}
+     */
+    public static function pollDue(?ShippingAdapter $adapter, array &$run, int $dueAt): array
+    {
+        $totals = ['polled' => 0, 'updated' => 0, 'flagged' => 0, 'stopped' => false];
+        do {
+            $page = self::pollStore($adapter, self::BATCH, $run, $dueAt);
+            foreach (['polled', 'updated', 'flagged'] as $key) $totals[$key] += $page[$key];
+        } while ($page['polled'] > 0 && !$run['stopped']);
         $totals['stopped'] = $run['stopped'];
         return $totals;
     }
@@ -104,7 +131,7 @@ final class PacketaTracking
      * @param-out array{deadline: ?float, failures: int, stopped: bool} $run
      * @return array{polled: int, updated: int, flagged: int, stopped: bool}
      */
-    public static function pollStore(?ShippingAdapter $adapter = null, int $limit = self::BATCH, ?array &$run = null): array
+    public static function pollStore(?ShippingAdapter $adapter = null, int $limit = self::BATCH, ?array &$run = null, ?int $dueAt = null): array
     {
         $run ??= ['deadline' => null, 'failures' => 0, 'stopped' => false];
         $counts = ['polled' => 0, 'updated' => 0, 'flagged' => 0, 'stopped' => false];
@@ -123,18 +150,21 @@ final class PacketaTracking
             : "l.status IN ({$open})";
         // Pick-up point and home-delivery packets alike: both are tracked by packetStatus.
         $limit = max(1, min(1000, $limit));
-        $select = static function (string $age, int $count) use ($db, $codes, $join, $state, $shipped, $store): array {
+        $select = static function (string $age, int $count, ?int $checkedBefore) use ($db, $codes, $join, $state, $shipped, $store): array {
+            // R73: within a run (handleJob) only the parcels not checked since $checkedBefore are due.
+            $due = $checkedBefore === null ? '' : " AND COALESCE(l.updated_at, '') < ?";
             $stmt = $db->prepare("SELECT l.id, l.order_id, o.order_number, l.awb, l.status, l.carrier" . ($codes ? ', l.carrier_status_code, l.carrier_returning' : '') . " FROM shipping_labels l
                 JOIN orders o ON o.id = l.order_id AND o.store_id = l.store_id{$join}
-                WHERE l.store_id = ? AND l.carrier IN ('packeta', 'packeta_home') AND {$state} AND {$shipped} AND COALESCE(l.created_at, '') {$age} ?
+                WHERE l.store_id = ? AND l.carrier IN ('packeta', 'packeta_home') AND {$state} AND {$shipped} AND COALESCE(l.created_at, '') {$age} ?{$due}
                 ORDER BY l.updated_at, l.id LIMIT {$count}");
-            $stmt->execute([$store, ...self::OPEN_STATUSES, gmdate('Y-m-d H:i:s', time() - self::RECENT_DAYS * 86400)]);
+            $stmt->execute([$store, ...self::OPEN_STATUSES, gmdate('Y-m-d H:i:s', time() - self::RECENT_DAYS * 86400),
+                ...($checkedBefore === null ? [] : [gmdate('Y-m-d H:i:s', $checkedBefore)])]);
             return $stmt->fetchAll(PDO::FETCH_ASSOC);
         };
         // R71 (review round 30, medium 7): the parcels of the last RECENT_DAYS first (three quarters of the batch), the older
         // open ones (a backlog of parcels never closed) in the rest, each part least recently checked first and filling what
         // the other leaves. Was: oldest check first over all, so behind 28 000 old open parcels a new one waited ~36 days.
-        [$recent, $older] = [$select('>=', $limit), $select('<', $limit)];
+        [$recent, $older] = [$select('>=', $limit, $dueAt), $select('<', $limit, $dueAt === null ? null : $dueAt - self::OLDER_RECHECK_SECONDS)];
         $recentTake = max(min(count($recent), $limit - intdiv($limit, 4)), $limit - count($older));
         $labels = array_slice($recent, 0, $recentTake);
         $labels = array_merge($labels, array_slice($older, 0, $limit - count($labels)));
