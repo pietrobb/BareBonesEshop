@@ -1273,7 +1273,8 @@ class PaymentService {
      */
     public static function adminPaymentExcess(array $order, string $newStatus, int $amount): int {
         if ($newStatus !== 'paid' || (string)($order['status'] ?? '') === 'cancelled' || $amount <= 0) return 0;
-        return max(0, $amount - self::debt($order));
+        // R74 (capability review 800): the cash collected at the door is covered by the amount, not added to it.
+        return max(0, $amount - self::debt($order) - self::codCollected($order));
     }
 
     /**
@@ -1388,8 +1389,10 @@ class PaymentService {
             $atDoor = self::codCollected($current);
             // No amount entered: what it owes (the order total for money on an order cancelled whole).
             $paid = $amount > 0 ? $amount : ($cancelled && $owed === 0 && $atDoor === 0 ? (int)$current['total'] : $owed);
-            if (!self::applyTransition($current, 'paid', 'admin.paid', $paid + $atDoor, $key, ['actor' => $actor, 'note' => $note, 'owed' => $owed, 'cod_collected' => $atDoor])) return false;
-            $flagged = max(0, $paid - $owed);
+            // R74 (capability review 800): the amount entered covers that cash first, not on top of it: the carrier's 80 €
+            // remittance of a delivered parcel is the cash collected. Was: booked 80 + 80 € and 50 € flagged for a refund.
+            if (!self::applyTransition($current, 'paid', 'admin.paid', max($paid, $owed + $atDoor), $key, ['actor' => $actor, 'note' => $note, 'owed' => $owed, 'cod_collected' => $atDoor])) return false;
+            $flagged = max(0, $paid - $owed - $atDoor);
             if ($flagged > 0 && $cancelled) {
                 // No gateway session captured it: flagged for a manual refund (above the shipped part it pays, if any).
                 self::flagManualRefundWithin($current, $flagged, 'payment.captured_after_cancel: Admin payment' . ($owed > 0 ? ' above the shipped part' : '') . ': ' . $note);

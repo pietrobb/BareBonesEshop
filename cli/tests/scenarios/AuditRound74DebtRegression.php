@@ -154,6 +154,25 @@ try {
     assert_equals([[['cancelled_unpaid', 3000], ['paid', 11000]], 0, 'paid'],
         [$r74dLedger($r74dTwoAdmin), PaymentService::owedAfterCancel(Orders::byId($r74dTwoAdmin)), (string)Orders::byId($r74dTwoAdmin)['payment_status']],
         'R74 capability 799: the ledger holds the 80 € paid at the door with the 30 € once, the last delivery books nothing more');
+
+    // R74 (capability review 800): the carrier's remittance of the first parcel's 80 € recorded by hand while the second is on
+    // its way is the cash collected at the door, not money on top of it: booked once, nothing flagged.
+    $r74dRemit = $r74dOrder('r74d-cod-two-remit', 'cod');
+    $r74dRemitFirst = $r74dShip($r74dRemit, [0 => 2], 8000);
+    $r74dShip($r74dRemit, [1 => 1], 3000);
+    $r74dDeliver($r74dRemitFirst);
+    OrderWorkflow::transition($r74dRemit, 'cancelled', 'R74D rest out of stock');
+    assert_equals([false, [['cancelled_unpaid', 3000], ['paid', 11000]]],
+        [PaymentService::recordAdminPayment(Orders::byId($r74dRemit), 'paid', 8000, 'carrier remittance parcel 1', 'r74d-admin'), $r74dLedger($r74dRemit)],
+        'R74 capability 800: the 80 € remittance of a cancelled order books what it charges once, no refund flagged and no incident (was: 160 € paid, 50 € flagged for a refund, a critical incident)');
+    $r74dRemitOpen = $r74dOrder('r74d-cod-open-remit', 'cod');
+    $r74dRemitOpenFirst = $r74dShip($r74dRemitOpen, [0 => 2], 8000);
+    $r74dShip($r74dRemitOpen, [1 => 1], 3000);
+    $r74dDeliver($r74dRemitOpenFirst);
+    assert_equals([0, false, [['paid', 14000]]],
+        [PaymentService::adminPaymentExcess(Orders::byId($r74dRemitOpen), 'paid', 8000),
+            PaymentService::recordAdminPayment(Orders::byId($r74dRemitOpen), 'paid', 8000, 'carrier remittance parcel 1', 'r74d-admin'), $r74dLedger($r74dRemitOpen)],
+        'R74 capability 800: on an order not cancelled the 80 € remittance is no overpayment either: the order total booked once, nothing flagged (was: 160 € paid, 20 € flagged as an overpayment)');
 } catch (Throwable $e) {
     $r74dFail('medium 3', $e);
 }
