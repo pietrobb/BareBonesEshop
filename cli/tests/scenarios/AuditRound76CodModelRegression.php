@@ -194,3 +194,74 @@ try {
 } catch (Throwable $e) {
     $r76cFail('refused parcel came back', $e);
 }
+
+try {
+    // --- Medium 4, low 7: the upgrade migration 20261205090000 on orders in flight. A unit counts as paid at the door only
+    // when its parcel was delivered by the time the return was credited --------------------------------------------------
+    $r76cMigration = require TEST_CLI_DIR . '/../migrations/20261205090000_cod_door_cash_returns_paid_out.php';
+    $r76cMigrate = static function () use ($pdo, $r76cMigration): void {
+        $r76cMigration->up($pdo, !Db::isMysql());
+    };
+    $r76cRefundAt = static fn(int $orderId): string => (string)$pdo->query("SELECT MAX(created_at) FROM order_refunds WHERE order_id = {$orderId}")->fetchColumn();
+    $r76cShift = static fn(string $at, int $seconds): string => gmdate('Y-m-d H:i:s', (int)strtotime($at . ' UTC') + $seconds);
+    $r76cState = static fn(int $orderId, int $rma): array => [$r76cRefunds($orderId), (string)Rma::byId($rma)['status'],
+        array_sum(array_map('intval', array_column(Rma::items($rma), 'refunded_quantity'))),
+        (int)$pdo->query("SELECT COALESCE(SUM(amount), 0) FROM payment_transactions WHERE order_id = {$orderId} AND status = 'refund_manual_required'")->fetchColumn()];
+
+    // Medium 4: C x3 one unit per parcel, the rest cancelled, parcel 2 refused; the customer's return of one unit credited
+    // against the debt before parcel 1 was delivered stays so (was: turned into a 10 € payout, the order "owing" again).
+    $r76cEarly = $r76cOrder('r76c-early', [[97651, 'R76C-C', 3, 1000]]);
+    $r76cEarlyFirst = $r76cShip($r76cEarly, [0 => 1], 1000);
+    $r76cEarlySecond = $r76cShip($r76cEarly, [0 => 1], 1000);
+    OrderWorkflow::transition($r76cEarly, 'cancelled', 'R76C rest out of stock');
+    $r76cTrack($r76cEarlySecond, 'failed');
+    $r76cEarlyRma = $r76cOpen($r76cEarly, [0 => 1]);
+    $r76cCredit($r76cEarly, $r76cEarlyRma);
+    $r76cTrack($r76cEarlyFirst, 'delivered');
+    $pdo->prepare('UPDATE shipments SET delivered_at = ? WHERE id = ?')->execute([$r76cShift($r76cRefundAt($r76cEarly), 3600), $r76cEarlyFirst]);
+    $r76cEarlyBefore = $r76cState($r76cEarly, $r76cEarlyRma);
+    $r76cMigrate();
+    assert_equals($r76cEarlyBefore, $r76cState($r76cEarly, $r76cEarlyRma),
+        'R76 medium 4: a return credited against the debt before any parcel of its units was delivered is left as it is (was: a 10 € payout of goods never paid, the carrier\'s remittance refused)');
+
+    // Low 7a: C x2 (parcel 1, 20 €) delivered and P x1 (parcel 2, 30 €) refused credited in one credit note against the
+    // debt (the code before R74): it stays so, and the 20 € paid at the door is flagged to be paid back by hand.
+    $r76cOne = $r76cOrder('r76c-one', [[97651, 'R76C-C', 2, 1000], [97652, 'R76C-P', 1, 3000]]);
+    $r76cOneFirst = $r76cShip($r76cOne, [0 => 2], 2000);
+    $r76cOneSecond = $r76cShip($r76cOne, [1 => 1], 3000);
+    $r76cTrack($r76cOneSecond, 'failed');
+    OrderWorkflow::transition($r76cOne, 'cancelled', 'R76C customer cancelled after shipping');
+    $r76cOneItems = Orders::items($r76cOne);
+    [$r76cOneOk, $r76cOneRma, $r76cOneError] = Rma::create($r76cOne, null, 'parcels back', [(int)$r76cOneItems[0]['id'] => 2, (int)$r76cOneItems[1]['id'] => 1], 'SK6807200002891987426353');
+    assert_true($r76cOneOk, 'R76 low 7a: the shop opens the return of both parcels (' . (string)$r76cOneError . ')');
+    $r76cCredit($r76cOne, (int)$r76cOneRma);
+    $pdo->prepare("UPDATE shipments SET tracking_status = 'delivered', delivered_at = ? WHERE id = ?")->execute([$r76cShift($r76cRefundAt($r76cOne), -3600), $r76cOneFirst]);
+    assert_equals([[5000, 'succeeded', $r76cReceivable]], $r76cRefunds($r76cOne), 'R76 low 7a: the order as the code before R74 left it, one credit note set against the debt');
+    $r76cMigrate();
+    $r76cOneAfter = $r76cState($r76cOne, (int)$r76cOneRma);
+    assert_equals([[[5000, 'succeeded', $r76cReceivable]], 'refunded', 3, 2000], $r76cOneAfter,
+        'R76 low 7a: the credit note of paid and refused units stays set against the debt, its 20 € paid at the door flagged to be paid back (was: skipped, never paid back)');
+
+    // Low 7b: the shop's return of the refused P left awaiting a payout by R75 (its refunds not set against the debt then)
+    // is set against the debt: nothing was paid for it.
+    $r76cWait = $r76cOrder('r76c-wait', [[97651, 'R76C-C', 2, 1000], [97652, 'R76C-P', 1, 3000]]);
+    $r76cTrack($r76cShip($r76cWait, [0 => 2], 2000), 'delivered');
+    $r76cWaitSecond = $r76cShip($r76cWait, [1 => 1], 3000);
+    OrderWorkflow::transition($r76cWait, 'cancelled', 'R76C customer cancelled after shipping');
+    $r76cTrack($r76cWaitSecond, 'failed');
+    [, $r76cWaitRma] = Rma::create($r76cWait, null, 'refused parcel back', [(int)Orders::items($r76cWait)[1]['id'] => 1], 'SK6807200002891987426353');
+    $r76cCredit($r76cWait, (int)$r76cWaitRma);
+    $pdo->prepare("UPDATE order_refunds SET status = 'pending', payment_reference = NULL WHERE order_id = ?")->execute([$r76cWait]);
+    $pdo->prepare('UPDATE rma_items SET refunded_quantity = 0 WHERE rma_id = ?')->execute([(int)$r76cWaitRma]);
+    $pdo->prepare("UPDATE rma_requests SET status = 'received' WHERE id = ?")->execute([(int)$r76cWaitRma]);
+    $r76cMigrate();
+    $r76cWaitAfter = $r76cState($r76cWait, (int)$r76cWaitRma);
+    assert_equals([[[3000, 'succeeded', $r76cReceivable]], 'refunded', 1, 0], $r76cWaitAfter,
+        'R76 low 7b: the refused parcel\'s return awaiting a payout is set against the debt, its unit refunded, the return closed (was: 30 € awaiting a payout never paid)');
+
+    $r76cMigrate();
+    assert_equals([$r76cEarlyBefore, $r76cOneAfter, $r76cWaitAfter], [$r76cState($r76cEarly, $r76cEarlyRma), $r76cState($r76cOne, (int)$r76cOneRma), $r76cState($r76cWait, (int)$r76cWaitRma)],
+        'R76 medium 4, low 7: the migration run again changes nothing');
+} catch (Throwable $e) {
+    $r76cFail('upgrade', $e);
+}

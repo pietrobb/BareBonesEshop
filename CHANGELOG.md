@@ -710,7 +710,13 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   parcel delivered and paid at the door, that an earlier version credited against the order's debt and left waiting for
   nothing, goes back to "Awaiting manual payout" for what the door collected; a split line takes the delivered units first
   for a return the customer opened and the refused units first for one the shop opened. Returns already paid out keep
-  their state.
+  their state. Review round 34: a unit counts as paid at the door only if its parcel was delivered before the return was
+  credited, so a return credited before that stays set against the debt. One credit note of delivered and refused units
+  stays set against the debt; the part paid at the door is listed as an overpayment to pay back by hand. A return of a
+  refused parcel still waiting for a payout is set against the debt.
+- **Migration** `20261206090000_rma_parcel_attribution` (review round 34): adds `rma_items.paid_quantity` (the units of
+  a return that came in a delivered cash-on-delivery parcel, recorded when the return is opened) and
+  `rma_requests.shipment_id` (the refused parcel a return was opened for).
 
 ### Changes
 
