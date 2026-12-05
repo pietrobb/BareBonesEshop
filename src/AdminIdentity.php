@@ -301,24 +301,6 @@ class AdminIdentity {
         return true;
     }
 
-    /**
-     * R74 (review round 32, medium 1): a TOTP code of one of $encryptedSecrets (the second factors the live database had before
-     * a restore, BackupAdmin::preRestoreSecrets()), counted, locked and single-use on the signed-in account as confirmMfa().
-     * Recovery codes do not count: they are the restored database's.
-     */
-    public static function confirmMfaWith(int $accountId, array $encryptedSecrets, string $code): bool {
-        if (self::accountById($accountId) === null || $encryptedSecrets === [] || trim($code) === '' || !self::claimMfaAttempt($accountId)) return false;
-        foreach ($encryptedSecrets as $encrypted) {
-            $counter = self::totpCounter((string)$encrypted, $code);
-            if ($counter === null) continue;
-            if (!self::claimTotpCounter($accountId, $counter)) break;
-            Db::get()->prepare('UPDATE admin_accounts SET failed_attempts=0, locked_until=NULL WHERE id=:id')->execute([':id' => $accountId]);
-            return true;
-        }
-        Logger::warning('admin.mfa_confirm_failed', ['account_id' => $accountId, 'before_restore' => true]);
-        return false;
-    }
-
     public static function revokeSession(string $sessionId): void {
         if (!self::available() || $sessionId === '') return;
         Db::get()->prepare('UPDATE admin_sessions SET revoked_at=:revoked WHERE id=:id AND revoked_at IS NULL')

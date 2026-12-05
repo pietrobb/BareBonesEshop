@@ -118,6 +118,7 @@ final class RestoreRun
                 $res = PrivateOwner::run(static fn(): array => BackupService::restore($remotePath, [
                     'skip_snapshot'   => $skipSnapshot,
                     'writers_stopped' => $writersStopped,
+                    'snapshot_trigger' => (bool)($opts['admin'] ?? false) ? BackupService::ADMIN_RESTORE_TRIGGER : 'auto',
                 ]));
             } catch (\Throwable $e) {
                 $warn('RESTORE FAILED: ' . $e->getMessage() . "\n");

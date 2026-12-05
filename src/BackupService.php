@@ -1259,7 +1259,7 @@ class BackupService
         $snapshotPath = null;
         if (!$skipSnapshot) {
             try {
-                $snapshotPath = self::takeRestoreSnapshot($remotePath);
+                $snapshotPath = self::takeRestoreSnapshot($remotePath, $opts);
             } catch (\Throwable $e) {
                 self::log('Restore: pre-snapshot failed: ' . $e->getMessage());
                 throw new RuntimeException('Pre-restore snapshot failed: ' . $e->getMessage(), 0, $e);
@@ -1631,7 +1631,7 @@ class BackupService
             $snapshotPath = null;
             try {
                 $rollback = self::recoveryPath($mysql->database());
-                $snapshotPath = self::takeRestoreSnapshot($remotePath);
+                $snapshotPath = self::takeRestoreSnapshot($remotePath, $opts);
                 self::downloadVerified($snapshotPath, $rollback);
                 @chmod($rollback, 0600);
             } catch (\Throwable $e) {
@@ -2473,10 +2473,13 @@ class BackupService
         FileSystem::removeTree($path);
     }
 
+    /** R75 (review round 33, low 3): the trigger of a snapshot an admin restore took (BackupAdmin::readMfaFloor()). */
+    public const ADMIN_RESTORE_TRIGGER = 'admin-restore';
+
     /** Store a copy of live before a restore from $sourcePath; returns its remote path. */
-    private static function takeRestoreSnapshot(string $sourcePath): string
+    private static function takeRestoreSnapshot(string $sourcePath, array $opts): string
     {
-        $snap = self::create(['label' => self::SNAPSHOT_LABEL, 'trigger' => 'auto']);
+        $snap = self::create(['label' => self::SNAPSHOT_LABEL, 'trigger' => ($opts['snapshot_trigger'] ?? '') === self::ADMIN_RESTORE_TRIGGER ? self::ADMIN_RESTORE_TRIGGER : 'auto']);
         $snapshotPath = (string)($snap['remote_path'] ?? '');
         self::pruneSnapshots(5, $sourcePath);
         return $snapshotPath;
