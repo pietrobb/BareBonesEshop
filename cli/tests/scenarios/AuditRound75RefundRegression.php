@@ -138,3 +138,33 @@ try {
 } catch (Throwable $e) {
     $r75rFail('split line', $e);
 }
+
+try {
+    // --- R75 (low 4): an order in flight at the upgrade: before R74 the return of goods paid at the door was credited
+    // against the "debt" (succeeded 'unpaid-invoice'); the migration turns it into the payout it is now ------------------
+    $r75rOld = $r75rOrder('r75r-upgrade');
+    $r75rOldFirst = $r75rShip($r75rOld, [0 => 2], 8000);
+    $r75rOldSecond = $r75rShip($r75rOld, [1 => 1], 3000);
+    $r75rTrack($r75rOldFirst, 'delivered');
+    OrderWorkflow::transition($r75rOld, 'cancelled', 'R75R rest out of stock');
+    $r75rTrack($r75rOldSecond, 'failed');
+    $r75rReturn($r75rOld, [1 => 1]);
+    [$r75rOldRma] = $r75rReturn($r75rOld, [0 => 2]);
+    $r75rOldRefund = (int)$pdo->query("SELECT id FROM order_refunds WHERE order_id = {$r75rOld} AND status = 'pending'")->fetchColumn();
+    // What the code before R74 did with it: set against the unpaid invoice, its units refunded, the return closed.
+    Rma::completeRefund($r75rOldRefund, ManualRefundPayout::RECEIVABLE_REFERENCE);
+    assert_equals([[3000, 'succeeded', $r75rReceivable], [8000, 'succeeded', $r75rReceivable]], $r75rItemRefunds($r75rOld),
+        'R75 low 4: the order as the code before R74 left it, both returns set against the debt');
+    $r75rMigration = require TEST_CLI_DIR . '/../migrations/20261205090000_cod_door_cash_returns_paid_out.php';
+    $r75rMigration->up($pdo, !Db::isMysql());
+    $r75rAfter = [$r75rItemRefunds($r75rOld), (string)Rma::byId($r75rOldRma)['status'], array_sum(array_map('intval', array_column(Rma::items($r75rOldRma), 'refunded_quantity')))];
+    assert_equals([[[3000, 'succeeded', $r75rReceivable], [8000, 'pending', '']], 'received', 0], $r75rAfter,
+        'R75 low 4: the return of the goods paid at the door awaits its payout again (its units not refunded, the return open); the refused parcel\'s stays set against the debt (was: the customer\'s 80 € never paid back)');
+    $r75rMigration->up($pdo, !Db::isMysql());
+    assert_equals($r75rAfter, [$r75rItemRefunds($r75rOld), (string)Rma::byId($r75rOldRma)['status'], array_sum(array_map('intval', array_column(Rma::items($r75rOldRma), 'refunded_quantity')))],
+        'R75 low 4: the migration run again changes nothing');
+    assert_equals(true, ManualRefundPayout::confirm($r75rOld, $r75rOldRefund, 'r75r-admin', 'sent by transfer'),
+        'R75 low 4: the admin confirms the payout');
+} catch (Throwable $e) {
+    $r75rFail('upgrade', $e);
+}
