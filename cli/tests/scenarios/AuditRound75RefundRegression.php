@@ -195,6 +195,33 @@ try {
 }
 
 try {
+    // --- R75 (low 7): the refused parcel's B credited against the debt before parcel 1 (A x2, 80 €) is delivered: the order
+    // owes 0 and its door holds 80 €; the carrier's 79 € (its fee kept) is short, and what is recorded is what was entered -
+    $r75rShort = $r75rOrder('r75r-short');
+    $r75rShortFirst = $r75rShip($r75rShort, [0 => 2], 8000);
+    $r75rShortSecond = $r75rShip($r75rShort, [1 => 1], 3000);
+    OrderWorkflow::transition($r75rShort, 'cancelled', 'R75R rest out of stock');
+    $r75rTrack($r75rShortSecond, 'failed');
+    $r75rReturn($r75rShort, [1 => 1]);
+    $r75rTrack($r75rShortFirst, 'delivered');
+    $r75rShortOrder = Orders::byId($r75rShort);
+    $r75rShortRefused = false;
+    try {
+        PaymentService::recordAdminPayment($r75rShortOrder, 'paid', 7900, 'carrier remittance less fee', 'r75r-admin');
+    } catch (InvalidArgumentException) {
+        $r75rShortRefused = true;
+    }
+    assert_equals([0, 100, true, [['cancelled_unpaid', 3000]]],
+        [PaymentService::debt($r75rShortOrder), PaymentService::adminPaymentShortfall($r75rShortOrder, 'paid', 7900), $r75rShortRefused, $r75rLedger($r75rShort)],
+        'R75 low 7: 79 € for the 80 € collected at the door of a cancelled order owing nothing else is 1 € short and refused (was: accepted and booked as 80 €)');
+    assert_equals([false, [['cancelled_unpaid', 3000], ['paid', 8000]]],
+        [PaymentService::recordAdminPayment(Orders::byId($r75rShort), 'paid', 8000, 'carrier remittance parcel 1', 'r75r-admin'), $r75rLedger($r75rShort)],
+        'R75 low 7: the 80 € collected is recorded as entered, nothing flagged');
+} catch (Throwable $e) {
+    $r75rFail('cod shortcut', $e);
+}
+
+try {
     // --- R75 (low 6): forints (whole units), A 4 999 Ft x3 at the standard rate and B 1 299 Ft x2 at the reduced rate, 15 %
     // off; paid, A x2 and B x1 shipped, the rest cancelled and refunded in whole forints, then the shipped units returned:
     // the rest's credit note rounds the rate the return gives the rounding back at, so the order nets to 0 Ft ----------

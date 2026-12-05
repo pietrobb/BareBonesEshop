@@ -1264,7 +1264,10 @@ class PaymentService {
         // R71 (review round 30, medium 11): returns credited on the unpaid invoice lowered what it owes (InvoiceService::credit()).
         // R74 (review round 32, medium 4): what it owes is debt(), the definition every reader of the debt shares.
         $owed = (string)($order['status'] ?? '') === 'cancelled' ? self::owedAfterCancel($order) : self::debt($order);
-        if ($owed === 0 && (string)($order['status'] ?? '') === 'cancelled') return 0;
+        // R75 (review round 33, low 7): an order cancelled whole (nothing owed, no cash collected at the door) takes any
+        // amount, all of it flagged for a refund. Was: also one whose delivered parcel collected cash, its 79 € remittance
+        // then booked as the 80 € collected.
+        if ($owed === 0 && (string)($order['status'] ?? '') === 'cancelled' && self::codCollected($order) === 0) return 0;
         // R74 (capability review 801): the amount is all the money received, the cash collected at the door (not in debt())
         // included. Was: compared with debt() alone, so the carrier's 80 € remittance of that cash "paid" the 60 € still owed
         // and the order was booked paid 140 €.
@@ -1394,8 +1397,9 @@ class PaymentService {
             // No amount entered: what it owes (the order total for money on an order cancelled whole).
             $paid = $amount > 0 ? $amount : ($cancelled && $owed === 0 && $atDoor === 0 ? (int)$current['total'] : $owed + $atDoor);
             // R74 (capability review 800/801): the amount entered is all the money received, that cash included, never added
-            // on top of it (was: 80 + 80 € booked, 50 € flagged); adminPaymentShortfall() makes it cover both.
-            if (!self::applyTransition($current, 'paid', 'admin.paid', max($paid, $owed + $atDoor), $key, ['actor' => $actor, 'note' => $note, 'owed' => $owed, 'cod_collected' => $atDoor])) return false;
+            // on top of it (was: 80 + 80 € booked, 50 € flagged); adminPaymentShortfall() makes it cover both. R75 (review round
+            // 33, low 7): booked as entered, never raised to what it owes (was: 79 € entered, 80 € booked).
+            if (!self::applyTransition($current, 'paid', 'admin.paid', $paid, $key, ['actor' => $actor, 'note' => $note, 'owed' => $owed, 'cod_collected' => $atDoor])) return false;
             $flagged = max(0, $paid - $owed - $atDoor);
             if ($flagged > 0 && $cancelled) {
                 // No gateway session captured it: flagged for a manual refund (above the shipped part it pays, if any).
