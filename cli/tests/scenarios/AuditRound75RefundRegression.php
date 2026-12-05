@@ -26,7 +26,8 @@ try {
 
     $r75rLine = static fn(int $id, string $sku, int $qty, int $price): array => ['product_id' => $id, 'variant_id' => null, 'sku' => $sku, 'name' => $sku, 'qty' => $qty, 'price' => $price, 'attrs' => []];
     // A x2 (80 €) and B x2 (60 €) by cash on delivery, accepted and unpaid, its invoice issued (140 €).
-    $r75rOrder = static function (string $code) use ($pdo, $r75rLine): int {
+    // $off: cents off the A line (a discount that leaves its gross odd: 79,99 € for two units).
+    $r75rOrder = static function (string $code, int $off = 0) use ($pdo, $r75rLine): int {
         $orderId = Orders::create([$r75rLine(97551, 'R75R-A', 2, 4000), $r75rLine(97552, 'R75R-B', 2, 3000)],
             ['name' => 'R75R', 'email' => $code . '@example.test', 'phone' => '', 'address' => [], 'shipping_cost' => 0, 'tax_amount' => 0, 'coupon_discount' => 0, 'currency' => 'eur'], 'bank_transfer');
         $context = ['seller_country' => 'SK', 'customer_country' => 'SK', 'tax_provider' => 'vat'];
@@ -34,9 +35,10 @@ try {
             'total' => $price * $qty, 'available' => true, 'currency_mismatch' => false, 'product_type' => 'simple', 'vat_class' => 'standard', 'currency' => 'eur',
             'price_formatted' => '', 'total_formatted' => ''];
         $vatItems = Cart::applyVat(['items' => [$vatLine(97551, 'R75R-A', 2, 4000), $vatLine(97552, 'R75R-B', 2, 3000)], 'subtotal' => 14000, 'currency' => 'eur'], $context)['items'];
-        $snapshot = VatService::buildSnapshot($vatItems, $context, ['currency' => 'eur', 'effective_date' => ShopTime::date('Y-m-d')]);
-        $pdo->prepare("UPDATE orders SET status = 'processing', payment_method = 'cod', payment_method_snapshot = ?, vat_scenario = 'domestic', financial_snapshot = ? WHERE id = ?")
-            ->execute([json_encode(['code' => 'cod', 'service_type' => 'cod']), json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $orderId]);
+        $snapshot = VatService::buildSnapshot($vatItems, $context, ['currency' => 'eur', 'effective_date' => ShopTime::date('Y-m-d')]
+            + ($off > 0 ? ['discount' => $off, 'line_discounts' => [0 => $off]] : []));
+        $pdo->prepare("UPDATE orders SET status = 'processing', payment_method = 'cod', payment_method_snapshot = ?, vat_scenario = 'domestic', financial_snapshot = ?, total = total - ? WHERE id = ?")
+            ->execute([json_encode(['code' => 'cod', 'service_type' => 'cod']), json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $off, $orderId]);
         assert_true(InvoiceService::issue($orderId) !== null, 'R75 refund: the invoice of the accepted order is issued');
         return $orderId;
     };
@@ -167,4 +169,27 @@ try {
         'R75 low 4: the admin confirms the payout');
 } catch (Throwable $e) {
     $r75rFail('upgrade', $e);
+}
+
+try {
+    // --- R75 (low 14): A x2 at 79,99 € shipped one unit per parcel, the rest (B x2) cancelled: the parcels collect the
+    // shipped slice exactly, so the rest charged nothing equals its closing credit note ------------------------------
+    $r75rCent = $r75rOrder('r75r-cent', 1);
+    $r75rCentParcels = [];
+    foreach ([1, 2] as $r75rN) {
+        $r75rItems = Orders::items($r75rCent);
+        $r75rParcel = Fulfillment::createShipment($r75rCent, $r75rWh, [['order_item_id' => (int)$r75rItems[0]['id'], 'sku' => 'R75R-A', 'quantity' => 1]], 'r75r-cent-' . $r75rN);
+        Fulfillment::ship($r75rParcel, 'gls', 'R75RC' . $r75rParcel);
+        $pdo->prepare('UPDATE shipments SET cod_amount = ? WHERE id = ?')->execute([ShippingService::parcelCodAmount(Orders::byId($r75rCent), $r75rParcel), $r75rParcel]);
+        $r75rCentParcels[] = $r75rParcel;
+    }
+    assert_equals(7999, (int)$pdo->query("SELECT SUM(cod_amount) FROM shipments WHERE order_id = {$r75rCent}")->fetchColumn(),
+        'R75 low 14: the two parcels of A together collect the line\'s 79,99 € (was: 39,99 € each, 79,98 €)');
+    OrderWorkflow::transition($r75rCent, 'cancelled', 'R75R rest out of stock');
+    $r75rClosure = InvoiceService::creditClosure($r75rCent);
+    $r75rDocs = (int)$pdo->query("SELECT COALESCE(SUM(total_gross), 0) FROM invoices WHERE order_id = {$r75rCent} AND status = 'issued'")->fetchColumn();
+    assert_equals([6000, 7999, 7999], [-(int)($r75rClosure['total_gross'] ?? 0), PaymentService::chargedTotal(Orders::byId($r75rCent)), $r75rDocs],
+        'R75 low 14: the rest is charged nothing and credited 60 €, the documents are the 79,99 € charged (was: 60,01 € uncharged, documents 1 cent above the money)');
+} catch (Throwable $e) {
+    $r75rFail('cent', $e);
 }
