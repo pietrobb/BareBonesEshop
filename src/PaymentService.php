@@ -1291,7 +1291,10 @@ class PaymentService {
      */
     public static function owedAfterCancel(array $order): int {
         if ((string)($order['status'] ?? '') !== 'cancelled' || (string)($order['payment_status'] ?? '') !== 'cancelled') return 0;
-        if (self::chargedTotal($order) >= (int)$order['total']) return 0;
+        // R76 (review round 34, medium 3): nothing is owed when nothing shipped; an order cancelled after every parcel
+        // shipped (no rest left uncharged) owes its shipped goods like a part-shipped one. Was: 0 whenever nothing was left
+        // uncharged, so the return of a refused parcel was paid out though its cash was never collected.
+        if (self::chargedTotal($order) >= (int)$order['total'] && !Fulfillment::hasShippedPart((int)$order['id'])) return 0;
         return self::debt($order);
     }
 

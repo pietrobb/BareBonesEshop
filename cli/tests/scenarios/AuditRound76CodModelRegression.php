@@ -101,3 +101,23 @@ try {
 } catch (Throwable $e) {
     $r76cFail('mixed line', $e);
 }
+
+try {
+    // --- Medium 3: C x2 (parcel 1, 20 €) and P x1 (parcel 2, 30 €) both shipped, parcel 1 delivered, then the order is
+    // cancelled and parcel 2 refused: the shop's return of the refused P lowers what the order owes, nothing is paid out --
+    $r76cAll = $r76cOrder('r76c-all', [[97651, 'R76C-C', 2, 1000], [97652, 'R76C-P', 1, 3000]]);
+    $r76cAllFirst = $r76cShip($r76cAll, [0 => 2], 2000);
+    $r76cAllSecond = $r76cShip($r76cAll, [1 => 1], 3000);
+    $r76cTrack($r76cAllFirst, 'delivered');
+    OrderWorkflow::transition($r76cAll, 'cancelled', 'R76C customer cancelled after shipping');
+    $r76cTrack($r76cAllSecond, 'failed');
+    [$r76cAllOk, $r76cAllRma] = Rma::create($r76cAll, null, 'refused parcel back', [(int)Orders::items($r76cAll)[1]['id'] => 1], 'SK6807200002891987426353');
+    assert_true($r76cAllOk, 'R76 medium 3: the shop opens the return of the refused P');
+    $r76cCredit($r76cAll, (int)$r76cAllRma);
+    $r76cAllOrder = Orders::byId($r76cAll);
+    assert_equals([[[3000, 'succeeded', $r76cReceivable]], 0, 0],
+        [$r76cRefunds($r76cAll), PaymentService::debt($r76cAllOrder), PaymentService::adminPaymentShortfall($r76cAllOrder, 'paid', 2000)],
+        'R76 medium 3: the refused parcel of an order cancelled after every parcel shipped is set against the debt and the carrier\'s 20 € is recorded (was: 30 € awaiting a payout the customer never paid)');
+} catch (Throwable $e) {
+    $r76cFail('all shipped then cancelled', $e);
+}
