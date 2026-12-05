@@ -193,3 +193,56 @@ try {
 } catch (Throwable $e) {
     $r75rFail('cent', $e);
 }
+
+try {
+    // --- R75 (low 6): forints (whole units), A 4 999 Ft x3 at the standard rate and B 1 299 Ft x2 at the reduced rate, 15 %
+    // off; paid, A x2 and B x1 shipped, the rest cancelled and refunded in whole forints, then the shipped units returned:
+    // the rest's credit note rounds the rate the return gives the rounding back at, so the order nets to 0 Ft ----------
+    $r75rHufVat = static fn(int $id, string $sku, int $qty, int $price, string $class): array => ['product_id' => $id, 'variant_id' => null, 'sku' => $sku, 'price' => $price, 'qty' => $qty,
+        'total' => $price * $qty, 'available' => true, 'currency_mismatch' => false, 'product_type' => 'simple', 'vat_class' => $class, 'currency' => 'huf',
+        'price_formatted' => '', 'total_formatted' => ''];
+    $r75rHuf = Orders::create([$r75rLine(97551, 'R75R-A', 3, 499900), $r75rLine(97552, 'R75R-B', 2, 129900)],
+        ['name' => 'R75R', 'email' => 'r75r-huf@example.test', 'phone' => '', 'address' => [], 'shipping_cost' => 0, 'tax_amount' => 0, 'coupon_discount' => 0, 'currency' => 'eur'], 'bank_transfer');
+    $r75rHufContext = ['seller_country' => 'SK', 'customer_country' => 'SK', 'tax_provider' => 'vat'];
+    $r75rHufItems = Cart::applyVat(['items' => [$r75rHufVat(97551, 'R75R-A', 3, 499900, 'standard'), $r75rHufVat(97552, 'R75R-B', 2, 129900, 'reduced')],
+        'subtotal' => 1759500, 'currency' => 'huf'], $r75rHufContext)['items'];
+    $r75rHufSnapshot = VatService::buildSnapshot($r75rHufItems, $r75rHufContext, ['currency' => 'huf', 'effective_date' => ShopTime::date('Y-m-d'), 'discount' => 263925]);
+    $r75rHufTotal = 1759500 - 263925;
+    $pdo->prepare("UPDATE orders SET status = 'processing', currency = 'huf', payment_method = 'bank_transfer', payment_method_snapshot = ?, vat_scenario = 'domestic', financial_snapshot = ?, subtotal = 1759500, total = ? WHERE id = ?")
+        ->execute([json_encode(['provider' => 'manual', 'service_type' => 'bank_transfer']), json_encode($r75rHufSnapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $r75rHufTotal, $r75rHuf]);
+    assert_true(InvoiceService::issue($r75rHuf) !== null, 'R75 low 6: the invoice of the forint order is issued');
+    $r75rHufInvoice = InvoiceService::byOrderId($r75rHuf);
+    assert_equals(2, count(json_decode((string)$r75rHufInvoice['vat_breakdown'], true)), 'R75 low 6: the invoice has two VAT rates');
+    PaymentService::recordAdminPayment(Orders::byId($r75rHuf), 'paid', 0, 'R75R transfer', 'r75r-admin');
+    $r75rHufItemsNow = Orders::items($r75rHuf);
+    $r75rHufParcel = Fulfillment::createShipment($r75rHuf, $r75rWh, [['order_item_id' => (int)$r75rHufItemsNow[0]['id'], 'sku' => 'R75R-A', 'quantity' => 2],
+        ['order_item_id' => (int)$r75rHufItemsNow[1]['id'], 'sku' => 'R75R-B', 'quantity' => 1]], 'r75r-huf-parcel');
+    Fulfillment::ship($r75rHufParcel, 'gls', 'R75RH' . $r75rHufParcel);
+    OrderWorkflow::transition($r75rHuf, 'cancelled', 'R75R rest out of stock');
+    $r75rHufRest = (int)Fulfillment::unshippedGross($r75rHuf);
+    // The rest's money goes back (the refund job's credit note of the refund ledger).
+    $r75rHufRestNote = InvoiceService::creditRefund($r75rHuf, $r75rHufRest, 'r75r-huf-rest');
+    $r75rHufCredit = 0;
+    foreach ([0 => 2, 1 => 1] as $r75rHufIndex => $r75rHufUnits) {
+        for ($r75rHufK = 0; $r75rHufK < $r75rHufUnits; $r75rHufK++) {
+            [$ok, $rma, $error] = Rma::create($r75rHuf, null, 'return', [(int)$r75rHufItemsNow[$r75rHufIndex]['id'] => 1], 'SK6807200002891987426353');
+            assert_true($ok, 'R75 low 6: the shipped unit is returned (' . (string)$error . ')');
+            Rma::setStatus((int)$rma, 'approved');
+            $decisions = [];
+            foreach (Rma::items((int)$rma) as $item) $decisions[(int)$item['id']] = ['quantity' => (int)$item['quantity'], 'disposition' => 'restock'];
+            Rma::receive((int)$rma, $decisions, 'r75r-huf-receive-' . $rma);
+            $r75rHufCredit -= (int)InvoiceService::credit((int)$r75rHufInvoice['id'], (int)$rma, InvoiceService::creditableQuantities((int)$rma), 'r75r-huf-credit-' . $rma, false, false)['total_gross'];
+        }
+    }
+    $r75rHufLeft = [];
+    foreach ((array)json_decode((string)$r75rHufInvoice['vat_breakdown'], true) as $r75rHufKey => $r75rHufInfo) {
+        $r75rHufLeft[$r75rHufKey] = (int)$r75rHufInfo['net'] + (int)$r75rHufInfo['vat'];
+    }
+    foreach ($pdo->query("SELECT vat_breakdown FROM invoices WHERE order_id = {$r75rHuf} AND type = 'credit_note' AND status = 'issued'")->fetchAll(PDO::FETCH_COLUMN) as $r75rHufNote) {
+        foreach ((array)json_decode((string)$r75rHufNote, true) as $r75rHufKey => $r75rHufInfo) $r75rHufLeft[$r75rHufKey] += (int)$r75rHufInfo['net'] + (int)$r75rHufInfo['vat'];
+    }
+    assert_equals([0, $r75rHufTotal, [0, 0]], [$r75rHufRest % 100, $r75rHufRest + $r75rHufCredit, array_values($r75rHufLeft)],
+        'R75 low 6: the rest refunded in whole forints (' . $r75rHufRest . ', note ' . -(int)($r75rHufRestNote['total_gross'] ?? 0) . ') and the returns credit the whole order, every rate to 0 (was: 0,08 Ft left at the reduced rate, never paid back)');
+} catch (Throwable $e) {
+    $r75rFail('two rates', $e);
+}

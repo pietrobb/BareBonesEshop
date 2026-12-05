@@ -580,21 +580,30 @@ class Fulfillment {
      * [order item id, cents]: the line with the largest shipped slice gives it back out of that slice, so the credit of the
      * shipped goods complements the rest refunded (InvoiceService::credit()). Was: 644 Kč refunded for the rest plus
      * 848,44 Kč credited for the shipped part of 1 492 Kč of goods. [0, 0] when nothing shipped or nothing was rounded.
+     * R75 (review round 33, low 6): the credit note of the rest takes the rounding at this line's rate too
+     * (InvoiceService::restRounding()), so a rounding down goes to a line whose unshipped rest covers it.
      * @return array{0: int, 1: int}
      */
     public static function shippedRounding(array $order): array {
         $items = Orders::items((int)$order['id']);
         $lines = self::lineGrosses($order, $items);
         $raw = 0;
-        [$line, $largest] = [0, 0];
+        $shippedLines = [];
         foreach ($items as $item) {
             [$shipped, $whole] = self::shippedShare($item);
             $slice = intdiv($lines[(int)$item['id']] * $shipped, $whole);
             $raw += $lines[(int)$item['id']] - $slice;
-            if ($shipped > 0 && ($line === 0 || $slice > $largest)) [$line, $largest] = [(int)$item['id'], $slice];
+            if ($shipped > 0) $shippedLines[(int)$item['id']] = [$slice, $lines[(int)$item['id']] - $slice];
         }
-        $rounding = $line === 0 ? 0 : Money::round($raw, (string)($order['currency'] ?? '')) - $raw;
-        return $rounding !== 0 && $rounding <= $largest ? [$line, $rounding] : [0, 0];
+        if ($shippedLines === []) return [0, 0];
+        $rounding = Money::round($raw, (string)($order['currency'] ?? '')) - $raw;
+        if ($rounding === 0) return [0, 0];
+        [$line, $largest, $fits] = [0, 0, false];
+        foreach ($shippedLines as $id => [$slice, $rest]) {
+            $covered = $rounding > 0 || $rest >= -$rounding;
+            if ($line === 0 || ($covered && !$fits) || ($covered === $fits && $slice > $largest)) [$line, $largest, $fits] = [$id, $slice, $covered];
+        }
+        return $rounding <= $largest ? [$line, $rounding] : [0, 0];
     }
 
     /**

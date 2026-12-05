@@ -1693,12 +1693,14 @@ final class InvoiceService
         // of the order (a dashboard or admin refund, the shipped goods' return) credited the unshipped goods' rate again,
         // and the return then failed ("Credit total is invalid") or left the shipped goods' rate uncredited.
         $unshipped = null;
+        $restRounding = null;
         if ($itemRates === [] && ($order = Orders::byId($orderId)) && in_array((string)$order['status'], ['cancelled', 'refunded'], true)) {
             $unshipped = self::unshippedParts($order);
+            if ($unshipped !== null) $restRounding = self::restRounding($order, $unshipped);
         }
         /** @var ArrayObject<string, bool> $split whether the split below credited the unshipped goods (read by the snapshot callback) */
         $split = new ArrayObject(['unshipped' => false]);
-        return self::rateCredit($orderId, $refundKey, 'refund', $reason, static function (array $rates, int $uncredited, array $source) use ($orderId, $amount, $itemRates, $unshipped, $split): array {
+        return self::rateCredit($orderId, $refundKey, 'refund', $reason, static function (array $rates, int $uncredited, array $source) use ($orderId, $amount, $itemRates, $unshipped, $restRounding, $split): array {
             $ofUnshipped = $unshipped !== null;
             if ($unshipped !== null) $itemRates = self::unshippedUncredited($source, $unshipped);
             $own = [];
@@ -1719,6 +1721,17 @@ final class InvoiceService
                 return $own + $back;
             }
             $ownGross = array_sum(array_column($own, 'gross'));
+            // R75 (review round 33, low 6): the refund of the rest in whole units rounds the rate restRounding() names.
+            if ($ofUnshipped && $restRounding !== null && $amount === $ownGross + $restRounding[1]) {
+                [$key, $rounding] = [(string)$restRounding[0], $restRounding[1]];
+                $gross = (int)($own[$key]['gross'] ?? 0) + $rounding;
+                if (isset($rates[$key]) && $gross >= 0 && $gross <= $rates[$key]['gross']) {
+                    $net = isset($own[$key]) ? (int)$own[$key]['net'] : 0;
+                    $own[$key] = ['gross' => $gross, 'net' => min($gross, max(0, $net + (int)round($rounding * $rates[$key]['net'] / max(1, $rates[$key]['gross']))))];
+                    $split['unshipped'] = true;
+                    return array_filter($own, static fn(array $part): bool => $part['gross'] > 0);
+                }
+            }
             if ($own !== [] && $amount <= $ownGross) {
                 $split['unshipped'] = $ofUnshipped;
                 return self::proportionalShares($amount, $own);
@@ -1886,24 +1899,29 @@ final class InvoiceService
         // R73 (review round 31, low 17): the goods' slices rounded as the cancellation rounded them (whole forints, korunas).
         // Was: a credit note of -6 457,56 Ft next to a debt of 8 498,44 Ft.
         $rounding = 0;
+        $roundingKey = null;
         if ($unshipped !== null) {
             $goods = array_sum(array_column($unshipped, 'gross'));
             $rounding = (int)Fulfillment::unshippedGross($orderId) - $goods;
+            $roundingKey = self::restRounding($order, $unshipped)[0] ?? null;
             $unshipped = self::withUncollectedFees($order, $unshipped, $goods + $rounding);
         }
         return self::rateCredit($orderId, 'closure_' . $orderId, 'cancellation', (string)$order['status'],
-            static function (array $rates, int $uncredited) use ($unshipped, $rounding): array {
+            static function (array $rates, int $uncredited) use ($unshipped, $rounding, $roundingKey): array {
                 $parts = [];
                 foreach ($unshipped ?? $rates as $key => $part) {
                     if (!isset($rates[$key])) continue;
                     $gross = min($part['gross'], $rates[$key]['gross']);
                     $parts[$key] = ['gross' => $gross, 'net' => min($part['net'], $rates[$key]['net'], $gross)];
                 }
-                // The rounding on the rate with the most left on the invoice (a wholly unshipped line's rate has none).
+                // The rounding at the rate the return of the shipped goods gives it back (restRounding()), else on the rate with
+                // the most left on the invoice (a wholly unshipped line's rate has none).
                 $room = null;
                 foreach ($rates as $key => $rate) {
                     $left = $rounding > 0 ? $rate['gross'] - ($parts[$key]['gross'] ?? 0) : ($parts[$key]['gross'] ?? 0);
-                    if ($left >= abs($rounding) && ($room === null || $left > $room[1])) $room = [$key, $left];
+                    if ($left < abs($rounding)) continue;
+                    if ($roundingKey !== null && (string)$key === (string)$roundingKey) { $room = [$key, PHP_INT_MAX]; break; }
+                    if ($room === null || $left > $room[1]) $room = [$key, $left];
                 }
                 if ($rounding !== 0 && $room !== null) {
                     $key = $room[0];
@@ -1950,6 +1968,32 @@ final class InvoiceService
             $parts[$key]['net'] += self::proportionalSegment((int)$component['net'], $shipped, $ordered - $shipped, $ordered);
         }
         return $parts;
+    }
+
+    /**
+     * R75 (review round 33, low 6): [breakdown key, cents] of the rounding the rest of $order was charged back in whole
+     * units (Fulfillment::unshippedGross() less $unshipped, unshippedParts()), at the rate of the line whose return gives
+     * it back (Fulfillment::shippedRounding()): the rest's credit note rounds that rate, so the two notes together credit
+     * each rate exactly. Was: the refund split it over the rates in proportion (-31 at 27 %, -8 at 5 %) while the return
+     * took all of it at 27 %, and 0,08 Ft stayed on the documents. Null when nothing was rounded.
+     * @param array<string, array{gross: int, net: int}> $unshipped
+     * @return array{0: string, 1: int}|null
+     */
+    private static function restRounding(array $order, array $unshipped): ?array
+    {
+        $rounding = (int)Fulfillment::unshippedGross((int)$order['id']) - array_sum(array_column($unshipped, 'gross'));
+        [$lineId, $lineRounding] = Fulfillment::shippedRounding($order);
+        if ($rounding === 0 || $lineId === 0 || $lineRounding !== $rounding) return null;
+        $snapshot = json_decode((string)($order['financial_snapshot'] ?? ''), true);
+        $components = is_array($snapshot) ? array_values(array_filter((array)($snapshot['components'] ?? []),
+            static fn($component): bool => is_array($component) && ($component['type'] ?? '') === 'product')) : [];
+        foreach (Orders::items((int)$order['id']) as $position => $item) {
+            if ((int)$item['id'] !== $lineId || !isset($components[$position])) continue;
+            $component = $components[$position];
+            $supply = isset($component['rate_country']) ? ['country' => strtoupper((string)$component['rate_country']), 'supply' => (string)($component['supply'] ?? 'oss')] : [];
+            return [VatService::breakdownKey((int)$component['rate_basis_points'], $supply['country'] ?? '', $supply['supply'] ?? ''), $rounding];
+        }
+        return null;
     }
 
     /**
