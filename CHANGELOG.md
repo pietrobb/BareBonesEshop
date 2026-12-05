@@ -706,6 +706,11 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   SKU a backordered or preordered line waits for (a bundle line: its components), so a stock increase reads only the
   lines waiting for its SKUs. It also sets `backordered_qty` to 0 on the lines of orders whose stock was already released
   (cancelled, refunded); those wait for nothing. On a shop with many waiting lines the migration takes a few seconds.
+- **Migration** `20261205090000_cod_door_cash_returns_paid_out` (review round 33): a return of goods from a cash-on-delivery
+  parcel delivered and paid at the door, that an earlier version credited against the order's debt and left waiting for
+  nothing, goes back to "Awaiting manual payout" for what the door collected; a split line takes the delivered units first
+  for a return the customer opened and the refused units first for one the shop opened. Returns already paid out keep
+  their state.
 
 ### Changes
 

@@ -157,7 +157,9 @@ try {
         Money::parseInput('abc', 'eur'), Money::parseInput(['5'], 'eur'), Money::parseInput('-5', 'eur')],
         'R11 admin amounts: an amount in euros is read as cents; anything else is refused');
     $r11dAdminSource = (string)file_get_contents(TEST_CLI_DIR . '/../src/Entrypoints/Admin/Orders.php');
-    assert_true(!str_contains($r11dAdminSource, 'amount_cents') && substr_count($r11dAdminSource, 'Money::decimal($refundableBalance') === 2
+    // R75 (review round 33, low 9): the manual refund prefills the overpayment outstanding (at most the balance), in the currency too.
+    assert_true(!str_contains($r11dAdminSource, 'amount_cents') && substr_count($r11dAdminSource, 'Money::decimal($refundableBalance')
+        + substr_count($r11dAdminSource, 'Money::decimal(($excess = PaymentService::excessOutstanding($order)) > 0 ? min($excess, $refundableBalance) : $refundableBalance') === 2
         && substr_count($r11dAdminSource, "Security::int(\$_POST['amount']") === 0,
         'R11 admin amounts: refund forms prefill the balance in the currency and no handler reads the amount as cents');
 } catch (Throwable $e) {
