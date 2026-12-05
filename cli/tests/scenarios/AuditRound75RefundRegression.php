@@ -142,6 +142,33 @@ try {
 }
 
 try {
+    // --- Capability review 807: the same split B x2, but the customer's own return of the B received comes first ---------
+    $pdo->exec("INSERT INTO customers (store_id, email, password_hash, name, status) VALUES ('default', 'r75r-own@example.test', '!test!', 'R75R Own', 'active')");
+    $r75rOwnCustomer = (int)$pdo->lastInsertId();
+    $r75rOwn = $r75rOrder('r75r-own');
+    $pdo->prepare('UPDATE orders SET customer_id = ? WHERE id = ?')->execute([$r75rOwnCustomer, $r75rOwn]);
+    $r75rOwnFirst = $r75rShip($r75rOwn, [0 => 1, 1 => 1], 7000);
+    $r75rOwnSecond = $r75rShip($r75rOwn, [1 => 1], 3000);
+    $r75rTrack($r75rOwnFirst, 'delivered');
+    OrderWorkflow::transition($r75rOwn, 'cancelled', 'R75R rest out of stock');
+    $r75rTrack($r75rOwnSecond, 'failed');
+    [$r75rOwnOk, $r75rOwnRma, $r75rOwnError] = Rma::create($r75rOwn, $r75rOwnCustomer, 'withdrawal', [(int)Orders::items($r75rOwn)[1]['id'] => 1], 'SK6807200002891987426353');
+    assert_true($r75rOwnOk, 'R75 review 807: the customer opens the return of the B received (' . (string)$r75rOwnError . ')');
+    Rma::setStatus((int)$r75rOwnRma, 'approved');
+    $r75rOwnItem = Rma::items((int)$r75rOwnRma)[0];
+    Rma::receive((int)$r75rOwnRma, [(int)$r75rOwnItem['id'] => ['quantity' => 1, 'disposition' => 'restock']], 'r75r-receive-own');
+    InvoiceService::credit((int)InvoiceService::byOrderId($r75rOwn)['id'], (int)$r75rOwnRma, InvoiceService::creditableQuantities((int)$r75rOwnRma), 'r75r-credit-own', false, false);
+    assert_equals([[3000, 'pending', '']], $r75rItemRefunds($r75rOwn),
+        'R75 review 807: the customer\'s return of the B paid at the door awaits its payout although the refused B was not credited yet (was: set against the debt, nothing paid out)');
+    $r75rReturn($r75rOwn, [1 => 1]);
+    assert_equals([[3000, 'pending', ''], [3000, 'succeeded', $r75rReceivable]], $r75rItemRefunds($r75rOwn),
+        'R75 review 807: the shop\'s return of the refused B afterwards is set against the 30 € still owed (was: awaited a payout)');
+    assert_equals(0, PaymentService::debt(Orders::byId($r75rOwn)), 'R75 review 807: nothing is owed once both B are back');
+} catch (Throwable $e) {
+    $r75rFail('customer first', $e);
+}
+
+try {
     // --- R75 (low 4): an order in flight at the upgrade: before R74 the return of goods paid at the door was credited
     // against the "debt" (succeeded 'unpaid-invoice'); the migration turns it into the payout it is now ------------------
     $r75rOld = $r75rOrder('r75r-upgrade');
@@ -167,6 +194,22 @@ try {
         'R75 low 4: the migration run again changes nothing');
     assert_equals(true, ManualRefundPayout::confirm($r75rOld, $r75rOldRefund, 'r75r-admin', 'sent by transfer'),
         'R75 low 4: the admin confirms the payout');
+    // Capability review 807: the customer's own return of the B received of a line split over a delivered and a refused
+    // parcel, set against the debt before R74 while the refused B was never credited, is a payout as well.
+    $r75rOwnOld = $r75rOrder('r75r-own-upgrade');
+    $pdo->prepare('UPDATE orders SET customer_id = ? WHERE id = ?')->execute([$r75rOwnCustomer, $r75rOwnOld]);
+    $r75rTrack($r75rShip($r75rOwnOld, [0 => 1, 1 => 1], 7000), 'delivered');
+    $r75rOwnOldSecond = $r75rShip($r75rOwnOld, [1 => 1], 3000);
+    OrderWorkflow::transition($r75rOwnOld, 'cancelled', 'R75R rest out of stock');
+    $r75rTrack($r75rOwnOldSecond, 'failed');
+    [, $r75rOwnOldRma] = Rma::create($r75rOwnOld, $r75rOwnCustomer, 'withdrawal', [(int)Orders::items($r75rOwnOld)[1]['id'] => 1], 'SK6807200002891987426353');
+    Rma::setStatus((int)$r75rOwnOldRma, 'approved');
+    Rma::receive((int)$r75rOwnOldRma, [(int)Rma::items((int)$r75rOwnOldRma)[0]['id'] => ['quantity' => 1, 'disposition' => 'restock']], 'r75r-receive-own-old');
+    InvoiceService::credit((int)InvoiceService::byOrderId($r75rOwnOld)['id'], (int)$r75rOwnOldRma, InvoiceService::creditableQuantities((int)$r75rOwnOldRma), 'r75r-credit-own-old', false, false);
+    Rma::completeRefund((int)$pdo->query("SELECT id FROM order_refunds WHERE order_id = {$r75rOwnOld} AND status = 'pending'")->fetchColumn(), ManualRefundPayout::RECEIVABLE_REFERENCE);
+    $r75rMigration->up($pdo, !Db::isMysql());
+    assert_equals([[3000, 'pending', '']], $r75rItemRefunds($r75rOwnOld),
+        'R75 review 807: the migration turns the customer\'s return of a split line\'s B paid at the door into its payout (was: left set against the debt, the refused B taking its place)');
 } catch (Throwable $e) {
     $r75rFail('upgrade', $e);
 }

@@ -62,8 +62,11 @@ final class ManualRefundPayout {
      * so their credit lowers what the order owes (InvoiceService::credit() books it RECEIVABLE_REFERENCE) and nothing is paid
      * out. All of them where creditLowersDebt(); none where the money came in. Cash on delivery some parcels collected is
      * decided by parcel: units of a parcel delivered (its cash collected) were paid, units of a refused one (tracking failed)
-     * or one still on its way were not. A unit of a line split over both counts the refused parcel first (its goods are the
-     * ones coming back), then the delivered, then those on the way; units credited before take their places first. Was: the
+     * or one still on its way were not. A unit of a line split over both counts, in the shop's return (a refused parcel come
+     * back), the refused parcel first, then the delivered, then those on the way; in the customer's return (customerReturnSql(),
+     * goods received only) the delivered first (capability review 807: was refused first whoever returned it, so the
+     * customer's return credited before the refused one was set against the debt and never paid out); units credited before
+     * take their places first. Was: the
      * whole order paid out once any parcel's cash was collected, so the 30 € of a refused parcel awaited a payout while the
      * order still "owed" them and the carrier's 80 € could not be recorded.
      * @param array<int, int> $quantities
@@ -76,9 +79,14 @@ final class ManualRefundPayout {
         $db = Db::get();
         $orderId = (int)$order['id'];
         $store = StoreContext::current()->id();
-        $lines = $db->prepare('SELECT id, order_item_id FROM rma_items WHERE id IN (' . implode(', ', array_fill(0, count($quantities), '?')) . ')');
+        $lines = $db->prepare('SELECT ri.id, ri.order_item_id, ' . self::customerReturnSql('r') . ' FROM rma_items ri JOIN rma_requests r ON r.id = ri.rma_id
+            WHERE ri.id IN (' . implode(', ', array_fill(0, count($quantities), '?')) . ')');
         $lines->execute(array_keys($quantities));
-        $lineOf = array_map('intval', $lines->fetchAll(PDO::FETCH_KEY_PAIR));
+        $lineOf = $customerReturn = [];
+        foreach ($lines->fetchAll(PDO::FETCH_NUM) as [$rmaItemId, $item, $own]) {
+            $lineOf[(int)$rmaItemId] = (int)$item;
+            $customerReturn[(int)$rmaItemId] = (int)$own === 1;
+        }
         // Per order item: units in refused parcels and in delivered parcels (the rest is on its way: unpaid).
         $parcels = $db->prepare("SELECT si.order_item_id, s.tracking_status, SUM(si.quantity) FROM shipment_items si
             JOIN shipments s ON s.id = si.shipment_id WHERE s.order_id = ? AND s.store_id = ? AND s.status = 'shipped'
@@ -103,13 +111,31 @@ final class ManualRefundPayout {
         $unpaid = [];
         foreach ($quantities as $rmaItemId => $quantity) {
             $item = $lineOf[$rmaItemId] ?? 0;
-            $fromRefused = min($quantity, $refused[$item] ?? 0);
-            $refused[$item] = ($refused[$item] ?? 0) - $fromRefused;
-            $fromDelivered = min($quantity - $fromRefused, $delivered[$item] ?? 0);
+            // Capability review 807: the customer can send back only goods received, so the customer's return takes the
+            // delivered places first; the shop's return (a refused parcel come back) the refused ones.
+            $fromDelivered = ($customerReturn[$rmaItemId] ?? false) ? min($quantity, $delivered[$item] ?? 0) : 0;
             $delivered[$item] = ($delivered[$item] ?? 0) - $fromDelivered;
+            $fromRefused = min($quantity - $fromDelivered, $refused[$item] ?? 0);
+            $refused[$item] = ($refused[$item] ?? 0) - $fromRefused;
+            $more = min($quantity - $fromDelivered - $fromRefused, $delivered[$item]);
+            $delivered[$item] -= $more;
+            $fromDelivered += $more;
             if ($quantity - $fromDelivered > 0) $unpaid[$rmaItemId] = $quantity - $fromDelivered;
         }
         return $unpaid;
+    }
+
+    /**
+     * Capability review 807 of R75 medium 1: 1 when the return of rma_requests $alias is the customer's (opened from the
+     * account: its customer; or by a withdrawal statement: its owner, or a guest's statement linked to it), so it holds
+     * only goods the customer received; 0 for a return the shop opened (a refused parcel come back).
+     */
+    public static function customerReturnSql(string $alias): string {
+        $own = ["COALESCE({$alias}.customer_id, 0) > 0"];
+        if (Db::hasColumn('withdrawal_requests', 'rma_id')) {
+            $own[] = "EXISTS (SELECT 1 FROM withdrawal_requests w WHERE w.rma_id = {$alias}.id)";
+        }
+        return 'CASE WHEN ' . implode(' OR ', $own) . ' THEN 1 ELSE 0 END';
     }
 
     /** R69 (review round 28, low): days an e-mailed IBAN link stays valid; the admin may send a new one (resendIbanLink()). */

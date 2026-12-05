@@ -33,6 +33,12 @@ return new class {
         $reopen = $db->prepare("UPDATE order_refunds SET status = 'pending', payment_reference = NULL WHERE id = ? AND status = 'succeeded' AND payment_reference = '" . self::RECEIVABLE . "'");
         $unrefund = $db->prepare('UPDATE rma_items SET refunded_quantity = CASE WHEN refunded_quantity > ? THEN refunded_quantity - ? ELSE 0 END WHERE id = ?');
         $rmaOpen = $db->prepare("UPDATE rma_requests SET status = 'received' WHERE id = ? AND status = 'refunded'");
+        // Capability review 807: the customer's return (account, or a withdrawal statement's) holds goods received only.
+        $withdrawalLinked = $this->tableExists($db, $isSqlite, 'withdrawal_requests') && in_array('rma_id', $isSqlite
+            ? array_column($db->query('PRAGMA table_info(withdrawal_requests)')->fetchAll(PDO::FETCH_ASSOC), 'name')
+            : $db->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'withdrawal_requests'")->fetchAll(PDO::FETCH_COLUMN), true);
+        $customerReturn = $db->prepare('SELECT COUNT(*) FROM rma_requests r WHERE r.id = ? AND (COALESCE(r.customer_id, 0) > 0'
+            . ($withdrawalLinked ? ' OR EXISTS (SELECT 1 FROM withdrawal_requests w WHERE w.rma_id = r.id)' : '') . ')');
         // The order's sales day is built again (SalesDaily::touchOrders()).
         $changed = $this->tableExists($db, $isSqlite, 'sales_daily_changes') ? $db->prepare('INSERT INTO sales_daily_changes (store_id, created_at) VALUES (?, ?)') : null;
 
@@ -56,15 +62,22 @@ return new class {
                     $lines->execute([(int)$refund['id']]);
                     $units = $lines->fetchAll(PDO::FETCH_ASSOC);
                     $receivable = $refund['status'] === 'succeeded' && $refund['reference'] === self::RECEIVABLE;
-                    // The places its units take, as ManualRefundPayout::unpaidQuantities() counts them.
+                    // The places its units take, as ManualRefundPayout::unpaidQuantities() counts them: the customer's
+                    // return the delivered first, the shop's the refused first.
+                    $customerReturn->execute([(int)$refund['rma_id']]);
+                    $byCustomer = (int)$customerReturn->fetchColumn() > 0;
+                    $customerReturn->closeCursor();
                     $allPaid = $units !== [];
                     foreach ($units as $line) {
                         $item = (int)$line['order_item_id'];
                         $quantity = (int)$line['quantity'];
-                        $fromRefused = $receivable ? min($quantity, $refused[$item] ?? 0) : 0;
-                        $refused[$item] = ($refused[$item] ?? 0) - $fromRefused;
-                        $fromDelivered = min($quantity - $fromRefused, $delivered[$item] ?? 0);
+                        $fromDelivered = $byCustomer ? min($quantity, $delivered[$item] ?? 0) : 0;
                         $delivered[$item] = ($delivered[$item] ?? 0) - $fromDelivered;
+                        $fromRefused = $receivable ? min($quantity - $fromDelivered, $refused[$item] ?? 0) : 0;
+                        $refused[$item] = ($refused[$item] ?? 0) - $fromRefused;
+                        $more = min($quantity - $fromDelivered - $fromRefused, $delivered[$item]);
+                        $delivered[$item] -= $more;
+                        $fromDelivered += $more;
                         if ($fromDelivered < $quantity) $allPaid = false;
                     }
                     if (!$receivable) {
