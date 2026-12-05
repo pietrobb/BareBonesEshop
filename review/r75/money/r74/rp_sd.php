@@ -1,0 +1,31 @@
+<?php
+// R72: sales report revenue of a paid order whose first parcel shipped and whose rest was cancelled (refunded).
+require __DIR__ . '/lib50.php';
+[, $driver, $target] = $argv;
+$db = r50_boot($driver, $target, true);
+r36_store('default'); r50_set_pricing();
+$wh = (int)$db->query("SELECT id FROM warehouses WHERE store_id='default' AND is_default=1")->fetchColumn();
+$A = r50_product($db, 'default', 'A', 4000, 'eur', [$wh => 100]);
+$B = r50_product($db, 'default', 'B', 3000, 'eur', [$wh => 100]);
+$log = [];
+$r = r36_checkout([[$A, 2], [$B, 2]], ['country' => 'SK', 'payment_method' => 'card', 'shipping_method' => 'pickup']);
+$oid = (int)$r['order_id'];
+$o = Orders::byId($oid);
+PaymentService::applyProviderStatusEvent(['event_type' => 'payment.paid', 'event_id' => "p$oid", 'data' => ['order_id' => $oid, 'amount' => (int)$o['total'], 'currency' => 'eur', 'payment_intent' => 'pi_' . $oid]], 'stripe');
+$GLOBALS['captured'][$oid] = (int)$o['total'];
+r50_drain($log);
+$items = Orders::items($oid);
+$sid = Fulfillment::createShipment($oid, $wh, [['order_item_id' => (int)$items[0]['id'], 'sku' => 'A', 'quantity' => 2]], 'shp-' . $oid);
+Fulfillment::ship($sid, 'gls', 'T1');
+OrderWorkflow::transition($oid, 'cancelled', 'rest out of stock'); r50_drain($log, 200, true);
+$o = Orders::byId($oid);
+echo "order total={$o['total']} status={$o['status']} payment={$o['payment_status']} refunded=" . PaymentService::refundedAmount($oid) . " kept=" . ((int)$o['total'] - PaymentService::refundedAmount($oid)) . "\n";
+foreach ($db->query("SELECT number, type, total_gross FROM invoices WHERE order_id=$oid ORDER BY id")->fetchAll() as $d) echo "  doc " . json_encode($d) . "\n";
+SalesDaily::refreshAll();
+$tot = SalesReport::totals('default', SalesReport::sinceUtc(7));
+echo "SalesReport::totals (7 days): " . json_encode($tot) . "\n";
+echo "topProducts: " . json_encode(array_map(fn($p) => [$p['product_id'] ?? null, $p['quantity'] ?? null, $p['revenue'] ?? null], SalesReport::topProducts('default', SalesReport::sinceUtc(7))['eur'] ?? [])) . "\n";
+echo "Orders::stats revenue: " . Orders::stats()['revenue'] . "\n";
+foreach ($log as $l) echo "LOG $l\n";
+echo "Withdrawal::refusal (consumer, goods of parcel 1 delivered days ago): " . json_encode(Withdrawal::refusal(Orders::byId($oid))) . "\n";
+echo "Rma::create by customer (returns path): " . json_encode(Rma::create($oid, null, 'changed my mind', [['order_item_id' => (int)$items[0]['id'], 'quantity' => 1]])) . "\n";

@@ -1,0 +1,32 @@
+# npm audit report
+
+glob  <=14.0.5
+Severity: moderate
+Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces - https://github.com/advisories/GHSA-c6wh-w8c3-cv3g
+fix available via `npm audit fix --force`
+Will install @lhci/cli@0.3.3, which is a breaking change
+node_modules/glob
+  rimraf  2.3.0 - 3.0.2 || 4.2.0 - 6.1.3
+  Depends on vulnerable versions of glob
+  node_modules/rimraf
+    chrome-launcher  0.3.1 - 0.13.4
+    Depends on vulnerable versions of rimraf
+    node_modules/chrome-launcher
+      @lhci/cli  >=0.3.4
+      Depends on vulnerable versions of chrome-launcher
+      node_modules/@lhci/cli
+
+minimatch  11.0.6 - 11.0.9
+minimatch: Proto Key Bypasses Cache-Key Weighting in minimatch's Shared Matcher Cache - https://github.com/advisories/GHSA-3924-r96c-gp9w
+fix available via `npm audit fix`
+node_modules/@eslint/config-array/node_modules/minimatch
+node_modules/@sentry/bundler-plugins/node_modules/minimatch
+node_modules/eslint/node_modules/minimatch
+
+5 vulnerabilities (1 low, 4 moderate)
+
+To address issues that do not require attention, run:
+  npm audit fix
+
+To address all issues (including breaking changes), run:
+  npm audit fix --force

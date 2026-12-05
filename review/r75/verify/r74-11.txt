@@ -1,0 +1,5 @@
+PHP Fatal error:  Uncaught TypeError: cloneOrder(): Argument #2 ($src) must be of type array, false given, called in /tmp/claude-0/-home-user-BareBonesEshop/0d748840-4251-5787-841e-a11f82aad9b2/scratchpad/r75/verify/statement_iban.php on line 32 and defined in /tmp/claude-0/-home-user-BareBonesEshop/0d748840-4251-5787-841e-a11f82aad9b2/scratchpad/r75/verify/statement_iban.php:10
+Stack trace:
+#0 /tmp/claude-0/-home-user-BareBonesEshop/0d748840-4251-5787-841e-a11f82aad9b2/scratchpad/r75/verify/statement_iban.php(32): cloneOrder()
+#1 {main}
+  thrown in /tmp/claude-0/-home-user-BareBonesEshop/0d748840-4251-5787-841e-a11f82aad9b2/scratchpad/r75/verify/statement_iban.php on line 10

@@ -1,0 +1,4 @@
+  [FAIL] R65 lows suite data directory (Error: Undefined constant "SIGTERM" @ AuditRound65LowsRegression.php:50)
+  [FAIL] R65 lows countries: the picker lists countries by name, accents with their letter (was by ISO code: Österreich first) (expected: array (
+  [PASS] R73 medium 9: the CI job of PHP 8.5 runs with error_reporting=E_ALL (was: the production ini without E_DEPRECATED)
+Results: 18282/18284 passed, 2 FAILED
