@@ -213,6 +213,21 @@ final class ManualRefundPayout {
     }
 
     /**
+     * R75 (review round 33, low 8): the admin's message after return $rmaId was credited ($credit) on an order paid back by
+     * hand: what of it awaits a payout, or that it was taken off what the order owes (unpaidQuantities()). Null when a
+     * provider refunds it. Was: "awaits its payout, send the money" by paidBackByHand() alone, also for 270,90 € the
+     * customer never paid.
+     */
+    public static function rmaCreditMessage(array $order, int $rmaId, array $credit): ?string {
+        if (!self::paidBackByHand($order)) return null;
+        $currency = (string)($credit['currency'] ?? $order['currency'] ?? 'eur');
+        $payout = array_sum(array_column(array_filter(self::awaiting($order), static fn(array $refund): bool => $refund['rma_id'] === $rmaId), 'amount'));
+        return $payout > 0
+            ? I18n::format('admin.rma.payout_awaiting', ['id' => $rmaId, 'amount' => I18n::price($payout, $currency)])
+            : I18n::format('admin.rma.credited_against_debt', ['id' => $rmaId, 'amount' => I18n::price(-(int)$credit['total_gross'], $currency)]);
+    }
+
+    /**
      * The order's item refunds awaiting their payout, oldest first.
      * R68 (review round 27, low L6): with where its IBAN came from and whether it may be paid to (ibanUsable()).
      * @return list<array{refund_id:int, amount:int, credit_note_id:int, rma_id:int, rma_number:string, iban:string, iban_source:string, iban_usable:bool, created_at:string}>

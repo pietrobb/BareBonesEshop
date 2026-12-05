@@ -222,6 +222,41 @@ try {
 }
 
 try {
+    // --- R75 (low 8): a bank transfer order delivered unpaid, every unit returned and credited on its unpaid invoice ------
+    $r75rZero = $r75rOrder('r75r-zero');
+    $pdo->prepare("UPDATE orders SET payment_method = 'bank_transfer', payment_method_snapshot = ? WHERE id = ?")
+        ->execute([json_encode(['provider' => 'manual', 'service_type' => 'bank_transfer']), $r75rZero]);
+    $r75rShip($r75rZero, [0 => 2, 1 => 2], 0);
+    $pdo->exec("UPDATE orders SET status = 'delivered' WHERE id = {$r75rZero}");
+    $r75rAwaitingIds = static fn(): array => array_map(static fn(array $row): int => (int)$row['id'], OfflinePaymentQueue::awaiting());
+    assert_true(in_array($r75rZero, $r75rAwaitingIds(), true), 'R75 low 8: the unpaid delivered order awaits its transfer');
+    [$r75rZeroRma, $r75rZeroKey] = $r75rReturn($r75rZero, [0 => 2, 1 => 2]);
+    $r75rZeroCredit = InvoiceService::credit((int)InvoiceService::byOrderId($r75rZero)['id'], $r75rZeroRma, array_column(Rma::items($r75rZeroRma), 'received_quantity', 'id'), $r75rZeroKey, false, false);
+    $r75rZeroRefused = false;
+    try {
+        OfflinePaymentQueue::confirm($r75rZero, 'r75r-admin', 'transfer');
+    } catch (DomainException) {
+        $r75rZeroRefused = true;
+    }
+    $r75rZeroNow = Orders::byId($r75rZero);
+    assert_equals([0, false, true, [], 'pending', 'delivered'],
+        [PaymentService::debt($r75rZeroNow), in_array($r75rZero, $r75rAwaitingIds(), true), $r75rZeroRefused, $r75rLedger($r75rZero),
+            (string)$r75rZeroNow['payment_status'], (string)$r75rZeroNow['status']],
+        'R75 low 8: the order owing nothing leaves Awaiting payments and "Transfer received" is refused, nothing booked (was: listed with 0,00 €, a 0 € payment booked it paid)');
+    assert_equals(false, PaymentService::recordDebtPaid($r75rZero, 'admin.offline_payment_received', 'r75r-zero-direct', []),
+        'R75 low 8: and under the order lock nothing owed records nothing');
+    assert_equals(I18n::format('admin.rma.credited_against_debt', ['id' => $r75rZeroRma, 'amount' => I18n::price(14000, 'eur')]),
+        ManualRefundPayout::rmaCreditMessage($r75rZeroNow, $r75rZeroRma, $r75rZeroCredit),
+        'R75 low 8: the admin reads that the 140 € were taken off what the order owes (was: "140 € awaits its payout, send the money")');
+    // The return of goods paid at the door awaits its payout and says so (the mixed return above).
+    assert_equals(I18n::format('admin.rma.payout_awaiting', ['id' => $r75rMixedRma, 'amount' => I18n::price(4000, 'eur')]),
+        ManualRefundPayout::rmaCreditMessage(Orders::byId($r75rMixed), $r75rMixedRma, $r75rAgain),
+        'R75 low 8: a return paid at the door names its payout');
+} catch (Throwable $e) {
+    $r75rFail('awaiting zero', $e);
+}
+
+try {
     // --- R75 (low 6): forints (whole units), A 4 999 Ft x3 at the standard rate and B 1 299 Ft x2 at the reduced rate, 15 %
     // off; paid, A x2 and B x1 shipped, the rest cancelled and refunded in whole forints, then the shipped units returned:
     // the rest's credit note rounds the rate the return gives the rounding back at, so the order nets to 0 Ft ----------

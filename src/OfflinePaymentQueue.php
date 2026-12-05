@@ -27,10 +27,11 @@ class OfflinePaymentQueue {
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $order) {
             $snapshot = json_decode((string)($order['payment_method_snapshot'] ?? ''), true) ?: [];
             if (!self::awaitsTransfer($order, $snapshot)) continue;
-            $owed = PaymentService::owedAfterCancel($order);
-            if ((string)$order['status'] === 'cancelled' && $owed <= 0) continue;
             // R74 (review round 32, medium 4): what it owes on every order (PaymentService::debt()), not its total.
-            $order['amount_due'] = (string)$order['status'] === 'cancelled' ? $owed : PaymentService::debt($order);
+            $order['amount_due'] = (string)$order['status'] === 'cancelled' ? PaymentService::owedAfterCancel($order) : PaymentService::debt($order);
+            // R75 (review round 33, low 8): nor an order owing nothing (every unit returned and credited on its unpaid
+            // invoice). Was: listed with 0,00 € and "Transfer received" booked 0 € and started its fulfilment.
+            if ($order['amount_due'] <= 0) continue;
             $created = strtotime((string)$order['created_at'] . ' UTC') ?: $now;
             $order['age_hours'] = max(0, intdiv($now - $created, 3600));
             $order['payment_label'] = (string)($snapshot['label'] ?? $snapshot['name'] ?? $order['payment_method'] ?? '');
@@ -61,9 +62,18 @@ class OfflinePaymentQueue {
             PaymentService::recordAdminPayment($order, 'paid', 0, 'Bank transfer received' . ($note !== '' ? ': ' . $note : ''), $actor);
             return true;
         }
+        // R75 (review round 33, low 8): an order owing nothing (its returns credited on the unpaid invoice) takes no transfer.
+        if (self::owesNothing($order)) throw new DomainException("Order #{$orderId} owes nothing");
         $recorded = PaymentService::recordDebtPaid($orderId, 'admin.offline_payment_received', 'offline_paid_' . $orderId, ['actor' => $actor, 'note' => $note]);
+        // Not recorded and not paid: it came to owe nothing meanwhile (recordDebtPaid() refuses under the lock); nothing settles.
+        if (!$recorded && (string)(Orders::byId($orderId)['payment_status'] ?? '') !== 'paid') return false;
         PaymentService::settleCapture($orderId, 'Bank transfer received' . ($note !== '' ? ': ' . $note : ''));
         return $recorded;
+    }
+
+    /** R75 (review round 33, low 8): a pending order whose returns credited on its unpaid invoice left it owing nothing. */
+    public static function owesNothing(array $order): bool {
+        return in_array((string)($order['payment_status'] ?? ''), ['pending', ''], true) && PaymentService::debt($order) <= 0;
     }
 
     /** R73 (review round 31, low 14): whether a transfer pays the shipped part of an order cancelled before payment. */

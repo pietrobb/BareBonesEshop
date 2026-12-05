@@ -691,8 +691,8 @@ function handleRmaStatus(): void {
             $credit = InvoiceService::credit((int)$source['id'], $id, $quantities, 'admin-credit-' . $id . '-' . InvoiceService::creditAttempts($id), $outside > 0 && !$keepOutside, $keepOutside);
             // R65 (review round 25, medium 8): paid back by hand, the refund awaits the payout the admin confirms on the
             // order page (RefundPayout.php); was: completed and e-mailed as sent at once.
-            if (ManualRefundPayout::paidBackByHand(Orders::byId((int)$rma['order_id']) ?? [])) {
-                setFlash('ok', I18n::format('admin.rma.payout_awaiting', ['id' => $id, 'amount' => I18n::price(-(int)$credit['total_gross'], (string)$credit['currency'])]));
+            if (($flash = ManualRefundPayout::rmaCreditMessage(Orders::byId((int)$rma['order_id']) ?? [], $id, $credit)) !== null) {
+                setFlash('ok', $flash);
                 header('Location: admin.php?p=order&id=' . (int)$rma['order_id']);
                 exit;
             }

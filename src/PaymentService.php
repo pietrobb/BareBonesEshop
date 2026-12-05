@@ -1437,7 +1437,9 @@ class PaymentService {
      * lock). Was: the order total recorded, 140 € for an invoice a 60 € return was credited on.
      */
     public static function recordDebtPaid(int $orderId, string $eventType, string $key, array $payload): bool {
-        return self::withLockedOrder($orderId, static fn(array $order): bool => self::applyTransition($order, 'paid', $eventType, self::debt($order), $key, $payload));
+        // R75 (review round 33, low 8): nothing owed, nothing recorded (was: a 0 € payment booked the order paid).
+        return self::withLockedOrder($orderId, static fn(array $order): bool => ($owed = self::debt($order)) > 0
+            && self::applyTransition($order, 'paid', $eventType, $owed, $key, $payload));
     }
 
     /** Idempotency key prefix of the ledger row flagging an overpayment (flagOverpaymentWithin()). */
