@@ -1,0 +1,5 @@
+  [FAIL] R27 restore owner: run as the app root's owner, a restore of the web user's database and uploads is refused and changes nothing (was: exit 0, both left to the step's user) — {"euid":65534,"db":"BackupService: cannot create a private staging directory","files":"BackupService: cannot create
+  [FAIL] R27 restore owner: files of the step's own user are restored and keep their owner — {"euid":65534,"db":"BackupService: cannot create a private staging directory","files":"BackupService: cannot create a private staging directory"} (expected: array (
+  [FAIL] R27 root: a step started as root runs as the app root's owner before src/ is loaded, without root's groups and with no way back (R26: euid 0) — [0,null,"NOTICE: started as root; this step runs as nobody (uid 65534, gid 65534), the owner of the application root.\n"] (expected: array (
+  [FAIL] R29 bbe-step: the step's exit status and stderr come back unchanged
+TEST SUITE ABORTED by an uncaught Error: Undefined constant "SIGINT"

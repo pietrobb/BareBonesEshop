@@ -1,0 +1,2 @@
+Results: 18384/18384 passed
+SUITE rc=0 in 647s
