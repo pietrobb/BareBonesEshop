@@ -38,6 +38,9 @@ final class InvoiceService
 
     public const STATUS_ISSUED    = 'issued';
     public const STATUS_CANCELLED = 'cancelled';
+
+    /** R75 (review round 33, medium 1): idempotency key suffix of the unpaid units' credit note of a mixed return (credit()). */
+    public const UNPAID_PART = '-unpaid';
     /** Delay before creditBookedRefund() checks an in-flight item refund again for the ($deferral + 1)-th time: 1, 2, 4 … 32 minutes, then hourly. */
     private static function bookedRefundDelay(int $deferral): int
     {
@@ -1395,17 +1398,37 @@ final class InvoiceService
             WHERE r.store_id=:store AND r.idempotency_key=:key");
         $existing->execute([':store' => StoreContext::current()->id(), ':key' => $idempotencyKey]);
         if ($row = $existing->fetch(PDO::FETCH_ASSOC)) {
-            $priorStmt = $db->prepare('SELECT rma_item_id, quantity FROM credit_note_items WHERE refund_id=:refund AND rma_item_id > 0 ORDER BY rma_item_id');
-            $priorStmt->execute([':refund' => (int)$row['refund_id']]);
-            $priorQuantities = [];
-            foreach ($priorStmt->fetchAll(PDO::FETCH_ASSOC) as $line) $priorQuantities[(int)$line['rma_item_id']] = (int)$line['quantity'];
-            if ((int)$row['rma_id'] !== $rmaId || (int)$row['refers_to_invoice_id'] !== $sourceInvoiceId || $priorQuantities !== $requestedQuantities) {
+            // R75 (review round 33, medium 1): a return of paid and unpaid units issued the unpaid ones' credit note under the
+            // sibling key (UNPAID_PART): the input repeated is either this note's units or both notes' together.
+            $priorStmt = $db->prepare('SELECT ci.rma_item_id, ci.quantity, r.idempotency_key FROM credit_note_items ci JOIN order_refunds r ON r.id = ci.refund_id
+                WHERE r.store_id = :store AND r.idempotency_key IN (:key, :unpaid) AND ci.rma_item_id > 0');
+            $priorStmt->execute([':store' => StoreContext::current()->id(), ':key' => $idempotencyKey, ':unpaid' => $idempotencyKey . self::UNPAID_PART]);
+            $priorQuantities = $bothQuantities = [];
+            foreach ($priorStmt->fetchAll(PDO::FETCH_ASSOC) as $line) {
+                $bothQuantities[(int)$line['rma_item_id']] = ($bothQuantities[(int)$line['rma_item_id']] ?? 0) + (int)$line['quantity'];
+                if ((string)$line['idempotency_key'] === $idempotencyKey) $priorQuantities[(int)$line['rma_item_id']] = (int)$line['quantity'];
+            }
+            ksort($priorQuantities, SORT_NUMERIC);
+            ksort($bothQuantities, SORT_NUMERIC);
+            if ((int)$row['rma_id'] !== $rmaId || (int)$row['refers_to_invoice_id'] !== $sourceInvoiceId
+                || ($priorQuantities !== $requestedQuantities && $bothQuantities !== $requestedQuantities)) {
                 throw new LogicException('Credit idempotency key was reused with different input');
             }
             return $row;
         }
 
         [$source, $order, $snapshot, $fullLines] = self::rmaCreditDraft($db, $sourceInvoiceId, $rmaId, $quantities);
+        // R75 (review round 33, medium 1): a credit note either lowers what the order owes or is paid out, whole (a failed
+        // refund reverses its credit note: Rma::failRefund()). A return of units the customer paid for and units not paid
+        // for (cash on delivery: a delivered parcel and a refused one) is two credit notes: the unpaid units first, set
+        // against the debt, then the paid ones, paid out (ManualRefundPayout::unpaidQuantities()).
+        $unpaid = ManualRefundPayout::unpaidQuantities($order, $quantities);
+        if ($unpaid !== [] && $unpaid != $quantities) {
+            self::credit($sourceInvoiceId, $rmaId, $unpaid, $idempotencyKey . self::UNPAID_PART, $deductOutside, $keepOutside);
+            $paid = [];
+            foreach ($quantities as $rmaItemId => $quantity) if ($quantity - ($unpaid[$rmaItemId] ?? 0) > 0) $paid[$rmaItemId] = $quantity - ($unpaid[$rmaItemId] ?? 0);
+            return self::credit($sourceInvoiceId, $rmaId, $paid, $idempotencyKey, $deductOutside, $keepOutside);
+        }
         // R51 (R49 open): the outside money comes off the goods' full value, then the uncredited rest caps it (rmaCreditOwed()).
         $draftLines = $deductOutside ? self::lessOutside($fullLines, (int)$order['id'], $source)[0] : $fullLines;
         $keep = $keepOutside && !$deductOutside;
@@ -1434,6 +1457,9 @@ final class InvoiceService
             // the other's goods still out, and the delivery was never refunded.
             [$source, $order, $snapshot, $fullLines] = self::rmaCreditDraft($db, $sourceInvoiceId, $rmaId, $quantities);
             $lockedOrder = Orders::byId((int)$order['id']) ?: $order;
+            // R75 (review round 33, medium 1): decided by the units of this credit note under the lock, before its own lines.
+            $unpaidLocked = ManualRefundPayout::unpaidQuantities($lockedOrder, $quantities);
+            $lowersDebt = $unpaidLocked !== [] && $unpaidLocked == array_filter($quantities, static fn($quantity): bool => (int)$quantity > 0);
             // R15 high 3: under the lock again, each VAT rate capped at what the invoice still has uncredited at that rate.
             $less = 0;
             $draftLines = $fullLines;
@@ -1511,7 +1537,7 @@ final class InvoiceService
             // owes that much less; nothing is paid out. Was: the item refund awaited a payout and, confirmed, the customer
             // was told the money was sent — money the shop never got.
             // R73 (review round 31, medium 3): so the shipped part of an order cancelled before payment (PaymentService::paymentAwaited()).
-            if (ManualRefundPayout::creditLowersDebt($lockedOrder)) {
+            if ($lowersDebt) {
                 Rma::completeRefund($refundId, ManualRefundPayout::RECEIVABLE_REFERENCE);
                 AuditLog::log('order_refund', (int)$order['id'], 'pending', 'succeeded', 'Item credit of '
                     . AuditLogLabels::amount($totals['gross'], (string)$source['currency']) . ' set against the unpaid invoice (no payout)');
@@ -1667,14 +1693,17 @@ final class InvoiceService
         // of the order (a dashboard or admin refund, the shipped goods' return) credited the unshipped goods' rate again,
         // and the return then failed ("Credit total is invalid") or left the shipped goods' rate uncredited.
         $unshipped = null;
+        $restRounding = null;
         if ($itemRates === [] && ($order = Orders::byId($orderId)) && in_array((string)$order['status'], ['cancelled', 'refunded'], true)) {
             $unshipped = self::unshippedParts($order);
+            if ($unshipped !== null) $restRounding = self::restRounding($order, $unshipped);
         }
         /** @var ArrayObject<string, bool> $split whether the split below credited the unshipped goods (read by the snapshot callback) */
         $split = new ArrayObject(['unshipped' => false]);
-        return self::rateCredit($orderId, $refundKey, 'refund', $reason, static function (array $rates, int $uncredited, array $source) use ($orderId, $amount, $itemRates, $unshipped, $split): array {
+        return self::rateCredit($orderId, $refundKey, 'refund', $reason, static function (array $rates, int $uncredited, array $source) use ($orderId, $amount, $itemRates, $unshipped, $restRounding, $split): array {
             $ofUnshipped = $unshipped !== null;
             if ($unshipped !== null) $itemRates = self::unshippedUncredited($source, $unshipped);
+            /** @var array<string, array{gross: int, net: int}> $own */
             $own = [];
             $back = [];
             foreach ($itemRates as $key => $part) {
@@ -1693,6 +1722,17 @@ final class InvoiceService
                 return $own + $back;
             }
             $ownGross = array_sum(array_column($own, 'gross'));
+            // R75 (review round 33, low 6): the refund of the rest in whole units rounds the rate restRounding() names.
+            if ($ofUnshipped && $restRounding !== null && $amount === $ownGross + $restRounding[1]) {
+                [$key, $rounding] = [(string)$restRounding[0], $restRounding[1]];
+                $gross = (int)($own[$key]['gross'] ?? 0) + $rounding;
+                if (isset($rates[$key]) && $gross >= 0 && $gross <= $rates[$key]['gross']) {
+                    $net = isset($own[$key]) ? (int)$own[$key]['net'] : 0;
+                    $own[$key] = ['gross' => $gross, 'net' => min($gross, max(0, $net + (int)round($rounding * $rates[$key]['net'] / max(1, $rates[$key]['gross']))))];
+                    $split['unshipped'] = true;
+                    return array_filter($own, static fn(array $part): bool => $part['gross'] > 0);
+                }
+            }
             if ($own !== [] && $amount <= $ownGross) {
                 $split['unshipped'] = $ofUnshipped;
                 return self::proportionalShares($amount, $own);
@@ -1860,24 +1900,29 @@ final class InvoiceService
         // R73 (review round 31, low 17): the goods' slices rounded as the cancellation rounded them (whole forints, korunas).
         // Was: a credit note of -6 457,56 Ft next to a debt of 8 498,44 Ft.
         $rounding = 0;
+        $roundingKey = null;
         if ($unshipped !== null) {
             $goods = array_sum(array_column($unshipped, 'gross'));
             $rounding = (int)Fulfillment::unshippedGross($orderId) - $goods;
+            $roundingKey = self::restRounding($order, $unshipped)[0] ?? null;
             $unshipped = self::withUncollectedFees($order, $unshipped, $goods + $rounding);
         }
         return self::rateCredit($orderId, 'closure_' . $orderId, 'cancellation', (string)$order['status'],
-            static function (array $rates, int $uncredited) use ($unshipped, $rounding): array {
+            static function (array $rates, int $uncredited) use ($unshipped, $rounding, $roundingKey): array {
                 $parts = [];
                 foreach ($unshipped ?? $rates as $key => $part) {
                     if (!isset($rates[$key])) continue;
                     $gross = min($part['gross'], $rates[$key]['gross']);
                     $parts[$key] = ['gross' => $gross, 'net' => min($part['net'], $rates[$key]['net'], $gross)];
                 }
-                // The rounding on the rate with the most left on the invoice (a wholly unshipped line's rate has none).
+                // The rounding at the rate the return of the shipped goods gives it back (restRounding()), else on the rate with
+                // the most left on the invoice (a wholly unshipped line's rate has none).
                 $room = null;
                 foreach ($rates as $key => $rate) {
                     $left = $rounding > 0 ? $rate['gross'] - ($parts[$key]['gross'] ?? 0) : ($parts[$key]['gross'] ?? 0);
-                    if ($left >= abs($rounding) && ($room === null || $left > $room[1])) $room = [$key, $left];
+                    if ($left < abs($rounding)) continue;
+                    if ($roundingKey !== null && (string)$key === (string)$roundingKey) { $room = [$key, PHP_INT_MAX]; break; }
+                    if ($room === null || $left > $room[1]) $room = [$key, $left];
                 }
                 if ($rounding !== 0 && $room !== null) {
                     $key = $room[0];
@@ -1924,6 +1969,32 @@ final class InvoiceService
             $parts[$key]['net'] += self::proportionalSegment((int)$component['net'], $shipped, $ordered - $shipped, $ordered);
         }
         return $parts;
+    }
+
+    /**
+     * R75 (review round 33, low 6): [breakdown key, cents] of the rounding the rest of $order was charged back in whole
+     * units (Fulfillment::unshippedGross() less $unshipped, unshippedParts()), at the rate of the line whose return gives
+     * it back (Fulfillment::shippedRounding()): the rest's credit note rounds that rate, so the two notes together credit
+     * each rate exactly. Was: the refund split it over the rates in proportion (-31 at 27 %, -8 at 5 %) while the return
+     * took all of it at 27 %, and 0,08 Ft stayed on the documents. Null when nothing was rounded.
+     * @param array<string, array{gross: int, net: int}> $unshipped
+     * @return array{0: string, 1: int}|null
+     */
+    private static function restRounding(array $order, array $unshipped): ?array
+    {
+        $rounding = (int)Fulfillment::unshippedGross((int)$order['id']) - array_sum(array_column($unshipped, 'gross'));
+        [$lineId, $lineRounding] = Fulfillment::shippedRounding($order);
+        if ($rounding === 0 || $lineId === 0 || $lineRounding !== $rounding) return null;
+        $snapshot = json_decode((string)($order['financial_snapshot'] ?? ''), true);
+        $components = is_array($snapshot) ? array_values(array_filter((array)($snapshot['components'] ?? []),
+            static fn($component): bool => is_array($component) && ($component['type'] ?? '') === 'product')) : [];
+        foreach (Orders::items((int)$order['id']) as $position => $item) {
+            if ((int)$item['id'] !== $lineId || !isset($components[$position])) continue;
+            $component = $components[$position];
+            $supply = isset($component['rate_country']) ? ['country' => strtoupper((string)$component['rate_country']), 'supply' => (string)($component['supply'] ?? 'oss')] : [];
+            return [VatService::breakdownKey((int)$component['rate_basis_points'], $supply['country'] ?? '', $supply['supply'] ?? ''), $rounding];
+        }
+        return null;
     }
 
     /**

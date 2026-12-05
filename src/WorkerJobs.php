@@ -325,6 +325,14 @@ final class WorkerJobs
         if ($result !== null) self::retryCustomerMail('withdrawal_received_mail', $payload, $result, $job);
     }
 
+    /** R75 (review round 33, medium 2): the return's IBAN link (Withdrawal::refundAccountMail()) its opening could not mail. */
+    public static function handleRmaAccountMail(array $payload, array $job): void {
+        $order = Orders::byId((int)($payload['order_id'] ?? 0));
+        if ($order === null) return;
+        Withdrawal::refundAccountMail($order, (int)($payload['rma_id'] ?? 0), $result);
+        self::retryCustomerMail('rma_account_mail', $payload, $result, $job);
+    }
+
     /** R74 (capability review 803): the acknowledgement of a customer's return request (Rma::acknowledge()). */
     public static function handleRmaReceivedMail(array $payload, array $job): void {
         $result = Rma::acknowledge((int)($payload['rma_id'] ?? 0));

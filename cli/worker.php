@@ -80,6 +80,7 @@ $handlers = [
     'withdrawal_account_mail' => [WorkerJobs::class, 'handleWithdrawalAccountMail'],
     'withdrawal_received_mail' => [WorkerJobs::class, 'handleWithdrawalReceivedMail'],
     'rma_received_mail' => [WorkerJobs::class, 'handleRmaReceivedMail'],
+    'rma_account_mail'  => [WorkerJobs::class, 'handleRmaAccountMail'],
     'complaint_mail'    => [WorkerJobs::class, 'handleComplaintMail'],
     SalesDaily::JOB     => [SalesDaily::class, 'handleJob'],
     PacketaTracking::JOB => [PacketaTracking::class, 'handleJob'],

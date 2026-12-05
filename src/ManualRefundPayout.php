@@ -49,11 +49,93 @@ final class ManualRefundPayout {
      * R73 (capability review 789): whether a return credited on the order now lowers what it owes instead of being paid
      * out: paid back by hand and its money has not come in (PaymentService::paymentAwaited(): pending, or the shipped part
      * of an order cancelled before payment), whatever the payment method. InvoiceService::credit() books such a refund with
-     * RECEIVABLE_REFERENCE (PaymentService::debtCreditsSql()). Where paysOutMoney() is false this is true.
+     * RECEIVABLE_REFERENCE (PaymentService::debtCreditsSql()). Where paysOutMoney() is false this is true. R75 (review round
+     * 33, medium 1): this is every return of the order; once a parcel's cash was collected, unpaidQuantities() decides by unit.
      */
     public static function creditLowersDebt(array $order): bool {
         // R74 (review round 32, medium 3): not once a parcel's cash on delivery was collected (paysOutMoney()).
         return self::paidBackByHand($order) && PaymentService::paymentAwaited($order) && PaymentService::codCollected($order) === 0;
+    }
+
+    /**
+     * R75 (review round 33, medium 1): which of the returned units ([rma item id => quantity]) the customer has not paid for,
+     * so their credit lowers what the order owes (InvoiceService::credit() books it RECEIVABLE_REFERENCE) and nothing is paid
+     * out. All of them where creditLowersDebt(); none where the money came in. Cash on delivery some parcels collected is
+     * decided by parcel: units of a parcel delivered (its cash collected) were paid, units of a refused one (tracking failed)
+     * or one still on its way were not. A unit of a line split over both counts, in the shop's return (a refused parcel come
+     * back), the refused parcel first, then the delivered, then those on the way; in the customer's return (customerReturnSql(),
+     * goods received only) the delivered first (capability review 807: was refused first whoever returned it, so the
+     * customer's return credited before the refused one was set against the debt and never paid out); units credited before
+     * take their places first. Was: the
+     * whole order paid out once any parcel's cash was collected, so the 30 € of a refused parcel awaited a payout while the
+     * order still "owed" them and the carrier's 80 € could not be recorded.
+     * @param array<int, int> $quantities
+     * @return array<int, int>
+     */
+    public static function unpaidQuantities(array $order, array $quantities): array {
+        $quantities = array_filter(array_map('intval', $quantities), static fn(int $quantity): bool => $quantity > 0);
+        if ($quantities === [] || !self::paidBackByHand($order) || !PaymentService::paymentAwaited($order)) return [];
+        if (PaymentService::codCollected($order) === 0) return $quantities;
+        $db = Db::get();
+        $orderId = (int)$order['id'];
+        $store = StoreContext::current()->id();
+        $lines = $db->prepare('SELECT ri.id, ri.order_item_id, ' . self::customerReturnSql('r') . ' FROM rma_items ri JOIN rma_requests r ON r.id = ri.rma_id
+            WHERE ri.id IN (' . implode(', ', array_fill(0, count($quantities), '?')) . ')');
+        $lines->execute(array_keys($quantities));
+        $lineOf = $customerReturn = [];
+        foreach ($lines->fetchAll(PDO::FETCH_NUM) as [$rmaItemId, $item, $own]) {
+            $lineOf[(int)$rmaItemId] = (int)$item;
+            $customerReturn[(int)$rmaItemId] = (int)$own === 1;
+        }
+        // Per order item: units in refused parcels and in delivered parcels (the rest is on its way: unpaid).
+        $parcels = $db->prepare("SELECT si.order_item_id, s.tracking_status, SUM(si.quantity) FROM shipment_items si
+            JOIN shipments s ON s.id = si.shipment_id WHERE s.order_id = ? AND s.store_id = ? AND s.status = 'shipped'
+            AND s.tracking_status IN ('failed', 'delivered') GROUP BY 1, 2");
+        $parcels->execute([$orderId, $store]);
+        $refused = $delivered = [];
+        foreach ($parcels->fetchAll(PDO::FETCH_NUM) as [$item, $tracking, $units]) {
+            if ($tracking === 'failed') $refused[(int)$item] = ($refused[(int)$item] ?? 0) + (int)$units;
+            else $delivered[(int)$item] = ($delivered[(int)$item] ?? 0) + (int)$units;
+        }
+        // Units credited before: set against the debt (unpaid places), or paid out or awaiting their payout (paid places).
+        $credited = $db->prepare("SELECT ci.order_item_id, CASE WHEN r.payment_reference = ? THEN 1 ELSE 0 END, SUM(ci.quantity)
+            FROM credit_note_items ci JOIN order_refunds r ON r.id = ci.refund_id
+            WHERE r.order_id = ? AND r.store_id = ? AND r.status IN ('pending', 'succeeded') AND ci.rma_item_id > 0 GROUP BY 1, 2");
+        $credited->execute([self::RECEIVABLE_REFERENCE, $orderId, $store]);
+        foreach ($credited->fetchAll(PDO::FETCH_NUM) as [$item, $receivable, $units]) {
+            $item = (int)$item;
+            $units = (int)$units;
+            if ((int)$receivable === 1) $refused[$item] = max(0, ($refused[$item] ?? 0) - $units);
+            else $delivered[$item] = max(0, ($delivered[$item] ?? 0) - $units);
+        }
+        $unpaid = [];
+        foreach ($quantities as $rmaItemId => $quantity) {
+            $item = $lineOf[$rmaItemId] ?? 0;
+            // Capability review 807: the customer can send back only goods received, so the customer's return takes the
+            // delivered places first; the shop's return (a refused parcel come back) the refused ones.
+            $fromDelivered = ($customerReturn[$rmaItemId] ?? false) ? min($quantity, $delivered[$item] ?? 0) : 0;
+            $delivered[$item] = ($delivered[$item] ?? 0) - $fromDelivered;
+            $fromRefused = min($quantity - $fromDelivered, $refused[$item] ?? 0);
+            $refused[$item] = ($refused[$item] ?? 0) - $fromRefused;
+            $more = min($quantity - $fromDelivered - $fromRefused, $delivered[$item]);
+            $delivered[$item] -= $more;
+            $fromDelivered += $more;
+            if ($quantity - $fromDelivered > 0) $unpaid[$rmaItemId] = $quantity - $fromDelivered;
+        }
+        return $unpaid;
+    }
+
+    /**
+     * Capability review 807 of R75 medium 1: 1 when the return of rma_requests $alias is the customer's (opened from the
+     * account: its customer; or by a withdrawal statement: its owner, or a guest's statement linked to it), so it holds
+     * only goods the customer received; 0 for a return the shop opened (a refused parcel come back).
+     */
+    public static function customerReturnSql(string $alias): string {
+        $own = ["COALESCE({$alias}.customer_id, 0) > 0"];
+        if (Db::hasColumn('withdrawal_requests', 'rma_id')) {
+            $own[] = "EXISTS (SELECT 1 FROM withdrawal_requests w WHERE w.rma_id = {$alias}.id)";
+        }
+        return 'CASE WHEN ' . implode(' OR ', $own) . ' THEN 1 ELSE 0 END';
     }
 
     /** R69 (review round 28, low): days an e-mailed IBAN link stays valid; the admin may send a new one (resendIbanLink()). */
@@ -154,6 +236,21 @@ final class ManualRefundPayout {
             }
             return $m[0];
         }, $text);
+    }
+
+    /**
+     * R75 (review round 33, low 8): the admin's message after return $rmaId was credited ($credit) on an order paid back by
+     * hand: what of it awaits a payout, or that it was taken off what the order owes (unpaidQuantities()). Null when a
+     * provider refunds it. Was: "awaits its payout, send the money" by paidBackByHand() alone, also for 270,90 € the
+     * customer never paid.
+     */
+    public static function rmaCreditMessage(array $order, int $rmaId, array $credit): ?string {
+        if (!self::paidBackByHand($order)) return null;
+        $currency = (string)($credit['currency'] ?? $order['currency'] ?? 'eur');
+        $payout = array_sum(array_column(array_filter(self::awaiting($order), static fn(array $refund): bool => $refund['rma_id'] === $rmaId), 'amount'));
+        return $payout > 0
+            ? I18n::format('admin.rma.payout_awaiting', ['id' => $rmaId, 'amount' => I18n::price($payout, $currency)])
+            : I18n::format('admin.rma.credited_against_debt', ['id' => $rmaId, 'amount' => I18n::price(-(int)$credit['total_gross'], $currency)]);
     }
 
     /**

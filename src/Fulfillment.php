@@ -580,45 +580,66 @@ class Fulfillment {
      * [order item id, cents]: the line with the largest shipped slice gives it back out of that slice, so the credit of the
      * shipped goods complements the rest refunded (InvoiceService::credit()). Was: 644 Kč refunded for the rest plus
      * 848,44 Kč credited for the shipped part of 1 492 Kč of goods. [0, 0] when nothing shipped or nothing was rounded.
+     * R75 (review round 33, low 6): the credit note of the rest takes the rounding at this line's rate too
+     * (InvoiceService::restRounding()), so a rounding down goes to a line whose unshipped rest covers it.
      * @return array{0: int, 1: int}
      */
     public static function shippedRounding(array $order): array {
         $items = Orders::items((int)$order['id']);
         $lines = self::lineGrosses($order, $items);
         $raw = 0;
-        [$line, $largest] = [0, 0];
+        $shippedLines = [];
         foreach ($items as $item) {
             [$shipped, $whole] = self::shippedShare($item);
             $slice = intdiv($lines[(int)$item['id']] * $shipped, $whole);
             $raw += $lines[(int)$item['id']] - $slice;
-            if ($shipped > 0 && ($line === 0 || $slice > $largest)) [$line, $largest] = [(int)$item['id'], $slice];
+            if ($shipped > 0) $shippedLines[(int)$item['id']] = [$slice, $lines[(int)$item['id']] - $slice];
         }
-        $rounding = $line === 0 ? 0 : Money::round($raw, (string)($order['currency'] ?? '')) - $raw;
-        return $rounding !== 0 && $rounding <= $largest ? [$line, $rounding] : [0, 0];
+        if ($shippedLines === []) return [0, 0];
+        $rounding = Money::round($raw, (string)($order['currency'] ?? '')) - $raw;
+        if ($rounding === 0) return [0, 0];
+        [$line, $largest, $fits] = [0, 0, false];
+        foreach ($shippedLines as $id => [$slice, $rest]) {
+            $covered = $rounding > 0 || $rest >= -$rounding;
+            if ($line === 0 || ($covered && !$fits) || ($covered === $fits && $slice > $largest)) [$line, $largest, $fits] = [$id, $slice, $covered];
+        }
+        return $rounding <= $largest ? [$line, $rounding] : [0, 0];
     }
 
     /**
      * R21: gross of the goods one parcel carries, each order line's discounted gross sliced by its units in the parcel
      * (a bundle unit once each of its components is in it). The cash on delivery a parcel collects (ShippingService).
+     * R75 (review round 33, low 14): a line's slice of the parcel is its slice of this and the earlier parcels (by id) less
+     * that of the earlier ones, so the parcels of a line together collect its shipped slice exactly, the slice
+     * unshippedGross() and the credit notes leave to the shipped units. Was: each parcel's units sliced alone, rounded
+     * down: A 29,90 € x2 at 15 % off (50,83 €) in two parcels collected 50,82 €, the rest cancelled was charged 1 cent
+     * more than its closing credit note credited, and the documents' exact payment was booked as a 1-cent refund.
      */
     public static function parcelGoodsGross(array $order, int $shipmentId): int {
-        $inParcel = [];
-        foreach (self::shipmentItems([$shipmentId])[$shipmentId] ?? [] as $row) {
-            $inParcel[(int)$row['order_item_id']][(string)$row['sku']] = ($inParcel[(int)$row['order_item_id']][(string)$row['sku']] ?? 0) + (int)$row['quantity'];
-        }
+        $stmt = Db::get()->prepare("SELECT id FROM shipments WHERE order_id = ? AND store_id = ? AND id <= ? AND status <> 'cancelled' ORDER BY id");
+        $stmt->execute([(int)$order['id'], StoreContext::current()->id(), $shipmentId]);
+        $earlier = array_values(array_diff(array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)), [$shipmentId]));
+        $units = static function (array $shipmentIds): array {
+            $bySku = [];
+            foreach (self::shipmentItems($shipmentIds) as $rows) {
+                foreach ($rows as $row) $bySku[(int)$row['order_item_id']][(string)$row['sku']] = ($bySku[(int)$row['order_item_id']][(string)$row['sku']] ?? 0) + (int)$row['quantity'];
+            }
+            return $bySku;
+        };
+        [$before, $upTo] = [$units($earlier), $units([...$earlier, $shipmentId])];
         $items = Orders::items((int)$order['id']);
         $lines = self::lineGrosses($order, $items);
-        $gross = 0;
-        foreach ($items as $item) {
-            $quantities = $inParcel[(int)$item['id']] ?? [];
-            if ($quantities === []) continue;
+        $slice = static function (array $item, array $quantities) use ($lines): int {
+            if ($quantities === []) return 0;
             $ordered = max(1, (int)$item['quantity']);
-            $units = $ordered;
+            $whole = $ordered;
             foreach (Inventory::reservationLines($item) as $line) {
-                $units = min($units, intdiv($quantities[(string)$line['sku']] ?? 0, max(1, (int)($line['quantity_per_bundle'] ?? 1))));
+                $whole = min($whole, intdiv($quantities[(string)$line['sku']] ?? 0, max(1, (int)($line['quantity_per_bundle'] ?? 1))));
             }
-            $gross += intdiv($lines[(int)$item['id']] * $units, $ordered);
-        }
+            return intdiv($lines[(int)$item['id']] * $whole, $ordered);
+        };
+        $gross = 0;
+        foreach ($items as $item) $gross += $slice($item, $upTo[(int)$item['id']] ?? []) - $slice($item, $before[(int)$item['id']] ?? []);
         return $gross;
     }
 

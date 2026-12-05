@@ -175,8 +175,16 @@ final class BackupAdmin
         // R70 (capability review run 772): the admin's sign-in, kept outside the database the restore replaces: a restore that
         // leaves it empty or partial (MySQL: import and rollback failed, or killed mid-import) is still run again from here.
         $appCfg = self::$override === null ? Security::config() : null;
-        AdminRecoveryLogin::arm(self::root(), $appCfg);
-        $mfaBefore = self::liveMfaSecrets();
+        // R75 (review round 33, low 3): the floor is recorded before the restore runs, which is refused when it cannot be (was:
+        // after it, and a failed write — a full disk — was only logged: the snapshot of the replaced database then downloaded
+        // with a code of the restored accounts).
+        self::openMfaFloor(time(), self::liveMfaSecrets());
+        try {
+            AdminRecoveryLogin::arm(self::root(), $appCfg);
+        } catch (Throwable $e) {
+            self::closeMfaFloor(time());
+            throw $e;
+        }
         // The maintenance window keeps out web traffic and the worker, which a MySQL restore needs stopped.
         self::releaseSession();
         try {
@@ -184,7 +192,7 @@ final class BackupAdmin
         } finally {
             self::resumeSession();
             if (!MaintenanceMode::failed(self::root())) AdminRecoveryLogin::clear(self::root(), $appCfg);
-            if ($mfaBefore !== null) self::raiseMfaFloor(time(), $mfaBefore);
+            self::closeMfaFloor(time());
         }
         try {
             AuditLog::log('backup', 0, null, ['remote_path' => $remotePath, 'files' => $withFiles, 'exit_code' => $code],
@@ -233,53 +241,201 @@ final class BackupAdmin
         }
     }
 
-    /** Restores kept in the floor file (their pre-restore secrets): older backups answer to the oldest kept. */
+    /**
+     * Restores kept in the floor file (their pre-restore secrets). R75 (review round 33, low 3): a backup older than the
+     * oldest kept takes no code (dropped_until); was: the secrets of the oldest kept restore, a later one than its own.
+     */
     private const MFA_FLOOR_RESTORES = 20;
 
-    private static function raiseMfaFloor(int $time, array $secrets): void
+    /** Wrong codes against the pre-restore second factors before each further one locks them (as AdminRecoveryLogin). */
+    private const MFA_FLOOR_ATTEMPTS = 5;
+
+    /**
+     * Before an admin restore: the second factors of the live database ($secrets; null when no admin has one) as a restore
+     * not yet ended, which every backup up to its end answers to (a restore whose end was not recorded ends at the next
+     * one's start). Throws when it cannot be written: the restore is then refused.
+     */
+    private static function openMfaFloor(int $time, ?array $secrets): void
     {
-        $floor = self::readMfaFloor();
-        if ($time <= (int)($floor['time'] ?? 0)) return;
-        $restores = is_array($floor['restores'] ?? null) ? $floor['restores'] : [];
-        $restores[] = ['time' => $time, 'secrets' => array_values($secrets)];
+        self::withMfaFloorLock(static function () use ($time, $secrets): void {
+            $floor = self::readMfaFloor();
+            $restores = [];
+            $closed = false;
+            foreach ($floor['restores'] as $restore) {
+                $closed = $closed || $restore['open'];
+                $restores[] = $restore['open'] ? ['time' => $time, 'open' => false] + $restore : $restore;
+            }
+            if ($secrets !== null) $restores[] = ['time' => $time, 'secrets' => array_values(array_filter($secrets, 'is_string')), 'open' => true];
+            // An unreadable floor: what any backup made before this restore needs is unknown, so none takes a code.
+            $floor['dropped_until'] = min($floor['dropped_until'], $time - 1);
+            $floor['time'] = $secrets !== null || $closed ? $time : min($floor['time'], max(0, $time - 1));
+            $floor['restores'] = $restores;
+            self::writeMfaFloor(self::forgetUnneededMfaSecrets($floor));
+        });
+    }
+
+    /** After the restore: its end. Not written (a full disk), it stays open: every backup until the next restore takes its code. */
+    private static function closeMfaFloor(int $time): void
+    {
         try {
-            AdminRecoveryLogin::writeJson(self::mfaFloorPath(), ['time' => $time, 'restores' => array_slice($restores, -self::MFA_FLOOR_RESTORES)]);
+            self::withMfaFloorLock(static function () use ($time): void {
+                $floor = self::readMfaFloor();
+                $closed = false;
+                foreach ($floor['restores'] as $i => $restore) {
+                    if (!$restore['open']) continue;
+                    $floor['restores'][$i] = ['time' => $time, 'open' => false] + $restore;
+                    $closed = true;
+                }
+                if (!$closed) return;
+                $floor['time'] = max($floor['time'], $time);
+                self::writeMfaFloor($floor);
+            });
         } catch (Throwable $e) {
             Logger::exception('backup.admin_mfa_floor_unsaved', $e);
         }
     }
 
-    /** @return array<string, mixed> */
+    private static function withMfaFloorLock(Closure $work): mixed
+    {
+        $path = self::mfaFloorPath();
+        $dir = dirname($path);
+        if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) throw new RuntimeException("Cannot create {$dir}");
+        $lock = is_link($path . '.lock') ? false : @fopen($path . '.lock', 'c');
+        if ($lock === false || !flock($lock, LOCK_EX)) {
+            if ($lock !== false) fclose($lock);
+            throw new RuntimeException("Cannot lock {$path}");
+        }
+        try {
+            return $work();
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    /**
+     * R75 (review round 33, low 3): read fail-closed. Was: a floor file missing, a link, damaged or without its time read as no
+     * restore at all, so the snapshot of a replaced database downloaded with the restored accounts' codes. Now one that is
+     * there but unreadable is a floor no code passes; a missing one, while a snapshot an admin restore took is listed, is the
+     * newest such snapshot's restore with its second factors unknown; R74's file (no restores) knows none either.
+     * @return array{time: int, restores: list<array{time: int, secrets: list<string>, open: bool}>, dropped_until: int,
+     *     mfa_failures: int, mfa_locked_until: int, totp_counter: int}
+     */
     private static function readMfaFloor(): array
     {
         $path = self::mfaFloorPath();
-        if (is_link($path) || !is_file($path)) return [];
-        $floor = json_decode((string)@file_get_contents($path), true);
-        return is_array($floor) && is_int($floor['time'] ?? null) ? $floor : [];
+        clearstatcache(true, $path);
+        $floor = ['time' => 0, 'restores' => [], 'dropped_until' => 0, 'mfa_failures' => 0, 'mfa_locked_until' => 0, 'totp_counter' => -1];
+        if (!is_link($path) && !file_exists($path)) {
+            $restored = self::newestAdminRestoreSnapshot();
+            return $restored === 0 ? $floor : ['time' => $restored, 'dropped_until' => $restored] + $floor;
+        }
+        $unknown = ['time' => PHP_INT_MAX, 'dropped_until' => PHP_INT_MAX] + $floor;
+        $file = is_link($path) || !is_file($path) ? null : json_decode((string)@file_get_contents($path), true);
+        if (!is_array($file) || !is_int($file['time'] ?? null) || (array_key_exists('restores', $file) && !is_array($file['restores']))) return $unknown;
+        foreach ((array)($file['restores'] ?? []) as $restore) {
+            if (!is_array($restore) || !is_int($restore['time'] ?? null) || !is_array($restore['secrets'] ?? null)) return $unknown;
+            $floor['restores'][] = ['time' => $restore['time'], 'secrets' => array_values(array_filter($restore['secrets'], 'is_string')),
+                'open' => ($restore['open'] ?? false) === true];
+        }
+        $floor['time'] = $file['time'];
+        $floor['dropped_until'] = array_key_exists('restores', $file) ? (int)($file['dropped_until'] ?? 0) : $file['time'];
+        foreach (['mfa_failures', 'mfa_locked_until', 'totp_counter'] as $key) {
+            if (is_int($file[$key] ?? null)) $floor[$key] = $file[$key];
+        }
+        return $floor;
     }
 
-    /** The time of the last admin restore while an active admin signed in with a second factor; 0 if none. */
+    private static function writeMfaFloor(array $floor): void
+    {
+        AdminRecoveryLogin::writeJson(self::mfaFloorPath(), $floor);
+    }
+
+    /** The time of the newest pre-restore snapshot an admin restore took (BackupService::ADMIN_RESTORE_TRIGGER); 0 if none. */
+    private static function newestAdminRestoreSnapshot(): int
+    {
+        self::init();
+        $newest = 0;
+        foreach (BackupService::list() as $row) {
+            if (BackupService::isCompressedCopy($row) || ($row['meta']['label'] ?? '') !== BackupService::SNAPSHOT_LABEL
+                || ($row['meta']['trigger'] ?? '') !== BackupService::ADMIN_RESTORE_TRIGGER) continue;
+            $newest = max($newest, BackupService::rowTime($row));
+        }
+        return $newest;
+    }
+
+    /**
+     * R75 (review round 33, low 3): the pre-restore secrets no stored backup answers to are forgotten (was: kept for good,
+     * those of deleted admins too), and of the restores past MFA_FLOOR_RESTORES the oldest are dropped.
+     */
+    private static function forgetUnneededMfaSecrets(array $floor): array
+    {
+        self::init();
+        $times = [];
+        foreach (BackupService::list() as $row) {
+            if (!BackupService::isCompressedCopy($row)) $times[] = BackupService::rowTime($row);
+        }
+        $after = $floor['dropped_until'];
+        foreach ($floor['restores'] as $i => $restore) {
+            $end = $restore['open'] ? PHP_INT_MAX : $restore['time'];
+            $needed = array_filter($times, static fn(int $t): bool => $t > $after && $t <= $end) !== [];
+            if (!$needed && !$restore['open']) $floor['restores'][$i]['secrets'] = [];
+            $after = max($after, $end);
+        }
+        while ($floor['restores'] !== [] && (count($floor['restores']) > self::MFA_FLOOR_RESTORES || ($floor['restores'][0]['secrets'] === [] && !$floor['restores'][0]['open']))) {
+            $gone = array_shift($floor['restores']);
+            $floor['dropped_until'] = max($floor['dropped_until'], $gone['open'] ? $floor['time'] : $gone['time']);
+        }
+        return $floor;
+    }
+
+    /** Page view: forgets the pre-restore secrets no stored backup answers to any more (forgetUnneededMfaSecrets()). */
+    private static function sweepMfaFloor(): void
+    {
+        $path = self::mfaFloorPath();
+        if (is_link($path) || !is_file($path)) return;
+        try {
+            self::withMfaFloorLock(static function (): void {
+                $floor = self::readMfaFloor();
+                if ($floor['time'] === PHP_INT_MAX) return;
+                $swept = self::forgetUnneededMfaSecrets($floor);
+                if ($swept !== $floor) self::writeMfaFloor($swept);
+            });
+        } catch (Throwable $e) {
+            Logger::exception('backup.admin_mfa_floor_unsaved', $e);
+        }
+    }
+
+    /**
+     * The time up to which a backup was made before an admin restore while an admin had a second factor; 0 if none.
+     * R75: an unreadable floor or a restore not yet ended (or whose end was not recorded) covers every backup.
+     */
     public static function mfaFloor(): int
     {
-        return (int)(self::readMfaFloor()['time'] ?? 0);
+        $floor = self::readMfaFloor();
+        foreach ($floor['restores'] as $restore) {
+            if ($restore['open']) return PHP_INT_MAX;
+        }
+        return $floor['time'];
     }
 
     /**
      * R74 (review round 32, medium 1): the second factors a download of the backup $remotePath (one downloadNeedsMfa()) takes
-     * a code of: the encrypted TOTP secrets the live database had before the first admin restore after it was made. Null
-     * when the floor file predates R74 (no secrets kept): the downloading account's own second factor then.
-     * @return list<string>|null
+     * a code of: the encrypted TOTP secrets the live database had before the first admin restore after it was made.
+     * R75 (review round 33, low 3): none when they are not known (an unreadable or missing floor, R74's file, a restore
+     * dropped or its secrets forgotten); was: null for R74's file, and the downloading account's own second factor then.
+     * @return list<string>
      */
-    public static function preRestoreSecrets(string $remotePath): ?array
+    public static function preRestoreSecrets(string $remotePath): array
     {
-        $restores = self::readMfaFloor()['restores'] ?? null;
-        if (!is_array($restores) || $restores === []) return null;
+        $floor = self::readMfaFloor();
         $time = PHP_INT_MAX;
         foreach (self::restorePoints() as $point) {
             if ($point['path'] === $remotePath) $time = $point['time'];
         }
-        foreach ($restores as $restore) {
-            if (is_array($restore) && (int)($restore['time'] ?? 0) >= $time) return array_values(array_filter((array)($restore['secrets'] ?? []), 'is_string'));
+        if ($time <= $floor['dropped_until']) return [];
+        foreach ($floor['restores'] as $restore) {
+            if (($restore['open'] ? PHP_INT_MAX : $restore['time']) >= $time) return $restore['secrets'];
         }
         return [];
     }
@@ -296,6 +452,44 @@ final class BackupAdmin
     }
 
     /**
+     * R75 (review round 33, low 3): a TOTP code of $secrets (preRestoreSecrets()), counted in the floor file under its lock as
+     * AdminRecoveryLogin counts the recovery sign-in's: from the fifth wrong one on, each locks them for 1, 2, 4 … 60 minutes,
+     * and a code is used once. Was: counted on the signed-in account and IP in the restored database, which a new sign-in or
+     * a password set there cleared. 'ok', 'wrong' or 'locked'.
+     */
+    private static function confirmPreRestoreCode(array $secrets, string $code): string
+    {
+        if ($secrets === [] || trim($code) === '') return 'wrong';
+        try {
+            return (string)self::withMfaFloorLock(static fn(): string => self::claimPreRestoreCode($secrets, $code));
+        } catch (Throwable $e) {
+            Logger::exception('backup.admin_mfa_floor_unsaved', $e);
+            return 'wrong';
+        }
+    }
+
+    /** confirmPreRestoreCode() under the floor's lock. */
+    private static function claimPreRestoreCode(array $secrets, string $code): string
+    {
+        $floor = self::readMfaFloor();
+        if ($floor['time'] === PHP_INT_MAX) return 'wrong';
+        if ($floor['mfa_locked_until'] > time()) return 'locked';
+        foreach ($secrets as $encrypted) {
+            $counter = AdminIdentity::totpCounter((string)$encrypted, $code);
+            if ($counter === null || $counter <= $floor['totp_counter']) continue;
+            self::writeMfaFloor(['totp_counter' => $counter, 'mfa_failures' => 0, 'mfa_locked_until' => 0] + $floor);
+            return 'ok';
+        }
+        $floor['mfa_failures']++;
+        if ($floor['mfa_failures'] >= self::MFA_FLOOR_ATTEMPTS) {
+            $floor['mfa_locked_until'] = time() + min(3600, 60 * (2 ** min(6, $floor['mfa_failures'] - self::MFA_FLOOR_ATTEMPTS)));
+        }
+        self::writeMfaFloor($floor);
+        Logger::warning('admin.mfa_confirm_failed', ['before_restore' => true]);
+        return 'wrong';
+    }
+
+    /**
      * R73 (review round 31, medium 1): the second factor of every backup action that hands over or replaces the data — a
      * download, a restore ($download null) and an upload (was: the download only; an upload and a restore of a bundle with an
      * owner of the attacker's, then that owner downloading the "before restore" snapshot, took everything with the password
@@ -304,15 +498,22 @@ final class BackupAdmin
      * of one the live database had before that restore (preRestoreSecrets()); was: of the downloading account's, which a
      * restored account set up for itself in My account. Low 9: the exemption is the record's sign-in only
      * (AdminRecoveryLogin::signedIn()); was: any session while a window was open — the database session after a failed
-     * command-line restore (no record) restored with the password. Null when the action may go on, else the message's key.
+     * command-line restore (no record) restored with the password. R75 (review round 33, low 10): a mistyped code is told
+     * so; the restored account's own code or a recovery code is told which code it takes (was: one message for all).
+     * Null when the action may go on, else the message's key.
      */
     public static function secondFactorRefusal(int $accountId, ?string $download, string $code): ?string
     {
         if ($download === null && AdminRecoveryLogin::signedIn()) return null;
         if ($download !== null && self::downloadNeedsMfa($download)) {
+            if ($accountId === 0) return 'admin.backups.download_mfa_setup';
             $before = self::preRestoreSecrets($download);
-            if ($accountId === 0 || ($before === null && !AdminIdentity::mfaRequired($accountId))) return 'admin.backups.download_mfa_setup';
-            if ($before !== null) return AdminIdentity::confirmMfaWith($accountId, $before, $code) ? null : 'admin.backups.download_mfa_setup';
+            if ($before === []) return 'admin.backups.download_mfa_unknown';
+            $result = self::confirmPreRestoreCode($before, $code);
+            if ($result !== 'wrong') return $result === 'ok' ? null : 'admin.backups.download_mfa_locked';
+            $own = (string)(AdminIdentity::accountById($accountId)['totp_secret_encrypted'] ?? '');
+            $ownCode = $own !== '' && AdminIdentity::totpCounter($own, $code) !== null;
+            return !$ownCode && preg_match('/^\s*\d{6}\s*$/', $code) === 1 ? 'admin.backups.download_mfa_invalid' : 'admin.backups.download_mfa_setup';
         }
         return $accountId > 0 && !AdminIdentity::confirmMfa($accountId, $code) ? 'admin.backups.download_mfa_invalid' : null;
     }
@@ -351,6 +552,7 @@ final class BackupAdmin
     {
         self::init();
         AdminRecoveryLogin::sweep(self::root(), self::$override === null ? Security::config() : null);
+        self::sweepMfaFloor();
         return array_map('basename', BackupService::leftoverFiles());
     }
 

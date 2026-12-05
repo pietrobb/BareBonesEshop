@@ -94,6 +94,9 @@ function handleAwaitingPaymentConfirm(): void {
                 ? I18n::t('admin.recovery.confirmed')
                 : I18n::t('admin.recovery.already_paid'));
         }
+    } catch (\DomainException) {
+        // R75 (review round 33, low 8): its returns credited on the unpaid invoice left it owing nothing.
+        setFlash('err', I18n::t('admin.recovery.nothing_owed'));
     } catch (\Throwable $e) {
         Logger::phpLog("Offline payment confirm error [{$orderId}]: " . $e->getMessage());
         setFlash('err', I18n::t('admin.recovery.confirm_failed'));

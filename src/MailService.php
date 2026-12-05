@@ -388,8 +388,22 @@ class MailService {
              WHERE recipient = :recipient AND template = :template AND created_at >= :since AND status <> 'failed'{$logScope}{$orderScope}"
         );
         $stmt->execute($params);
-        return (int)$stmt->fetchColumn() < $max ? null : $window;
+        if ((int)$stmt->fetchColumn() >= $max) return $window;
+        // R75 (review round 33, low 13): tries the server refused have their own, higher cap a day: one that stores the mail
+        // and drops the connection after DATA reads as failed every time, and a job retrying it (3 + 12 requeues x 3) mailed
+        // 39 copies. Beyond the cap the job waits a day (MailService::deferRateLimited()) instead of sending another copy.
+        $params[':since'] = gmdate('Y-m-d H:i:s', time() - self::FAILED_TRIES_WINDOW);
+        $failed = Db::get()->prepare(
+            "SELECT COUNT(*) FROM email_log
+             WHERE recipient = :recipient AND template = :template AND created_at >= :since AND status = 'failed'{$logScope}{$orderScope}"
+        );
+        $failed->execute($params);
+        return (int)$failed->fetchColumn() < max(self::FAILED_TRIES_MAX, $max) ? null : self::FAILED_TRIES_WINDOW;
     }
+
+    /** R75: tries of one mail the server refused (status failed) within FAILED_TRIES_WINDOW before it waits (recipientWindow()). */
+    private const FAILED_TRIES_MAX = 20;
+    private const FAILED_TRIES_WINDOW = 86400;
 
     private static function defaultLocale(): string {
         $stores = DataOverrides::readStores() ?? [];

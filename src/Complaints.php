@@ -118,7 +118,9 @@ class Complaints {
     /**
      * R74 (capability review 803): the complaint's receipt, from its row, recording how it went (confirmation_status). Its
      * job (complaint_mail) sends it again when refused, rate-limited or only logged (WorkerJobs::retryCustomerMail()).
-     * Null: nothing to send (unknown complaint or receipt already sent).
+     * Null: nothing to send (unknown complaint or receipt already sent). R75 (review round 33, low 12): sent also after the
+     * customer's erasure — the complaint is retained for the liability period (GdprService: retain) and its receipt and
+     * decision are owed to the consumer, unlike a return's acknowledgement (Rma::acknowledge()).
      */
     public static function receipt(int $id): ?array {
         $complaint = self::byId($id);
