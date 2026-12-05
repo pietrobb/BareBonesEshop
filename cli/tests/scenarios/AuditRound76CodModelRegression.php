@@ -147,3 +147,50 @@ try {
 } catch (Throwable $e) {
     $r76cFail('chronology', $e);
 }
+
+try {
+    // --- The admin's "refused parcel came back": C x2 (parcel 1, 20 €) delivered, P x1 (parcel 2, 30 €) refused, the order
+    // not cancelled. The admin opens the return of exactly that parcel; credited, it lowers the debt; nothing is paid out --
+    if (!function_exists('pageOrder')) {
+        if (!function_exists('adminFieldErrors')) require_once dirname(TEST_CLI_DIR) . '/src/Entrypoints/Admin/Shared.php';
+        require_once dirname(TEST_CLI_DIR) . '/src/Entrypoints/Admin/Orders.php';
+    }
+    $r76cPage = static function (int $orderId): string {
+        [$role, $_GET] = [$_SESSION['admin_role'] ?? null, ['id' => (string)$orderId]];
+        $_SESSION['admin_role'] = 'owner';
+        ob_start();
+        try {
+            pageOrder();
+            return (string)ob_get_clean();
+        } finally {
+            $_GET = [];
+            if ($role === null) unset($_SESSION['admin_role']); else $_SESSION['admin_role'] = $role;
+        }
+    };
+    $r76cBack = $r76cOrder('r76c-back', [[97651, 'R76C-C', 2, 1000], [97652, 'R76C-P', 1, 3000]]);
+    $r76cBackFirst = $r76cShip($r76cBack, [0 => 2], 2000);
+    $r76cBackSecond = $r76cShip($r76cBack, [1 => 1], 3000);
+    $r76cTrack($r76cBackFirst, 'delivered');
+    assert_true(!str_contains($r76cPage($r76cBack), 'data-refused-back'), 'R76: no "refused parcel came back" before a parcel is refused');
+    $r76cTrack($r76cBackSecond, 'failed');
+    assert_true(str_contains($r76cPage($r76cBack), 'data-refused-back'), 'R76: the order page offers "refused parcel came back" on the refused parcel');
+    assert_equals([false, 'not_refused'], [Rma::openRefusedParcel($r76cBack, $r76cBackFirst, 'x')[0], Rma::openRefusedParcel($r76cBack, $r76cBackFirst, 'x')[2]],
+        'R76: a delivered parcel does not come back this way');
+    [$r76cBackOk, $r76cBackRma] = Rma::openRefusedParcel($r76cBack, $r76cBackSecond, 'Refused parcel came back');
+    $r76cBackItems = Rma::items((int)$r76cBackRma);
+    assert_equals([true, 'approved', $r76cBackSecond, [[(int)Orders::items($r76cBack)[1]['id'], 1, 0]]],
+        [$r76cBackOk, (string)Rma::byId((int)$r76cBackRma)['status'], (int)Rma::byId((int)$r76cBackRma)['shipment_id'],
+            array_map(static fn(array $item): array => [(int)$item['order_item_id'], (int)$item['quantity'], (int)$item['paid_quantity']], $r76cBackItems)],
+        'R76: the return of the refused parcel holds exactly its P x1, approved, bound to the parcel, no unit paid at the door');
+    assert_equals([false, null, 'rma_exists'], Rma::openRefusedParcel($r76cBack, $r76cBackSecond, 'x'), 'R76: the parcel\'s return is opened once');
+    assert_true(str_contains($r76cPage($r76cBack), 'data-refused-back-rma') && !str_contains($r76cPage($r76cBack), 'data-refused-back>'),
+        'R76: the order page then names the parcel\'s return instead of offering it again');
+    Rma::receive((int)$r76cBackRma, [(int)$r76cBackItems[0]['id'] => ['quantity' => 1, 'disposition' => 'restock']], 'r76c-receive-back');
+    InvoiceService::credit((int)InvoiceService::byOrderId($r76cBack)['id'], (int)$r76cBackRma, InvoiceService::creditableQuantities((int)$r76cBackRma), 'r76c-credit-back', false, false);
+    $r76cBackOrder = Orders::byId($r76cBack);
+    assert_equals([[[3000, 'succeeded', $r76cReceivable]], 0, 0],
+        [$r76cRefunds($r76cBack), PaymentService::debt($r76cBackOrder), PaymentService::adminPaymentShortfall($r76cBackOrder, 'paid', 2000)],
+        'R76: the refused parcel credited lowers the debt by its 30 €, nothing is paid out, the carrier\'s 20 € is recorded (was: no admin way to credit it, the order "owed" 30 € for good)');
+} catch (Throwable $e) {
+    $r76cFail('refused parcel came back', $e);
+}
