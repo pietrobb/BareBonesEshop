@@ -1703,6 +1703,7 @@ final class InvoiceService
         return self::rateCredit($orderId, $refundKey, 'refund', $reason, static function (array $rates, int $uncredited, array $source) use ($orderId, $amount, $itemRates, $unshipped, $restRounding, $split): array {
             $ofUnshipped = $unshipped !== null;
             if ($unshipped !== null) $itemRates = self::unshippedUncredited($source, $unshipped);
+            /** @var array<string, array{gross: int, net: int}> $own */
             $own = [];
             $back = [];
             foreach ($itemRates as $key => $part) {

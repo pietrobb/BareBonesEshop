@@ -1279,7 +1279,7 @@ class ShippingService
             Orders::lockWithin($orderId);
             $db->commit();
         } catch (\Throwable $e) {
-            if ($db->inTransaction()) $db->rollBack();
+            if (Db::transactionOpen($db)) Db::rollBackOpen($db);
             throw $e;
         }
     }
