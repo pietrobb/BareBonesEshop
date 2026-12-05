@@ -1206,6 +1206,7 @@ class ShippingService
                 return ['handled' => false, 'reason' => 'stale_status', 'awb' => $awb, 'status' => $status, 'order_id' => $orderId];
             }
             $result = ['handled' => true, 'awb' => $awb, 'status' => $status, 'order_id' => $orderId, 'transitioned' => false];
+            if ($status === 'delivered') self::awaitOrderLock($orderId);
             if ($status === 'delivered' && self::allParcelsDelivered($orderId)) {
                 try {
                     OrderWorkflow::transition($orderId, 'delivered');
@@ -1257,6 +1258,30 @@ class ShippingService
             || self::parcelsOutstanding($orderId)) return false;
         $collected = self::shippedParcelsCod($orderId) ?? PaymentService::owedAfterCancel($order);
         return $collected > 0 && PaymentService::transitionPayment($orderId, 'paid', 'cod.collected', $collected, 'cod_collected_' . $orderId, ['source' => 'delivery']);
+    }
+
+    /**
+     * R75 (review round 33, low 5): a parcel's "delivered" (already written) waits for the order's row lock before the
+     * order's state is read. A cancellation of the rest in flight read the parcel as still on its way and cancelled the
+     * planned ones uncommitted, while the webhook read the order as shipped with a parcel outstanding: neither booked the
+     * cash collected at the door (cancelled/cancelled, debt 0, no incident). Now the cancellation commits first and the
+     * webhook books it; one starting after this sees the parcel delivered and books it itself (OrderWorkflow::handleCancellation()).
+     */
+    private static function awaitOrderLock(int $orderId): void
+    {
+        $db = Db::get();
+        if ($db->inTransaction()) {
+            Orders::lockWithin($orderId);
+            return;
+        }
+        $db->beginTransaction();
+        try {
+            Orders::lockWithin($orderId);
+            $db->commit();
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            throw $e;
+        }
     }
 
     private static function allParcelsDelivered(int $orderId): bool
@@ -1330,6 +1355,12 @@ class ShippingService
         }
 
         // Auto-transition order once its last parcel is delivered. OrderWorkflow owns its deferred jobs.
+        try {
+            if ($status === 'delivered') self::awaitOrderLock($orderId);
+        } catch (\Throwable $e) {
+            Idempotency::unmark($eventId);
+            throw $e;
+        }
         if ($status === 'delivered' && self::parcelsOutstanding($orderId)) {
             $result['transitioned'] = false;
         } elseif ($status === 'delivered' && self::collectCodAfterCancel($orderId)) {
