@@ -282,7 +282,7 @@ function pageOrder(): void {
             <p class="muted"><?= esc(I18n::t('admin.order.variable_symbol')) ?>: <strong data-variable-symbol><?= esc(BankTransferInstructions::variableSymbol($order)) ?></strong></p>
             <?php endif; ?>
             <p class="muted"><?= esc(I18n::t('admin.order.payment_reference')) ?>: <?= $order['payment_id'] ? esc($order['payment_id']) : '—' ?></p>
-            <p class="muted"><?= esc(I18n::t('admin.sales.payment_status')) ?>: <span class="badge badge-<?= esc($order['payment_status'] ?? 'pending') ?>"><?= esc(OrderStatusLabels::paymentOf($order)) ?></span><?= $latestPaymentTx ? ' · ' . esc(I18n::t('admin.order.last_event')) . ': ' . esc(OrderStatusLabels::transaction((string)$latestPaymentTx['status'])) . ' @ ' . esc(I18n::dateTime((string)$latestPaymentTx['created_at'])) : '' ?></p>
+            <p class="muted"><?= esc(I18n::t('admin.sales.payment_status')) ?>: <span class="badge badge-<?= esc($order['payment_status'] ?? 'pending') ?>"><?= esc(OrderStatusLabels::paymentOf($order)) ?></span><?= $latestPaymentTx ? ' · ' . esc(I18n::t('admin.order.last_event')) . ': ' . esc(OrderStatusLabels::transaction((string)$latestPaymentTx['status'])) . ' @ ' . esc(I18n::dateTime((string)$latestPaymentTx['created_at'])) : '' ?><?php /* R75 (review round 33, low 9) */ if (($atDoor = PaymentService::codCollected($order)) > 0): ?><br><span data-cod-collected><?= esc(I18n::format('admin.order.cod_collected', ['amount' => I18n::price($atDoor, $order['currency'])])) ?></span><?php endif; ?></p>
             <?php if (Security::adminCan('orders.edit') && PaymentLink::payable($order)): ?>
             <form method="post" action="admin.php?p=order&id=<?= $id ?>&action=payment_link" style="margin-top:.5rem" data-payment-link>
                 <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
@@ -345,7 +345,7 @@ function pageOrder(): void {
             <form method="post" action="admin.php?p=order&id=<?= $id ?>&action=refund_manual" style="margin-top:.5rem" data-manual-refund>
                 <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
                 <?php if (($requestedByHand = PaymentService::requestedRefundInFlight($order)) > 0): ?><span class="muted" data-manual-refund-pending><?= esc(I18n::format('admin.order.manual_refund_pending_hint', ['amount' => I18n::price($requestedByHand, $order['currency'])])) ?></span><?php endif; ?>
-                <input name="amount" aria-label="<?= esc(I18n::format('admin.order.amount', ['currency' => strtoupper((string)$order['currency'])])) ?>" inputmode="decimal" value="<?= esc(Money::decimal($refundableBalance, (string)$order['currency'])) ?>" data-amount-input>
+                <input name="amount" aria-label="<?= esc(I18n::format('admin.order.amount', ['currency' => strtoupper((string)$order['currency'])])) ?>" inputmode="decimal" value="<?= /* R75 (review round 33, low 9): the overpayment, not the goods kept */ esc(Money::decimal(($excess = PaymentService::excessOutstanding($order)) > 0 ? min($excess, $refundableBalance) : $refundableBalance, (string)$order['currency'])) ?>" data-amount-input>
                 <input name="note" aria-label="<?= esc(I18n::t('admin.order.manual_refund_note')) ?>" placeholder="<?= esc(I18n::t('admin.order.manual_refund_note')) ?>" required>
                 <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.order.manual_refund')) ?></button>
             </form>

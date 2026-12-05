@@ -257,6 +257,49 @@ try {
 }
 
 try {
+    // --- R75 (low 9): the admin's payment messages, the manual refund form and the cash collected at the door ------------
+    if (!function_exists('pageOrder')) {
+        if (!function_exists('adminFieldErrors')) require_once dirname(TEST_CLI_DIR) . '/src/Entrypoints/Admin/Shared.php';
+        require_once dirname(TEST_CLI_DIR) . '/src/Entrypoints/Admin/Orders.php';
+    }
+    $r75rPage = static function (int $orderId): string {
+        [$role, $_GET] = [$_SESSION['admin_role'] ?? null, ['id' => (string)$orderId]];
+        $_SESSION['admin_role'] = 'owner';
+        ob_start();
+        try {
+            pageOrder();
+            return (string)ob_get_clean();
+        } finally {
+            $_GET = [];
+            if ($role === null) unset($_SESSION['admin_role']); else $_SESSION['admin_role'] = $role;
+        }
+    };
+    $r75rEn = require dirname(TEST_CLI_DIR) . '/lang/en.php';
+    assert_equals([false, true, false, true], [str_contains($r75rEn['admin.order.msg.paid_partial'], 'order total'), str_contains($r75rEn['admin.order.msg.paid_partial'], 'owes'),
+        str_contains($r75rEn['admin.order.msg.paid_over'], 'order total'), str_contains($r75rEn['admin.order.msg.paid_over'], 'owed')],
+        'R75 low 9: the payment messages name what the order owes, not its total (was: "153,76 € more than the order total 41,98 €" of a 195,74 € order)');
+    // A bank transfer order of 140 €, delivered unpaid, B x2 (60 €) returned and credited on the unpaid invoice; the
+    // customer then pays the original 140 €: 60 € above what it owes.
+    $r75rOver = $r75rOrder('r75r-over');
+    $pdo->prepare("UPDATE orders SET payment_method = 'bank_transfer', payment_method_snapshot = ? WHERE id = ?")
+        ->execute([json_encode(['provider' => 'manual', 'service_type' => 'bank_transfer']), $r75rOver]);
+    $r75rShip($r75rOver, [0 => 2, 1 => 2], 0);
+    $pdo->exec("UPDATE orders SET status = 'delivered' WHERE id = {$r75rOver}");
+    $r75rReturn($r75rOver, [1 => 2]);
+    PaymentService::recordAdminPayment(Orders::byId($r75rOver), 'paid', 14000, 'the original invoice', 'r75r-admin');
+    $r75rOverPage = $r75rPage($r75rOver);
+    assert_true(preg_match('/data-manual-refund.*?name="amount"[^>]*value="([^"]*)"/s', $r75rOverPage, $r75rOverValue) === 1, 'R75 low 9: the manual refund form is offered');
+    assert_equals([6000, Money::decimal(6000, 'eur')], [PaymentService::excessOutstanding(Orders::byId($r75rOver)), $r75rOverValue[1] ?? ''],
+        'R75 low 9: the manual refund is pre-filled with the 60 € overpayment (was: the whole 140 €, which also refunded the goods kept with a credit note)');
+    // Cash on delivery: parcel 1 (80 €) delivered, its cash not recorded yet (the mixed return above).
+    assert_true(str_contains($r75rPage($r75rMixed), 'data-cod-collected') && str_contains($r75rPage($r75rMixed), (string)I18n::price(8000, 'eur')),
+        'R75 low 9: the order page shows the 80 € collected at the door (was: nowhere)');
+    assert_true(!str_contains($r75rOverPage, 'data-cod-collected'), 'R75 low 9: ... and no such line where nothing was collected');
+} catch (Throwable $e) {
+    $r75rFail('payment form', $e);
+}
+
+try {
     // --- R75 (low 6): forints (whole units), A 4 999 Ft x3 at the standard rate and B 1 299 Ft x2 at the reduced rate, 15 %
     // off; paid, A x2 and B x1 shipped, the rest cancelled and refunded in whole forints, then the shipped units returned:
     // the rest's credit note rounds the rate the return gives the rounding back at, so the order nets to 0 Ft ----------
