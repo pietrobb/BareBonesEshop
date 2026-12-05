@@ -121,7 +121,8 @@ class Rma {
             foreach (Orders::items($orderId) as $oi) {
                 if (!isset($waived[(int)$oi['id']])) $orderItems[(int)$oi['id']] = $oi;
             }
-            $selected = self::normalizeItems($orderId, $items, $orderItems, $cancelled || $refusedParcel > 0);
+            $selected = self::normalizeItems($orderId, $items, $orderItems, $cancelled || $refusedParcel > 0,
+                $customersGoods ? self::customerCap($order, $orderItems) : null);
             if (!$selected) {
                 $db->rollBack();
                 return [false, null, 'no_items'];
@@ -199,13 +200,29 @@ class Rma {
         if (!$row) return [false, null, 'not_found'];
         if ($row['status'] !== 'shipped' || $row['tracking_status'] !== 'failed') return [false, null, 'not_refused'];
         if (self::refusedParcelReturn($shipmentId) !== null) return [false, null, 'rma_exists'];
-        // Units of each order line the parcel carried (a bundle ships its components: as Fulfillment::shippedUnits()).
+        [$ok, $rmaId, $error] = self::create($orderId, null, $reason, self::parcelUnits($orderId, [$shipmentId]), null, null, null, $shipmentId);
+        if (!$ok) return [false, null, $error];
+        $db->prepare("UPDATE rma_requests SET status = 'approved', updated_at = " . Db::now() . " WHERE id = ? AND store_id = ? AND status = 'requested'")
+            ->execute([(int)$rmaId, StoreContext::current()->id()]);
+        AuditLog::log('rma_status', (int)$rmaId, null, 'approved', 'Refused parcel #' . $shipmentId . ' came back');
+        return [true, (int)$rmaId, null];
+    }
+
+    /**
+     * R76: units of each order line the given parcels carried ([order item id => units]); a bundle ships its components,
+     * counted as Fulfillment::shippedUnits() does.
+     * @param list<int> $shipmentIds
+     * @return array<int, int>
+     */
+    private static function parcelUnits(int $orderId, array $shipmentIds): array {
         $skus = [];
-        foreach (Fulfillment::shipmentItems([$shipmentId])[$shipmentId] ?? [] as $item) {
-            $skus[(int)$item['order_item_id']][(string)$item['sku']] = ($skus[(int)$item['order_item_id']][(string)$item['sku']] ?? 0) + (int)$item['quantity'];
+        foreach (Fulfillment::shipmentItems($shipmentIds) as $parcelItems) {
+            foreach ($parcelItems as $item) {
+                $skus[(int)$item['order_item_id']][(string)$item['sku']] = ($skus[(int)$item['order_item_id']][(string)$item['sku']] ?? 0) + (int)$item['quantity'];
+            }
         }
         $items = [];
-        foreach (Orders::items($orderId) as $orderItem) {
+        foreach ($skus === [] ? [] : Orders::items($orderId) as $orderItem) {
             $shipped = $skus[(int)$orderItem['id']] ?? [];
             if ($shipped === []) continue;
             $units = 0;
@@ -215,12 +232,36 @@ class Rma {
             }
             $items[(int)$orderItem['id']] = min((int)$orderItem['quantity'], $units);
         }
-        [$ok, $rmaId, $error] = self::create($orderId, null, $reason, $items, null, null, null, $shipmentId);
-        if (!$ok) return [false, null, $error];
-        $db->prepare("UPDATE rma_requests SET status = 'approved', updated_at = " . Db::now() . " WHERE id = ? AND store_id = ? AND status = 'requested'")
-            ->execute([(int)$rmaId, StoreContext::current()->id()]);
-        AuditLog::log('rma_status', (int)$rmaId, null, 'approved', 'Refused parcel #' . $shipmentId . ' came back');
-        return [true, (int)$rmaId, null];
+        return $items;
+    }
+
+    /**
+     * R76 (review round 34, medium 2): how many more units of each line the customer may return ([order item id => units]):
+     * the goods received, less those the customer's returns hold already. Never a refused parcel's units (they come back
+     * to the shop, "refused parcel came back"); of a cash-on-delivery order cancelled after parts shipped, whose parcels
+     * may still travel, only those of the parcels delivered (paid at the door). Was: the customer could return a refused
+     * or travelling parcel's unit, taken for one received and paid out, or set against the debt and then paid at the door.
+     * @return array<int, int>
+     */
+    private static function customerCap(array $order, array $orderItems): array {
+        $orderId = (int)($order['id'] ?? 0);
+        $cancelled = ($order['status'] ?? '') === 'cancelled';
+        $delivered = $cancelled && OrderWorkflow::isCashOnDelivery($order);
+        $db = Db::get();
+        $parcels = $db->prepare("SELECT id FROM shipments WHERE order_id = ? AND store_id = ? AND status = 'shipped' AND tracking_status = ?");
+        $parcels->execute([$orderId, StoreContext::current()->id(), $delivered ? 'delivered' : 'failed']);
+        $parcelUnits = self::parcelUnits($orderId, array_map('intval', $parcels->fetchAll(PDO::FETCH_COLUMN)));
+        $held = $db->prepare("SELECT ri.order_item_id, SUM(ri.quantity) FROM rma_items ri JOIN rma_requests rr ON rr.id = ri.rma_id
+            WHERE rr.order_id = ? AND rr.store_id = ? AND rr.status <> 'rejected' AND COALESCE(rr.customer_id, 0) > 0 GROUP BY ri.order_item_id");
+        $held->execute([$orderId, StoreContext::current()->id()]);
+        $customers = array_map('intval', $held->fetchAll(PDO::FETCH_KEY_PAIR));
+        $cap = [];
+        foreach ($orderItems as $id => $orderItem) {
+            $received = $delivered ? ($parcelUnits[(int)$id] ?? 0)
+                : ($cancelled ? Fulfillment::shippedUnits($orderItem) : (int)$orderItem['quantity']) - ($parcelUnits[(int)$id] ?? 0);
+            $cap[(int)$id] = max(0, $received - ($customers[(int)$id] ?? 0));
+        }
+        return $cap;
     }
 
     /** R76: the live (not rejected) return opened for refused parcel $shipmentId, or null. */
@@ -399,11 +440,13 @@ class Rma {
         // R74 (review round 32, low 13): of a cancelled order only the units that shipped, as create() takes them (was: the
         // account offered every unit ordered, also the cancelled ones that never left).
         $shippedOnly = (string)(Orders::byId($orderId)['status'] ?? '') === 'cancelled';
+        // R76 (review round 34, medium 2): the customer's return holds goods received (customerCap()), as create() takes it.
+        $cap = self::customerCap((array)Orders::byId($orderId), array_column($items, null, 'id'));
         $result = [];
         foreach ($items as $item) {
             if (isset($waived[(int)$item['id']])) continue;
             $ordered = $shippedOnly ? Fulfillment::shippedUnits($item) : (int)$item['quantity'];
-            $item['returnable_quantity'] = max(0, $ordered - ($claimed[(int)$item['id']] ?? 0));
+            $item['returnable_quantity'] = min(max(0, $ordered - ($claimed[(int)$item['id']] ?? 0)), $cap[(int)$item['id']] ?? 0);
             if ($item['returnable_quantity'] > 0) $result[] = $item;
         }
         return $result;
@@ -1002,7 +1045,7 @@ class Rma {
      * rows: only ids belonging to the order are kept, qty must be > 0 and is
      * clamped to the ordered quantity (of a cancelled order: to the shipped units).
      */
-    private static function normalizeItems(int $orderId, array $items, array $orderItems, bool $shippedOnly = false): array {
+    private static function normalizeItems(int $orderId, array $items, array $orderItems, bool $shippedOnly = false, ?array $cap = null): array {
         $claimedStmt = Db::get()->prepare("SELECT ri.order_item_id, COALESCE(SUM(ri.quantity), 0) AS claimed
             FROM rma_items ri JOIN rma_requests rr ON rr.id = ri.rma_id
             WHERE rr.order_id = :order AND rr.store_id = :store AND rr.status != 'rejected'
@@ -1021,6 +1064,7 @@ class Rma {
             if ($qty <= 0) continue;
             $ordered = $shippedOnly ? Fulfillment::shippedUnits($orderItems[$oiId]) : max(1, (int)($orderItems[$oiId]['quantity'] ?? 1));
             $available = max(0, $ordered - ($claimed[$oiId] ?? 0));
+            if ($cap !== null) $available = min($available, $cap[$oiId] ?? 0);
             if ($available === 0) continue;
             $out[$oiId] = ['order_item' => $orderItems[$oiId], 'qty' => min($qty, $available)];
         }

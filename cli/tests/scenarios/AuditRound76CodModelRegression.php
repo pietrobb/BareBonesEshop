@@ -86,14 +86,21 @@ try {
 
 try {
     // --- Medium 1: C x5, parcel 1 (C x1) refused, parcel 2 (C x3) delivered and paid at the door, the rest cancelled; the
-    // customer returns C x4 in one return: 30 € paid out, the refused 10 € set against the debt ----------------------------
+    // shop returns C x4 in one return: 30 € paid out, the refused 10 € set against the debt -------------------------------
     $r76cMixed = $r76cOrder('r76c-mixed', [[97651, 'R76C-C', 5, 1000]]);
     $r76cMixedFirst = $r76cShip($r76cMixed, [0 => 1], 1000);
     $r76cMixedSecond = $r76cShip($r76cMixed, [0 => 3], 3000);
     $r76cTrack($r76cMixedFirst, 'failed');
     OrderWorkflow::transition($r76cMixed, 'cancelled', 'R76C rest out of stock');
     $r76cTrack($r76cMixedSecond, 'delivered');
-    $r76cCredit($r76cMixed, $r76cOpen($r76cMixed, [0 => 4]));
+    // The customer returns the C x3 received only (the refused C is not theirs to return) ...
+    $r76cMixedOwn = $r76cOpen($r76cMixed, [0 => 4]);
+    assert_equals([[3, 3]], array_map(static fn(array $item): array => [(int)$item['quantity'], (int)$item['paid_quantity']], Rma::items($r76cMixedOwn)),
+        'R76 medium 1-2: the customer\'s return of C x4 holds the C x3 received, all paid at the door');
+    $pdo->prepare("UPDATE rma_requests SET status = 'rejected' WHERE id = ?")->execute([$r76cMixedOwn]);
+    // ... the shop's one return of the line, C x4 over both parcels (refused first), is split once.
+    [, $r76cMixedShop] = Rma::create($r76cMixed, null, 'parcels back', [(int)Orders::items($r76cMixed)[0]['id'] => 4], 'SK6807200002891987426353');
+    $r76cCredit($r76cMixed, (int)$r76cMixedShop);
     $r76cMixedOrder = Orders::byId($r76cMixed);
     assert_equals([[[1000, 'succeeded', $r76cReceivable], [3000, 'pending', '']], 0, 0],
         [$r76cRefunds($r76cMixed), PaymentService::debt($r76cMixedOrder), PaymentService::adminPaymentShortfall($r76cMixedOrder, 'paid', 3000)],
@@ -123,27 +130,31 @@ try {
 }
 
 try {
-    // --- Medium 2: C x3, one unit per parcel, the rest cancelled; parcel 2 refused and the customer returns that unit
-    // before parcel 1 is delivered: it stays set against the debt, whatever was delivered by the time it is credited -----
+    // --- Medium 2: C x3, one unit per parcel, the rest cancelled; parcel 2 refused while parcel 1 travels. The customer
+    // returns goods received only: nothing yet, then the unit of parcel 1 once delivered (paid out); the refused unit
+    // comes back through "refused parcel came back" and lowers the debt, whatever was delivered by the time -------------
     $r76cLate = $r76cOrder('r76c-late', [[97651, 'R76C-C', 3, 1000]]);
     $r76cLateFirst = $r76cShip($r76cLate, [0 => 1], 1000);
     $r76cLateSecond = $r76cShip($r76cLate, [0 => 1], 1000);
     OrderWorkflow::transition($r76cLate, 'cancelled', 'R76C rest out of stock');
     $r76cTrack($r76cLateSecond, 'failed');
-    $r76cLateRma = $r76cOpen($r76cLate, [0 => 1]);
-    assert_equals([0], array_map('intval', array_column(Rma::items($r76cLateRma), 'paid_quantity')),
-        'R76 medium 2: opened while no parcel was delivered, the return records no unit paid at the door');
+    assert_equals([[], [false, 'no_items']], [Rma::returnableItems($r76cLate),
+        array_values(array_diff_key(Rma::create($r76cLate, $r76cCustomer, 'return', [(int)Orders::items($r76cLate)[0]['id'] => 1], 'SK6807200002891987426353'), [1 => 0]))],
+        'R76 medium 2: while parcel 1 travels and parcel 2 is refused the customer has nothing to return (was: the refused unit, taken for the one received)');
     $r76cTrack($r76cLateFirst, 'delivered');
-    $r76cCredit($r76cLate, $r76cLateRma);
+    $r76cLateOwn = $r76cOpen($r76cLate, [0 => 2]);
+    assert_equals([[1, 1]], array_map(static fn(array $item): array => [(int)$item['quantity'], (int)$item['paid_quantity']], Rma::items($r76cLateOwn)),
+        'R76 medium 2: once parcel 1 is delivered the customer returns its unit only (not the refused one), recorded paid at the door');
+    [, $r76cLateBack] = Rma::openRefusedParcel($r76cLate, $r76cLateSecond, 'Refused parcel came back');
+    $r76cBackItem = Rma::items((int)$r76cLateBack)[0];
+    Rma::receive((int)$r76cLateBack, [(int)$r76cBackItem['id'] => ['quantity' => 1, 'disposition' => 'restock']], 'r76c-receive-late-back');
+    InvoiceService::credit((int)InvoiceService::byOrderId($r76cLate)['id'], (int)$r76cLateBack, InvoiceService::creditableQuantities((int)$r76cLateBack), 'r76c-credit-late-back', false, false);
     $r76cLateOrder = Orders::byId($r76cLate);
     assert_equals([[[1000, 'succeeded', $r76cReceivable]], 0, 0],
         [$r76cRefunds($r76cLate), PaymentService::debt($r76cLateOrder), PaymentService::adminPaymentShortfall($r76cLateOrder, 'paid', 1000)],
-        'R76 medium 2: the refused unit returned before parcel 1 arrived lowers the debt; the carrier\'s 10 € is recorded (was: 10 € paid out for goods never paid, 10 € still owed)');
-    // The customer then returns the unit received in parcel 1: recorded as paid at the door, paid out.
-    $r76cLateOwn = $r76cOpen($r76cLate, [0 => 1]);
-    assert_equals([1], array_map('intval', array_column(Rma::items($r76cLateOwn), 'paid_quantity')), 'R76 medium 2: the return of the unit delivered records it paid at the door');
+        'R76 medium 2: the refused unit lowers the debt after parcel 1 was delivered; the carrier\'s 10 € is recorded (was: 10 € paid out for goods never paid, 10 € still owed)');
     $r76cCredit($r76cLate, $r76cLateOwn);
-    assert_equals([[1000, 'succeeded', $r76cReceivable], [1000, 'pending', '']], $r76cRefunds($r76cLate), 'R76 medium 2: ... and it awaits its payout');
+    assert_equals([[1000, 'succeeded', $r76cReceivable], [1000, 'pending', '']], $r76cRefunds($r76cLate), 'R76 medium 2: the unit received awaits its payout');
 } catch (Throwable $e) {
     $r76cFail('chronology', $e);
 }
@@ -215,7 +226,10 @@ try {
     $r76cEarlySecond = $r76cShip($r76cEarly, [0 => 1], 1000);
     OrderWorkflow::transition($r76cEarly, 'cancelled', 'R76C rest out of stock');
     $r76cTrack($r76cEarlySecond, 'failed');
-    $r76cEarlyRma = $r76cOpen($r76cEarly, [0 => 1]);
+    // The customer's own return of that unit, as the code before R76 let it open.
+    [, $r76cEarlyRma] = Rma::create($r76cEarly, null, 'refused parcel', [(int)Orders::items($r76cEarly)[0]['id'] => 1], 'SK6807200002891987426353');
+    $r76cEarlyRma = (int)$r76cEarlyRma;
+    $pdo->prepare('UPDATE rma_requests SET customer_id = ? WHERE id = ?')->execute([$r76cCustomer, $r76cEarlyRma]);
     $r76cCredit($r76cEarly, $r76cEarlyRma);
     $r76cTrack($r76cEarlyFirst, 'delivered');
     $pdo->prepare('UPDATE shipments SET delivered_at = ? WHERE id = ?')->execute([$r76cShift($r76cRefundAt($r76cEarly), 3600), $r76cEarlyFirst]);
