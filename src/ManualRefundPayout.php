@@ -79,6 +79,24 @@ final class ManualRefundPayout {
         $db = Db::get();
         $orderId = (int)$order['id'];
         $store = StoreContext::current()->id();
+        // R76 (review round 34, medium 2): a return opened since records its paid units (rma_items.paid_quantity, paidPlaces()):
+        // those not credited yet are paid out first, the rest lowers the debt, whatever was delivered since. Was: decided by
+        // the parcels delivered when the return was credited, so a refused unit returned before the other parcel arrived
+        // was paid out and the order kept "owing" it.
+        $unpaid = [];
+        if (Db::hasColumn('rma_items', 'paid_quantity')) {
+            $recorded = $db->prepare('SELECT ri.id, ri.paid_quantity, COALESCE((SELECT SUM(ci.quantity) FROM credit_note_items ci JOIN order_refunds r ON r.id = ci.refund_id
+                    WHERE ci.rma_item_id = ri.id AND r.status IN (\'pending\', \'succeeded\') AND COALESCE(r.payment_reference, \'\') <> ?), 0)
+                FROM rma_items ri WHERE ri.paid_quantity IS NOT NULL AND ri.id IN (' . implode(', ', array_fill(0, count($quantities), '?')) . ')');
+            $recorded->execute(array_merge([self::RECEIVABLE_REFERENCE], array_keys($quantities)));
+            foreach ($recorded->fetchAll(PDO::FETCH_NUM) as [$rmaItemId, $paid, $paidCredited]) {
+                $quantity = $quantities[(int)$rmaItemId];
+                unset($quantities[(int)$rmaItemId]);
+                $fromPaid = min($quantity, max(0, (int)$paid - (int)$paidCredited));
+                if ($quantity > $fromPaid) $unpaid[(int)$rmaItemId] = $quantity - $fromPaid;
+            }
+            if ($quantities === []) return $unpaid;
+        }
         $lines = $db->prepare('SELECT ri.id, ri.order_item_id, ' . self::customerReturnSql('r') . ' FROM rma_items ri JOIN rma_requests r ON r.id = ri.rma_id
             WHERE ri.id IN (' . implode(', ', array_fill(0, count($quantities), '?')) . ')');
         $lines->execute(array_keys($quantities));
@@ -108,7 +126,6 @@ final class ManualRefundPayout {
             if ((int)$receivable === 1) $refused[$item] = max(0, ($refused[$item] ?? 0) - $units);
             else $delivered[$item] = max(0, ($delivered[$item] ?? 0) - $units);
         }
-        $unpaid = [];
         foreach ($quantities as $rmaItemId => $quantity) {
             $item = $lineOf[$rmaItemId] ?? 0;
             // Capability review 807: the customer can send back only goods received, so the customer's return takes the
@@ -136,6 +153,49 @@ final class ManualRefundPayout {
             $own[] = "EXISTS (SELECT 1 FROM withdrawal_requests w WHERE w.rma_id = {$alias}.id)";
         }
         return 'CASE WHEN ' . implode(' OR ', $own) . ' THEN 1 ELSE 0 END';
+    }
+
+    /**
+     * R76 (review round 34, medium 1-2): of a return being opened ([order item id => units]), how many units of each line
+     * came in a delivered parcel ([order item id => units]): rma_items.paid_quantity, read by unpaidQuantities(). The
+     * customer's return (goods received) takes the delivered units first; the shop's return the refused ones first; a
+     * refused parcel's return ($refusedParcel) none. Units other returns of the order hold take their places first.
+     * @param array<int, int> $quantities
+     * @return array<int, int>
+     */
+    public static function paidPlaces(int $orderId, array $quantities, bool $customersGoods, bool $refusedParcel = false): array {
+        $paid = array_map(static fn(): int => 0, $quantities);
+        if ($refusedParcel || $quantities === []) return $paid;
+        $db = Db::get();
+        $store = StoreContext::current()->id();
+        $parcels = $db->prepare("SELECT si.order_item_id, s.tracking_status, SUM(si.quantity) FROM shipment_items si
+            JOIN shipments s ON s.id = si.shipment_id WHERE s.order_id = ? AND s.store_id = ? AND s.status = 'shipped'
+            AND s.tracking_status IN ('failed', 'delivered') GROUP BY 1, 2");
+        $parcels->execute([$orderId, $store]);
+        $refused = $delivered = [];
+        foreach ($parcels->fetchAll(PDO::FETCH_NUM) as [$item, $tracking, $units]) {
+            if ($tracking === 'failed') $refused[(int)$item] = ($refused[(int)$item] ?? 0) + (int)$units;
+            else $delivered[(int)$item] = ($delivered[(int)$item] ?? 0) + (int)$units;
+        }
+        // The other live returns of the order: their recorded split, or (opened before it was recorded) their units credited.
+        $held = $db->prepare("SELECT ri.order_item_id, ri.quantity, ri.paid_quantity,
+                COALESCE((SELECT SUM(ci.quantity) FROM credit_note_items ci JOIN order_refunds f ON f.id = ci.refund_id
+                    WHERE ci.rma_item_id = ri.id AND f.status IN ('pending', 'succeeded') AND f.payment_reference = ?), 0),
+                COALESCE((SELECT SUM(ci.quantity) FROM credit_note_items ci JOIN order_refunds f ON f.id = ci.refund_id
+                    WHERE ci.rma_item_id = ri.id AND f.status IN ('pending', 'succeeded') AND COALESCE(f.payment_reference, '') <> ?), 0)
+            FROM rma_items ri JOIN rma_requests r ON r.id = ri.rma_id WHERE r.order_id = ? AND r.store_id = ? AND r.status <> 'rejected'");
+        $held->execute([self::RECEIVABLE_REFERENCE, self::RECEIVABLE_REFERENCE, $orderId, $store]);
+        foreach ($held->fetchAll(PDO::FETCH_NUM) as [$item, $quantity, $paidQuantity, $unpaidCredited, $paidCredited]) {
+            $item = (int)$item;
+            [$heldPaid, $heldUnpaid] = $paidQuantity === null ? [(int)$paidCredited, (int)$unpaidCredited] : [(int)$paidQuantity, (int)$quantity - (int)$paidQuantity];
+            $delivered[$item] = max(0, ($delivered[$item] ?? 0) - $heldPaid);
+            $refused[$item] = max(0, ($refused[$item] ?? 0) - $heldUnpaid);
+        }
+        foreach ($quantities as $item => $quantity) {
+            $fromRefused = $customersGoods ? 0 : min($quantity, $refused[$item] ?? 0);
+            $paid[$item] = min($quantity - $fromRefused, $delivered[$item] ?? 0);
+        }
+        return $paid;
     }
 
     /** R69 (review round 28, low): days an e-mailed IBAN link stays valid; the admin may send a new one (resendIbanLink()). */

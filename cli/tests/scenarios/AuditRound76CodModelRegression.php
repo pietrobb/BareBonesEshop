@@ -50,7 +50,7 @@ try {
         $items = Orders::items($orderId);
         $lines = [];
         foreach ($byIndex as $index => $quantity) $lines[] = ['order_item_id' => (int)$items[$index]['id'], 'sku' => (string)$items[$index]['sku'], 'quantity' => $quantity];
-        $parcel = Fulfillment::createShipment($orderId, $r76cWh, $lines, 'r76c-parcel-' . $orderId . '-' . json_encode($byIndex) . '-' . $cod);
+        $parcel = Fulfillment::createShipment($orderId, $r76cWh, $lines, 'r76c-parcel-' . $orderId . '-' . bin2hex(random_bytes(4)));
         Fulfillment::ship($parcel, 'gls', 'R76C' . $orderId . 'P' . $parcel);
         $pdo->prepare('UPDATE shipments SET cod_amount = ? WHERE id = ?')->execute([$cod, $parcel]);
         return $parcel;
@@ -120,4 +120,30 @@ try {
         'R76 medium 3: the refused parcel of an order cancelled after every parcel shipped is set against the debt and the carrier\'s 20 € is recorded (was: 30 € awaiting a payout the customer never paid)');
 } catch (Throwable $e) {
     $r76cFail('all shipped then cancelled', $e);
+}
+
+try {
+    // --- Medium 2: C x3, one unit per parcel, the rest cancelled; parcel 2 refused and the customer returns that unit
+    // before parcel 1 is delivered: it stays set against the debt, whatever was delivered by the time it is credited -----
+    $r76cLate = $r76cOrder('r76c-late', [[97651, 'R76C-C', 3, 1000]]);
+    $r76cLateFirst = $r76cShip($r76cLate, [0 => 1], 1000);
+    $r76cLateSecond = $r76cShip($r76cLate, [0 => 1], 1000);
+    OrderWorkflow::transition($r76cLate, 'cancelled', 'R76C rest out of stock');
+    $r76cTrack($r76cLateSecond, 'failed');
+    $r76cLateRma = $r76cOpen($r76cLate, [0 => 1]);
+    assert_equals([0], array_map('intval', array_column(Rma::items($r76cLateRma), 'paid_quantity')),
+        'R76 medium 2: opened while no parcel was delivered, the return records no unit paid at the door');
+    $r76cTrack($r76cLateFirst, 'delivered');
+    $r76cCredit($r76cLate, $r76cLateRma);
+    $r76cLateOrder = Orders::byId($r76cLate);
+    assert_equals([[[1000, 'succeeded', $r76cReceivable]], 0, 0],
+        [$r76cRefunds($r76cLate), PaymentService::debt($r76cLateOrder), PaymentService::adminPaymentShortfall($r76cLateOrder, 'paid', 1000)],
+        'R76 medium 2: the refused unit returned before parcel 1 arrived lowers the debt; the carrier\'s 10 € is recorded (was: 10 € paid out for goods never paid, 10 € still owed)');
+    // The customer then returns the unit received in parcel 1: recorded as paid at the door, paid out.
+    $r76cLateOwn = $r76cOpen($r76cLate, [0 => 1]);
+    assert_equals([1], array_map('intval', array_column(Rma::items($r76cLateOwn), 'paid_quantity')), 'R76 medium 2: the return of the unit delivered records it paid at the door');
+    $r76cCredit($r76cLate, $r76cLateOwn);
+    assert_equals([[1000, 'succeeded', $r76cReceivable], [1000, 'pending', '']], $r76cRefunds($r76cLate), 'R76 medium 2: ... and it awaits its payout');
+} catch (Throwable $e) {
+    $r76cFail('chronology', $e);
 }

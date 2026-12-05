@@ -58,7 +58,7 @@ class Rma {
      * @param ?string  $ibanSource R68: where the IBAN came from (ManualRefundPayout::SOURCE_*); by default the customer's
      *               account for a customer's return, else the admin.
      */
-    public static function create(int $orderId, ?int $customerId, string $reason, array $items, ?string $refundIban = null, ?int $ownerId = null, ?string $ibanSource = null): array {
+    public static function create(int $orderId, ?int $customerId, string $reason, array $items, ?string $refundIban = null, ?int $ownerId = null, ?string $ibanSource = null, int $refusedParcel = 0): array {
         if ($orderId <= 0) {
             return [false, null, 'invalid_order'];
         }
@@ -96,6 +96,9 @@ class Rma {
         if ($iban === '' && $refundIban !== null && ManualRefundPayout::paysOutMoney($order)) return [false, null, 'iban_required'];
         // R68 (review round 27, low L6): where the IBAN came from; one typed on the public withdrawal form is used for a
         // payout only once the customer confirmed it through the e-mailed link (ManualRefundPayout::ibanUsable()).
+        // R76 (review round 34, medium 2): the customer's return (account, or a withdrawal statement's) holds goods received.
+        $customersGoods = ($customerId ?? 0) > 0 || ($ownerId ?? 0) > 0
+            || in_array($ibanSource, [ManualRefundPayout::SOURCE_WITHDRAWAL_FORM, ManualRefundPayout::SOURCE_LINK], true);
         $ibanSource = $iban === '' ? null : ($ibanSource ?? ($customerId !== null && $customerId > 0 ? ManualRefundPayout::SOURCE_ACCOUNT : ManualRefundPayout::SOURCE_ADMIN));
         $sourced = Db::hasColumn('rma_requests', 'iban_source');
         // Multiple partial RMAs may be open at once. Quantity is reserved by all
@@ -130,22 +133,35 @@ class Rma {
             $ins->execute(array_merge([StoreContext::current()->id(), $rmaNumber, $orderId, $customerId ?: ($ownerId ?: null), $reason, $iban !== '' ? $iban : null],
                 $sourced ? [$ibanSource, $ibanSource !== null && $ibanSource !== ManualRefundPayout::SOURCE_WITHDRAWAL_FORM ? gmdate('Y-m-d H:i:s') : null] : []));
             $rmaId = (int)$db->lastInsertId();
+            if ($refusedParcel > 0) $db->prepare('UPDATE rma_requests SET shipment_id = ? WHERE id = ?')->execute([$refusedParcel, $rmaId]);
 
+            // R76 (review round 34, medium 1-2): cash on delivery is paid by parcel. Which returned units came in a delivered
+            // parcel (paid at the door, paid out) is recorded now, as the parcels stand when the goods come back
+            // (ManualRefundPayout::paidPlaces()); the rest lowers what the order owes. Was: decided when credited, by the
+            // parcels delivered by then.
+            $paid = null;
+            if (Db::hasColumn('rma_items', 'paid_quantity') && OrderWorkflow::isCashOnDelivery($order) && ManualRefundPayout::paidBackByHand($order)) {
+                $byLine = [];
+                foreach ($selected as $sel) $byLine[(int)$sel['order_item']['id']] = ($byLine[(int)$sel['order_item']['id']] ?? 0) + (int)$sel['qty'];
+                $paid = ManualRefundPayout::paidPlaces($orderId, $byLine, $customersGoods, $refusedParcel > 0);
+            }
             $itemIns = $db->prepare(
                 "INSERT INTO rma_items
-                    (rma_id, order_item_id, product_id, sku, name, quantity)
-                 VALUES (?, ?, ?, ?, ?, ?)"
+                    (rma_id, order_item_id, product_id, sku, name, quantity" . ($paid !== null ? ', paid_quantity' : '') . ")
+                 VALUES (?, ?, ?, ?, ?, ?" . ($paid !== null ? ', ?' : '') . ")"
             );
             foreach ($selected as $sel) {
                 $oi = $sel['order_item'];
-                $itemIns->execute([
+                $take = $paid === null ? [] : [min((int)$sel['qty'], $paid[(int)$oi['id']] ?? 0)];
+                if ($paid !== null) $paid[(int)$oi['id']] = ($paid[(int)$oi['id']] ?? 0) - $take[0];
+                $itemIns->execute(array_merge([
                     $rmaId,
                     (int)$oi['id'],
                     isset($oi['product_id']) ? (int)$oi['product_id'] : null,
                     (string)($oi['sku'] ?? ''),
                     (string)($oi['name'] ?? ''),
                     $sel['qty'],
-                ]);
+                ], $take));
             }
             $db->commit();
         } catch (\Throwable $e) {
