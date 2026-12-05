@@ -168,12 +168,13 @@ class Rma {
     /**
      * The return request as received and when, e-mailed to the customer on a durable medium. R74 (capability review 803):
      * built from the return's row, so its job (rma_received_mail) sends it again (WorkerJobs::retryCustomerMail()).
-     * Null: nothing to send (unknown return).
+     * Null: nothing to send (unknown return). R75 (review round 33, low 12): nor an erased one (was: a job queued before the
+     * erasure mailed the retained address the receipt, the erasure marker as its reason).
      */
     public static function acknowledge(int $rmaId): ?array {
         $rma = self::byId($rmaId);
         $order = $rma !== null ? Orders::byId((int)$rma['order_id']) : null;
-        if ($rma === null || $order === null) return null;
+        if ($rma === null || $order === null || trim((string)($rma['erased_at'] ?? '')) !== '') return null;
         $seller = InvoiceService::sellerIdentity($order);
         $locale = (string)($order['locale'] ?? '');
         $receivedAt = (string)$rma['created_at'];

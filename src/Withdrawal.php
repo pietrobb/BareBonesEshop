@@ -421,19 +421,26 @@ class Withdrawal {
         if (trim((string)($statement['erased_at'] ?? '')) !== '' && Db::hasColumn('rma_requests', 'erased_at')) {
             $db->prepare('UPDATE rma_requests SET erased_at = ? WHERE id = ? AND store_id = ?')->execute([(string)$statement['erased_at'], $rmaId, StoreContext::current()->id()]);
         }
-        self::refundAccountMail($order, $rmaId);
+        // R75 (review round 33, medium 2): refused, rate-limited or only logged, the link is sent again by its job (was: the
+        // result was dropped, the IBAN never asked for and the refund stalled).
+        self::refundAccountMail($order, $rmaId, $result);
+        WorkerJobs::retryCustomerMail('rma_account_mail', ['order_id' => (int)$order['id'], 'rma_id' => $rmaId], $result);
         return $rmaId;
     }
 
     /**
      * R68 (review round 27, M7b + L6): e-mails the order's address the link to give the IBAN of this return's refund, or to
      * confirm the one typed on the public withdrawal form (only then is it paid to: ManualRefundPayout::ibanUsable()).
-     * Nothing for a return whose IBAN may be paid to already.
+     * Nothing for a return whose IBAN may be paid to already. R75 (review round 33, medium 2): $result is the mail's for
+     * WorkerJobs::retryCustomerMail() (job rma_account_mail); nothing for a closed or erased return (a job queued before
+     * would mail a dead link, or the erased customer).
      */
-    public static function refundAccountMail(array $order, int $rmaId): string {
+    public static function refundAccountMail(array $order, int $rmaId, ?array &$result = null): string {
+        $result = ['status' => 'skipped'];
         $rma = Rma::byId($rmaId);
         // R71 (review round 30, medium 11): nothing is paid out for an unpaid purchase on invoice, so no IBAN is asked for.
-        if ($rma === null || ManualRefundPayout::ibanUsable($rma) || !ManualRefundPayout::paysOutMoney($order)) return 'skipped';
+        if ($rma === null || ManualRefundPayout::ibanUsable($rma) || !ManualRefundPayout::paysOutMoney($order)
+            || !in_array((string)$rma['status'], ['requested', 'approved', 'received'], true) || trim((string)($rma['erased_at'] ?? '')) !== '') return 'skipped';
         $previous = (string)($rma['iban_token'] ?? '');
         $token = ManualRefundPayout::issueIbanToken($rmaId);
         if ($token === '') return 'skipped';
@@ -591,9 +598,9 @@ class Withdrawal {
             // R71 (review round 30, medium 3): goods not delivered yet, money held: the IBAN link goes out now.
             try {
                 // R73 (review round 31, medium 7): a link the mail server refused is sent again by the worker (was: never).
-                if (self::statementAccountMail($order, $id) === 'failed') {
-                    JobQueue::push('withdrawal_account_mail', ['order_id' => (int)$order['id'], 'statement_id' => $id], 6);
-                }
+                // R75 (review round 33, low 11): and one rate-limited or only logged (was: failed only).
+                self::statementAccountMail($order, $id, $accountMail);
+                WorkerJobs::retryCustomerMail('withdrawal_account_mail', ['order_id' => (int)$order['id'], 'statement_id' => $id], $accountMail);
             } catch (Throwable $e) {
                 Logger::warning('withdrawal.account_mail_failed', ['order_id' => (int)$order['id'], 'statement_id' => $id, 'exception_type' => get_class($e)]);
             }
