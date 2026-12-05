@@ -1,0 +1,140 @@
+<?php
+$pdo ??= test_commerce_fixture();
+
+// R75 (review round 33, medium 1): cash on delivery in two parcels, the first delivered (its cash collected at the door), the
+// second refused: whether a return is paid out or set against what the order owes is decided by the returned units, not by
+// the order. Was: once any parcel's cash was collected every return was paid out, so the 30 € of goods the customer refused
+// (never paid) awaited a payout, the order still "owed" them and the carrier's 80 € remittance was refused.
+echo "\n--- Audit round 75: a return of cash on delivery paid out or set against the debt by parcel ---\n";
+
+Bootstrap::initStoreContext('/', '', 'default');
+$r75rFail = static function (string $what, Throwable $e): void {
+    assert_true(false, "R75 refund {$what} (" . get_class($e) . ': ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine() . ')');
+};
+
+try {
+    ConsentService::setDefinitionsForTesting([]);
+    Security::setRateDbForTesting(new PDO('sqlite::memory:'));
+    $r75rCategory = (int)$pdo->query('SELECT id FROM categories ORDER BY id LIMIT 1')->fetchColumn();
+    $pdo->exec("INSERT INTO warehouses (store_id, code, name, priority, is_default) VALUES ('default', 'r75r-wh', 'R75R', -75, 0)");
+    $r75rWh = (int)$pdo->query("SELECT id FROM warehouses WHERE code = 'r75r-wh'")->fetchColumn();
+    $pdo->exec("INSERT INTO products (id, store_id, category_id, sku, slug, product_type, name, price, currency, stock, status, inventory_policy) VALUES
+        (97551, 'default', {$r75rCategory}, 'R75R-A', 'r75r-a', 'simple', 'R75R A', 4000, 'eur', 100, 'active', 'deny'),
+        (97552, 'default', {$r75rCategory}, 'R75R-B', 'r75r-b', 'simple', 'R75R B', 3000, 'eur', 100, 'active', 'deny')");
+    Warehouse::setStock($r75rWh, 'R75R-A', 100, 'count', 'test', 'r75r-opening-a');
+    Warehouse::setStock($r75rWh, 'R75R-B', 100, 'count', 'test', 'r75r-opening-b');
+
+    $r75rLine = static fn(int $id, string $sku, int $qty, int $price): array => ['product_id' => $id, 'variant_id' => null, 'sku' => $sku, 'name' => $sku, 'qty' => $qty, 'price' => $price, 'attrs' => []];
+    // A x2 (80 €) and B x2 (60 €) by cash on delivery, accepted and unpaid, its invoice issued (140 €).
+    $r75rOrder = static function (string $code) use ($pdo, $r75rLine): int {
+        $orderId = Orders::create([$r75rLine(97551, 'R75R-A', 2, 4000), $r75rLine(97552, 'R75R-B', 2, 3000)],
+            ['name' => 'R75R', 'email' => $code . '@example.test', 'phone' => '', 'address' => [], 'shipping_cost' => 0, 'tax_amount' => 0, 'coupon_discount' => 0, 'currency' => 'eur'], 'bank_transfer');
+        $context = ['seller_country' => 'SK', 'customer_country' => 'SK', 'tax_provider' => 'vat'];
+        $vatLine = static fn(int $id, string $sku, int $qty, int $price): array => ['product_id' => $id, 'variant_id' => null, 'sku' => $sku, 'price' => $price, 'qty' => $qty,
+            'total' => $price * $qty, 'available' => true, 'currency_mismatch' => false, 'product_type' => 'simple', 'vat_class' => 'standard', 'currency' => 'eur',
+            'price_formatted' => '', 'total_formatted' => ''];
+        $vatItems = Cart::applyVat(['items' => [$vatLine(97551, 'R75R-A', 2, 4000), $vatLine(97552, 'R75R-B', 2, 3000)], 'subtotal' => 14000, 'currency' => 'eur'], $context)['items'];
+        $snapshot = VatService::buildSnapshot($vatItems, $context, ['currency' => 'eur', 'effective_date' => ShopTime::date('Y-m-d')]);
+        $pdo->prepare("UPDATE orders SET status = 'processing', payment_method = 'cod', payment_method_snapshot = ?, vat_scenario = 'domestic', financial_snapshot = ? WHERE id = ?")
+            ->execute([json_encode(['code' => 'cod', 'service_type' => 'cod']), json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $orderId]);
+        assert_true(InvoiceService::issue($orderId) !== null, 'R75 refund: the invoice of the accepted order is issued');
+        return $orderId;
+    };
+    // Ship [item index => units] in one parcel carrying $cod cash on delivery; returns the shipment id.
+    $r75rShip = static function (int $orderId, array $byIndex, int $cod) use ($pdo, $r75rWh): int {
+        $items = Orders::items($orderId);
+        $lines = [];
+        foreach ($byIndex as $index => $quantity) $lines[] = ['order_item_id' => (int)$items[$index]['id'], 'sku' => (string)$items[$index]['sku'], 'quantity' => $quantity];
+        $parcel = Fulfillment::createShipment($orderId, $r75rWh, $lines, 'r75r-parcel-' . $orderId . '-' . json_encode($byIndex));
+        Fulfillment::ship($parcel, 'gls', 'R75R' . $orderId . 'P' . $parcel);
+        $pdo->prepare('UPDATE shipments SET cod_amount = ? WHERE id = ?')->execute([$cod, $parcel]);
+        return $parcel;
+    };
+    $r75rTrack = static function (int $parcel, string $status) use ($pdo): void {
+        $shipment = $pdo->query("SELECT * FROM shipments WHERE id = {$parcel}")->fetch(PDO::FETCH_ASSOC);
+        (new ReflectionMethod(ShippingService::class, 'applyShipmentTracking'))
+            ->invoke(null, $shipment, 'gls', (string)$shipment['tracking_number'], $status, 'r75r-' . $status . '-' . $parcel);
+    };
+    // Open, receive and credit a return of [item index => units]; returns [rma id, credit key].
+    $r75rReturn = static function (int $orderId, array $byIndex, string $key = ''): array {
+        $items = Orders::items($orderId);
+        $units = [];
+        foreach ($byIndex as $index => $quantity) $units[(int)$items[$index]['id']] = $quantity;
+        [$ok, $rma, $error] = Rma::create($orderId, null, 'return', $units, 'SK6807200002891987426353');
+        assert_true($ok, 'R75 refund: the return is opened (' . (string)$error . ')');
+        Rma::setStatus((int)$rma, 'approved');
+        $decisions = [];
+        foreach (Rma::items((int)$rma) as $item) $decisions[(int)$item['id']] = ['quantity' => (int)$item['quantity'], 'disposition' => 'restock'];
+        Rma::receive((int)$rma, $decisions, 'r75r-receive-' . $rma);
+        $key = $key !== '' ? $key : 'r75r-credit-' . $rma;
+        InvoiceService::credit((int)InvoiceService::byOrderId($orderId)['id'], (int)$rma, InvoiceService::creditableQuantities((int)$rma), $key, false, false);
+        return [(int)$rma, $key];
+    };
+    $r75rItemRefunds = static fn(int $orderId): array => array_map(static fn(array $row): array => [(int)$row['amount'], (string)$row['status'], (string)$row['payment_reference']],
+        $pdo->query('SELECT amount, status, payment_reference FROM order_refunds WHERE order_id = ' . $orderId . ' ORDER BY id')->fetchAll(PDO::FETCH_ASSOC));
+    $r75rLedger = static fn(int $orderId): array => array_map(static fn(array $row): array => [(string)$row['status'], (int)$row['amount']],
+        $pdo->query('SELECT status, amount FROM payment_transactions WHERE order_id = ' . $orderId . ' ORDER BY id')->fetchAll(PDO::FETCH_ASSOC));
+    $r75rReceivable = ManualRefundPayout::RECEIVABLE_REFERENCE;
+} catch (Throwable $e) {
+    $r75rFail('setup', $e);
+}
+
+try {
+    // --- The reviewer's scenario: parcel 1 (A x2, 80 €) delivered, parcel 2 (B x1, 30 €) refused, the rest cancelled -----
+    $r75rN1 = $r75rOrder('r75r-n1');
+    $r75rN1First = $r75rShip($r75rN1, [0 => 2], 8000);
+    $r75rN1Second = $r75rShip($r75rN1, [1 => 1], 3000);
+    $r75rTrack($r75rN1First, 'delivered');
+    OrderWorkflow::transition($r75rN1, 'cancelled', 'R75R rest out of stock');
+    $r75rTrack($r75rN1Second, 'failed');
+    $r75rReturn($r75rN1, [1 => 1]);
+    assert_equals([[[3000, 'succeeded', $r75rReceivable]], 0],
+        [$r75rItemRefunds($r75rN1), PaymentService::debt(Orders::byId($r75rN1))],
+        'R75 medium 1: the refused parcel\'s 30 € credited lower what the order owes, nothing awaits a payout (was: 30 € pending payout to the customer, 30 € still "owed")');
+    assert_equals([0, false, [['cancelled_unpaid', 3000], ['paid', 8000]]],
+        [PaymentService::adminPaymentShortfall(Orders::byId($r75rN1), 'paid', 8000),
+            PaymentService::recordAdminPayment(Orders::byId($r75rN1), 'paid', 8000, 'carrier remittance parcel 1', 'r75r-admin'), $r75rLedger($r75rN1)],
+        'R75 medium 1: the carrier\'s 80 € remittance is recorded as is, nothing flagged (was: refused, 30 € short; only 110 € could be recorded)');
+} catch (Throwable $e) {
+    $r75rFail('refused parcel', $e);
+}
+
+try {
+    // --- One return of A x1 (delivered parcel, paid at the door) and the refused B x1: two credit notes ----------------
+    $r75rMixed = $r75rOrder('r75r-mixed');
+    $r75rMixedFirst = $r75rShip($r75rMixed, [0 => 2], 8000);
+    $r75rMixedSecond = $r75rShip($r75rMixed, [1 => 1], 3000);
+    $r75rTrack($r75rMixedFirst, 'delivered');
+    OrderWorkflow::transition($r75rMixed, 'cancelled', 'R75R rest out of stock');
+    $r75rTrack($r75rMixedSecond, 'failed');
+    [$r75rMixedRma, $r75rMixedKey] = $r75rReturn($r75rMixed, [0 => 1, 1 => 1]);
+    assert_equals([[3000, 'succeeded', $r75rReceivable], [4000, 'pending', '']], $r75rItemRefunds($r75rMixed),
+        'R75 medium 1: the refused B is set against the debt, the A paid at the door awaits its payout, each on its own credit note (was: 70 € paid out)');
+    $r75rNotes = (int)$pdo->query("SELECT COUNT(*) FROM invoices WHERE order_id = {$r75rMixed} AND type = 'credit_note'")->fetchColumn();
+    $r75rAgain = InvoiceService::credit((int)InvoiceService::byOrderId($r75rMixed)['id'], $r75rMixedRma,
+        array_column(Rma::items($r75rMixedRma), 'received_quantity', 'id'), $r75rMixedKey, false, false);
+    assert_equals([4000, $r75rNotes], [-(int)$r75rAgain['total_gross'], (int)$pdo->query("SELECT COUNT(*) FROM invoices WHERE order_id = {$r75rMixed} AND type = 'credit_note'")->fetchColumn()],
+        'R75 medium 1: the same credit repeated under its key returns the payout credit note and issues nothing more');
+    assert_equals([0, 0], [PaymentService::debt(Orders::byId($r75rMixed)), PaymentService::adminPaymentShortfall(Orders::byId($r75rMixed), 'paid', 8000)],
+        'R75 medium 1: nothing is owed and the carrier\'s 80 € can be recorded');
+} catch (Throwable $e) {
+    $r75rFail('mixed return', $e);
+}
+
+try {
+    // --- B x2 split over two parcels, one delivered and one refused: the refused unit comes back first ----------------
+    $r75rSplit = $r75rOrder('r75r-split');
+    $r75rSplitFirst = $r75rShip($r75rSplit, [0 => 1, 1 => 1], 7000);
+    $r75rSplitSecond = $r75rShip($r75rSplit, [1 => 1], 3000);
+    $r75rTrack($r75rSplitFirst, 'delivered');
+    OrderWorkflow::transition($r75rSplit, 'cancelled', 'R75R rest out of stock');
+    $r75rTrack($r75rSplitSecond, 'failed');
+    $r75rReturn($r75rSplit, [1 => 1]);
+    assert_equals([[3000, 'succeeded', $r75rReceivable]], $r75rItemRefunds($r75rSplit),
+        'R75 medium 1: the first B returned is the refused one, set against the 30 € still owed');
+    $r75rReturn($r75rSplit, [1 => 1]);
+    assert_equals([[3000, 'succeeded', $r75rReceivable], [3000, 'pending', '']], $r75rItemRefunds($r75rSplit),
+        'R75 medium 1: the second B returned came in the delivered parcel, paid at the door: it awaits its payout');
+} catch (Throwable $e) {
+    $r75rFail('split line', $e);
+}

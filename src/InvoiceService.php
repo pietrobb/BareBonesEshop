@@ -38,6 +38,9 @@ final class InvoiceService
 
     public const STATUS_ISSUED    = 'issued';
     public const STATUS_CANCELLED = 'cancelled';
+
+    /** R75 (review round 33, medium 1): idempotency key suffix of the unpaid units' credit note of a mixed return (credit()). */
+    public const UNPAID_PART = '-unpaid';
     /** Delay before creditBookedRefund() checks an in-flight item refund again for the ($deferral + 1)-th time: 1, 2, 4 … 32 minutes, then hourly. */
     private static function bookedRefundDelay(int $deferral): int
     {
@@ -1395,17 +1398,37 @@ final class InvoiceService
             WHERE r.store_id=:store AND r.idempotency_key=:key");
         $existing->execute([':store' => StoreContext::current()->id(), ':key' => $idempotencyKey]);
         if ($row = $existing->fetch(PDO::FETCH_ASSOC)) {
-            $priorStmt = $db->prepare('SELECT rma_item_id, quantity FROM credit_note_items WHERE refund_id=:refund AND rma_item_id > 0 ORDER BY rma_item_id');
-            $priorStmt->execute([':refund' => (int)$row['refund_id']]);
-            $priorQuantities = [];
-            foreach ($priorStmt->fetchAll(PDO::FETCH_ASSOC) as $line) $priorQuantities[(int)$line['rma_item_id']] = (int)$line['quantity'];
-            if ((int)$row['rma_id'] !== $rmaId || (int)$row['refers_to_invoice_id'] !== $sourceInvoiceId || $priorQuantities !== $requestedQuantities) {
+            // R75 (review round 33, medium 1): a return of paid and unpaid units issued the unpaid ones' credit note under the
+            // sibling key (UNPAID_PART): the input repeated is either this note's units or both notes' together.
+            $priorStmt = $db->prepare('SELECT ci.rma_item_id, ci.quantity, r.idempotency_key FROM credit_note_items ci JOIN order_refunds r ON r.id = ci.refund_id
+                WHERE r.store_id = :store AND r.idempotency_key IN (:key, :unpaid) AND ci.rma_item_id > 0');
+            $priorStmt->execute([':store' => StoreContext::current()->id(), ':key' => $idempotencyKey, ':unpaid' => $idempotencyKey . self::UNPAID_PART]);
+            $priorQuantities = $bothQuantities = [];
+            foreach ($priorStmt->fetchAll(PDO::FETCH_ASSOC) as $line) {
+                $bothQuantities[(int)$line['rma_item_id']] = ($bothQuantities[(int)$line['rma_item_id']] ?? 0) + (int)$line['quantity'];
+                if ((string)$line['idempotency_key'] === $idempotencyKey) $priorQuantities[(int)$line['rma_item_id']] = (int)$line['quantity'];
+            }
+            ksort($priorQuantities, SORT_NUMERIC);
+            ksort($bothQuantities, SORT_NUMERIC);
+            if ((int)$row['rma_id'] !== $rmaId || (int)$row['refers_to_invoice_id'] !== $sourceInvoiceId
+                || ($priorQuantities !== $requestedQuantities && $bothQuantities !== $requestedQuantities)) {
                 throw new LogicException('Credit idempotency key was reused with different input');
             }
             return $row;
         }
 
         [$source, $order, $snapshot, $fullLines] = self::rmaCreditDraft($db, $sourceInvoiceId, $rmaId, $quantities);
+        // R75 (review round 33, medium 1): a credit note either lowers what the order owes or is paid out, whole (a failed
+        // refund reverses its credit note: Rma::failRefund()). A return of units the customer paid for and units not paid
+        // for (cash on delivery: a delivered parcel and a refused one) is two credit notes: the unpaid units first, set
+        // against the debt, then the paid ones, paid out (ManualRefundPayout::unpaidQuantities()).
+        $unpaid = ManualRefundPayout::unpaidQuantities($order, $quantities);
+        if ($unpaid !== [] && $unpaid != $quantities) {
+            self::credit($sourceInvoiceId, $rmaId, $unpaid, $idempotencyKey . self::UNPAID_PART, $deductOutside, $keepOutside);
+            $paid = [];
+            foreach ($quantities as $rmaItemId => $quantity) if ($quantity - ($unpaid[$rmaItemId] ?? 0) > 0) $paid[$rmaItemId] = $quantity - ($unpaid[$rmaItemId] ?? 0);
+            return self::credit($sourceInvoiceId, $rmaId, $paid, $idempotencyKey, $deductOutside, $keepOutside);
+        }
         // R51 (R49 open): the outside money comes off the goods' full value, then the uncredited rest caps it (rmaCreditOwed()).
         $draftLines = $deductOutside ? self::lessOutside($fullLines, (int)$order['id'], $source)[0] : $fullLines;
         $keep = $keepOutside && !$deductOutside;
@@ -1434,6 +1457,9 @@ final class InvoiceService
             // the other's goods still out, and the delivery was never refunded.
             [$source, $order, $snapshot, $fullLines] = self::rmaCreditDraft($db, $sourceInvoiceId, $rmaId, $quantities);
             $lockedOrder = Orders::byId((int)$order['id']) ?: $order;
+            // R75 (review round 33, medium 1): decided by the units of this credit note under the lock, before its own lines.
+            $unpaidLocked = ManualRefundPayout::unpaidQuantities($lockedOrder, $quantities);
+            $lowersDebt = $unpaidLocked !== [] && $unpaidLocked == array_filter($quantities, static fn($quantity): bool => (int)$quantity > 0);
             // R15 high 3: under the lock again, each VAT rate capped at what the invoice still has uncredited at that rate.
             $less = 0;
             $draftLines = $fullLines;
@@ -1511,7 +1537,7 @@ final class InvoiceService
             // owes that much less; nothing is paid out. Was: the item refund awaited a payout and, confirmed, the customer
             // was told the money was sent — money the shop never got.
             // R73 (review round 31, medium 3): so the shipped part of an order cancelled before payment (PaymentService::paymentAwaited()).
-            if (ManualRefundPayout::creditLowersDebt($lockedOrder)) {
+            if ($lowersDebt) {
                 Rma::completeRefund($refundId, ManualRefundPayout::RECEIVABLE_REFERENCE);
                 AuditLog::log('order_refund', (int)$order['id'], 'pending', 'succeeded', 'Item credit of '
                     . AuditLogLabels::amount($totals['gross'], (string)$source['currency']) . ' set against the unpaid invoice (no payout)');
