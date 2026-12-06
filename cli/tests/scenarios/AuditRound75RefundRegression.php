@@ -330,6 +330,12 @@ try {
     assert_equals([false, true, false, true], [str_contains($r75rEn['admin.order.msg.paid_partial'], 'order total'), str_contains($r75rEn['admin.order.msg.paid_partial'], 'owes'),
         str_contains($r75rEn['admin.order.msg.paid_over'], 'order total'), str_contains($r75rEn['admin.order.msg.paid_over'], 'owed')],
         'R75 low 9: the payment messages name what the order owes, not its total (was: "153,76 € more than the order total 41,98 €" of a 195,74 € order)');
+    // R76 (review round 34, low 11): the cash collected at the door is named only when some was (was: on every order).
+    $r76lOrdersSource = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/Entrypoints/Admin/Orders.php');
+    assert_equals([false, true, true],
+        [str_contains($r75rEn['admin.order.msg.paid_partial'], 'door'), str_contains($r75rEn['admin.order.msg.paid_partial_cod'], 'door'),
+         preg_match("/PaymentService::codCollected\(\\\$order\) > 0 \? 'admin\.order\.msg\.paid_partial_cod' : 'admin\.order\.msg\.paid_partial'/", $r76lOrdersSource) === 1],
+        'R76 low 11: a partial payment of an order with no cash on delivery collected does not mention the door (was: on an invoice or transfer order too)');
     // A bank transfer order of 140 €, delivered unpaid, B x2 (60 €) returned and credited on the unpaid invoice; the
     // customer then pays the original 140 €: 60 € above what it owes.
     $r75rOver = $r75rOrder('r75r-over');
