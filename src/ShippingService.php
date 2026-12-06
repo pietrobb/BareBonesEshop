@@ -1229,6 +1229,7 @@ class ShippingService
             } elseif ($status === 'delivered' && self::collectCodAfterCancel($orderId)) {
                 $result['cod_collected'] = true;
             }
+            if ($status === 'delivered') PaymentService::flagDoorCashCredited($orderId);
         } catch (\Throwable $e) {
             Idempotency::unmark($eventId);
             throw $e;
@@ -1401,6 +1402,8 @@ class ShippingService
                 }
             }
         }
+        // Capability review 812: as applyShipmentTracking().
+        if ($status === 'delivered') PaymentService::flagDoorCashCredited($orderId);
         Idempotency::complete($eventId);
 
         return $result;

@@ -1329,6 +1329,35 @@ class PaymentService {
     }
 
     /**
+     * Capability review 812: a cash-on-delivery parcel is delivered after returns of its goods were credited against what
+     * the order owed (their parcel then on its way: ManualRefundPayout::unpaidQuantities()). The money received (the
+     * delivered parcels' cash, or what the ledger booked if more) and the returns set against the debt together above what
+     * the order charges is flagged to pay back (flagOverpaymentWithin(), excessReceived()), less what is flagged already.
+     * Was: the door cash booked as payment (or left unbooked), the credit kept off the debt, the customer never paid back.
+     */
+    public static function flagDoorCashCredited(int $orderId): void {
+        if (!Db::hasColumn('shipments', 'cod_amount')) return;
+        self::withLockedOrder($orderId, static function (array $order): bool {
+            if (!OrderWorkflow::isCashOnDelivery($order)) return false;
+            $db = Db::get();
+            $args = [(int)$order['id'], StoreContext::current()->id()];
+            $door = $db->prepare("SELECT COALESCE(SUM(cod_amount), 0) FROM shipments WHERE order_id = ? AND store_id = ? AND status = 'shipped' AND tracking_status = 'delivered'");
+            $door->execute($args);
+            $booked = $db->prepare("SELECT COALESCE(SUM(amount), 0) FROM payment_transactions WHERE order_id = ? AND store_id = ? AND status = 'paid'");
+            $booked->execute($args);
+            $credits = $db->prepare('SELECT ' . self::debtCreditsSql('o') . ' FROM orders o WHERE o.id = ? AND o.store_id = ?');
+            $credits->execute($args);
+            $received = max((int)$door->fetchColumn(), (int)$booked->fetchColumn());
+            $credited = (int)$credits->fetchColumn();
+            $over = $received + $credited - self::chargedTotal($order) - self::excessReceived($order);
+            if ($over <= 0) return false;
+            self::flagOverpaymentWithin($order, $over, 'cod_door_' . (int)$order['id'] . '_' . $received . '_' . $credited,
+                'cash on delivery collected for goods returned against the debt');
+            return true;
+        });
+    }
+
+    /**
      * R73 (capability review 789): SQL of the returns credited against what order $alias owes (InvoiceService::credit() under
      * ManualRefundPayout::creditLowersDebt(), booked with RECEIVABLE_REFERENCE) - the one definition owedAfterCancel() and
      * Customers::companyOpenTotal() take off. Was: one took every refund settled by hand, the other only these.

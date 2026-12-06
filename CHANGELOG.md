@@ -719,7 +719,9 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   a return that came in a delivered cash-on-delivery parcel, recorded when the return is opened),
   `rma_requests.shipment_id` (the refused parcel a return was opened for) and the table `rma_item_parcels` (the units of
   a return that came in a parcel still on its way when the return was opened, bound to it: paid back once that parcel
-  is delivered, set against the debt otherwise). Existing rows are not changed.
+  is delivered, set against the debt otherwise). Existing rows are not changed. A return credited while its parcel was
+  still on its way is set against the debt; when that parcel is then delivered, the cash collected at the door for
+  those goods is listed as an overpayment to pay back by hand.
 
 ### Changes
 

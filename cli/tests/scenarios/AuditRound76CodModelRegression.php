@@ -202,6 +202,37 @@ try {
 }
 
 try {
+    // --- Capability review 812: C x4 (or x5, the rest cancelled) by cash on delivery in two parcels of C x2 (20 € each),
+    // parcel A delivered, the order cancelled, parcel B still on its way. The customer's return of C x4 is credited while
+    // B travels: A's C x2 await a 20 € payout, B's C x2 lower the debt. B delivered afterwards: its 20 € collected at the
+    // door are flagged to pay back. B refused instead: nothing flagged, the debt lowered only -----------------------------
+    foreach (['all shipped' => [4, 'delivered', 2000], 'rest cancelled' => [5, 'delivered', 2000], 'refused' => [4, 'failed', 0]] as $r76pCase => [$r76pQty, $r76pEnd, $r76pFlag]) {
+        $r76p = $r76cOrder('r76c-p812-' . str_replace(' ', '-', $r76pCase), [[97651, 'R76C-C', $r76pQty, 1000]]);
+        $r76pA = $r76cShip($r76p, [0 => 2], 2000);
+        $r76pB = $r76cShip($r76p, [0 => 2], 2000);
+        $r76cTrack($r76pA, 'delivered');
+        OrderWorkflow::transition($r76p, 'cancelled', 'R76C customer cancelled after shipping');
+        $r76pRma = $r76cOpen($r76p, [0 => 4]);
+        $r76cCredit($r76p, $r76pRma);
+        $r76pCredited = $r76cRefunds($r76p);
+        $r76cTrack($r76pB, $r76pEnd);
+        $r76pOrder = Orders::byId($r76p);
+        assert_equals([[[2000, 'succeeded', $r76cReceivable], [2000, 'pending', '']], $r76pFlag, $r76pFlag],
+            [$r76pCredited, PaymentService::excessReceived($r76pOrder), PaymentService::excessOutstanding($r76pOrder)],
+            "Capability review 812 ({$r76pCase}): credited while parcel B travels, A's 20 € await a payout and B's 20 € lower the debt; B " . ($r76pEnd === 'delivered'
+                ? 'delivered afterwards, its 20 € paid at the door are flagged to pay back (was: booked or left as payment, nothing paid back)' : 'refused, nothing is flagged'));
+        $r76cTrack($r76pB, $r76pEnd);
+        assert_equals($r76pFlag, PaymentService::excessReceived(Orders::byId($r76p)), "Capability review 812 ({$r76pCase}): the carrier's report repeated flags nothing more");
+        if ($r76pCase === 'all shipped') {
+            PaymentService::recordAdminPayment(Orders::byId($r76p), 'paid', 4000, 'carrier remittance', 'r76c-admin');
+            assert_equals(2000, PaymentService::excessReceived(Orders::byId($r76p)), 'Capability review 812: the carrier\'s 40 € recorded afterwards flags nothing twice');
+        }
+    }
+} catch (Throwable $e) {
+    $r76cFail('credited while on its way', $e);
+}
+
+try {
     // --- The admin's "refused parcel came back": C x2 (parcel 1, 20 €) delivered, P x1 (parcel 2, 30 €) refused, the order
     // not cancelled. The admin opens the return of exactly that parcel; credited, it lowers the debt; nothing is paid out --
     if (!function_exists('pageOrder')) {
