@@ -7,6 +7,8 @@ $pdo ??= test_commerce_fixture();
 echo "\n--- Audit round 76: a cash-on-delivery return decided by the parcel its units came in ---\n";
 
 Bootstrap::initStoreContext('/', '', 'default');
+// The shared fixture of a full run is built before this round's migration.
+(require TEST_CLI_DIR . '/../migrations/20261206090000_rma_parcel_attribution.php')->up($pdo, Db::driver() === 'sqlite');
 $r76cFail = static function (string $what, Throwable $e): void {
     assert_true(false, "R76 COD {$what} (" . get_class($e) . ': ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine() . ')');
 };
