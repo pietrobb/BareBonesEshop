@@ -716,8 +716,10 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   both kinds of units stays set against the debt and its part paid at the door is listed as an overpayment to pay back by
   hand). A return of a refused parcel waiting for a payout is set against the debt.
 - **Migration** `20261206090000_rma_parcel_attribution` (review round 34): adds `rma_items.paid_quantity` (the units of
-  a return that came in a delivered cash-on-delivery parcel, recorded when the return is opened) and
-  `rma_requests.shipment_id` (the refused parcel a return was opened for).
+  a return that came in a delivered cash-on-delivery parcel, recorded when the return is opened),
+  `rma_requests.shipment_id` (the refused parcel a return was opened for) and the table `rma_item_parcels` (the units of
+  a return that came in a parcel still on its way when the return was opened, bound to it: paid back once that parcel
+  is delivered, set against the debt otherwise). Existing rows are not changed.
 
 ### Changes
 

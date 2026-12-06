@@ -141,13 +141,17 @@ class Rma {
             // R76 (review round 34, medium 1-2): cash on delivery is paid by parcel. Which returned units came in a delivered
             // parcel (paid at the door, paid out) is recorded now, as the parcels stand when the goods come back
             // (ManualRefundPayout::paidPlaces()); the rest lowers what the order owes. Was: decided when credited, by the
-            // parcels delivered by then.
+            // parcels delivered by then. Capability review 810: the units of a parcel still on its way are bound to it
+            // (rma_item_parcels) and decided when credited by how it ended. Was: recorded unpaid for good.
             $paid = null;
+            $onTheWay = [];
             if (Db::hasColumn('rma_items', 'paid_quantity') && OrderWorkflow::isCashOnDelivery($order) && ManualRefundPayout::paidBackByHand($order)) {
                 $byLine = [];
                 foreach ($selected as $sel) $byLine[(int)$sel['order_item']['id']] = ($byLine[(int)$sel['order_item']['id']] ?? 0) + (int)$sel['qty'];
-                $paid = ManualRefundPayout::paidPlaces($orderId, $byLine, $customersGoods, $refusedParcel > 0);
+                ['paid' => $paid, 'parcels' => $onTheWay] = ManualRefundPayout::paidPlaces($orderId, $byLine, $customersGoods, $refusedParcel > 0);
+                if (!Db::tableExists('rma_item_parcels')) $onTheWay = [];
             }
+            $boundIns = $onTheWay === [] ? null : $db->prepare('INSERT INTO rma_item_parcels (rma_item_id, shipment_id, quantity) VALUES (?, ?, ?)');
             $itemIns = $db->prepare(
                 "INSERT INTO rma_items
                     (rma_id, order_item_id, product_id, sku, name, quantity" . ($paid !== null ? ', paid_quantity' : '') . ")
@@ -165,6 +169,11 @@ class Rma {
                     (string)($oi['name'] ?? ''),
                     $sel['qty'],
                 ], $take));
+                if ($boundIns !== null) {
+                    $rmaItemId = (int)$db->lastInsertId();
+                    foreach ($onTheWay[(int)$oi['id']] ?? [] as $shipment => $units) $boundIns->execute([$rmaItemId, $shipment, $units]);
+                    unset($onTheWay[(int)$oi['id']]);
+                }
             }
             $db->commit();
         } catch (\Throwable $e) {
@@ -238,18 +247,18 @@ class Rma {
     /**
      * R76 (review round 34, medium 2): how many more units of each line the customer may return ([order item id => units]):
      * the goods received, less those the customer's returns hold already. Never a refused parcel's units (they come back
-     * to the shop, "refused parcel came back"); of a cash-on-delivery order cancelled after parts shipped, whose parcels
-     * may still travel, only those of the parcels delivered (paid at the door). Was: the customer could return a refused
-     * or travelling parcel's unit, taken for one received and paid out, or set against the debt and then paid at the door.
+     * to the shop, "refused parcel came back"). A parcel still on its way (tracking lags, or the carrier reports none) is
+     * the customer's to return: its units are bound to it (ManualRefundPayout::paidPlaces()), paid out once it is
+     * delivered (capability review 810: was only the delivered parcels' units of a cash-on-delivery order cancelled after
+     * parts shipped). Was: the customer could return a refused parcel's unit, taken for one received and paid out.
      * @return array<int, int>
      */
     private static function customerCap(array $order, array $orderItems): array {
         $orderId = (int)($order['id'] ?? 0);
         $cancelled = ($order['status'] ?? '') === 'cancelled';
-        $delivered = $cancelled && OrderWorkflow::isCashOnDelivery($order);
         $db = Db::get();
-        $parcels = $db->prepare("SELECT id FROM shipments WHERE order_id = ? AND store_id = ? AND status = 'shipped' AND tracking_status = ?");
-        $parcels->execute([$orderId, StoreContext::current()->id(), $delivered ? 'delivered' : 'failed']);
+        $parcels = $db->prepare("SELECT id FROM shipments WHERE order_id = ? AND store_id = ? AND status = 'shipped' AND tracking_status = 'failed'");
+        $parcels->execute([$orderId, StoreContext::current()->id()]);
         $parcelUnits = self::parcelUnits($orderId, array_map('intval', $parcels->fetchAll(PDO::FETCH_COLUMN)));
         $held = $db->prepare("SELECT ri.order_item_id, SUM(ri.quantity) FROM rma_items ri JOIN rma_requests rr ON rr.id = ri.rma_id
             WHERE rr.order_id = ? AND rr.store_id = ? AND rr.status <> 'rejected' AND COALESCE(rr.customer_id, 0) > 0 GROUP BY ri.order_item_id");
@@ -257,8 +266,7 @@ class Rma {
         $customers = array_map('intval', $held->fetchAll(PDO::FETCH_KEY_PAIR));
         $cap = [];
         foreach ($orderItems as $id => $orderItem) {
-            $received = $delivered ? ($parcelUnits[(int)$id] ?? 0)
-                : ($cancelled ? Fulfillment::shippedUnits($orderItem) : (int)$orderItem['quantity']) - ($parcelUnits[(int)$id] ?? 0);
+            $received = ($cancelled ? Fulfillment::shippedUnits($orderItem) : (int)$orderItem['quantity']) - ($parcelUnits[(int)$id] ?? 0);
             $cap[(int)$id] = max(0, $received - ($customers[(int)$id] ?? 0));
         }
         return $cap;

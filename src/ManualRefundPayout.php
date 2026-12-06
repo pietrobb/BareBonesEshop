@@ -80,12 +80,15 @@ final class ManualRefundPayout {
         $orderId = (int)$order['id'];
         $store = StoreContext::current()->id();
         // R76 (review round 34, medium 2): a return opened since records its paid units (rma_items.paid_quantity, paidPlaces()):
-        // those not credited yet are paid out first, the rest lowers the debt, whatever was delivered since. Was: decided by
+        // those not credited yet are paid out first, the rest lowers the debt, whatever other parcel was delivered since. Was: decided by
         // the parcels delivered when the return was credited, so a refused unit returned before the other parcel arrived
         // was paid out and the order kept "owing" it.
         $unpaid = [];
+        // Capability review 810: plus its units bound to a parcel then on its way (rma_item_parcels) that was delivered since.
         if (Db::hasColumn('rma_items', 'paid_quantity')) {
-            $recorded = $db->prepare('SELECT ri.id, ri.paid_quantity, COALESCE((SELECT SUM(ci.quantity) FROM credit_note_items ci JOIN order_refunds r ON r.id = ci.refund_id
+            $deliveredSince = Db::tableExists('rma_item_parcels') ? "COALESCE((SELECT SUM(p.quantity) FROM rma_item_parcels p JOIN shipments s ON s.id = p.shipment_id
+                    WHERE p.rma_item_id = ri.id AND s.status = 'shipped' AND s.tracking_status = 'delivered'), 0)" : '0';
+            $recorded = $db->prepare('SELECT ri.id, ri.paid_quantity + ' . $deliveredSince . ', COALESCE((SELECT SUM(ci.quantity) FROM credit_note_items ci JOIN order_refunds r ON r.id = ci.refund_id
                     WHERE ci.rma_item_id = ri.id AND r.status IN (\'pending\', \'succeeded\') AND COALESCE(r.payment_reference, \'\') <> ?), 0)
                 FROM rma_items ri WHERE ri.paid_quantity IS NOT NULL AND ri.id IN (' . implode(', ', array_fill(0, count($quantities), '?')) . ')');
             $recorded->execute(array_merge([self::RECEIVABLE_REFERENCE], array_keys($quantities)));
@@ -158,44 +161,75 @@ final class ManualRefundPayout {
     /**
      * R76 (review round 34, medium 1-2): of a return being opened ([order item id => units]), how many units of each line
      * came in a delivered parcel ([order item id => units]): rma_items.paid_quantity, read by unpaidQuantities(). The
-     * customer's return (goods received) takes the delivered units first; the shop's return the refused ones first; a
-     * refused parcel's return ($refusedParcel) none. Units other returns of the order hold take their places first.
+     * customer's return (goods received) takes the delivered units first, then those of parcels still on their way, never
+     * a refused one's; the shop's return the refused ones first, then the delivered, then those on their way; a refused
+     * parcel's return ($refusedParcel) none. Units other returns of the order hold take their places first. Capability
+     * review 810: the units of a parcel on its way are bound to it (rma_item_parcels, 'parcels' [order item id =>
+     * [shipment id => units]]) and decided when credited by how it ended. Was: recorded unpaid for good, so the door cash
+     * of a parcel delivered after the return was opened was set against the debt and never paid back.
      * @param array<int, int> $quantities
-     * @return array<int, int>
+     * @return array{paid: array<int, int>, parcels: array<int, array<int, int>>}
      */
     public static function paidPlaces(int $orderId, array $quantities, bool $customersGoods, bool $refusedParcel = false): array {
         $paid = array_map(static fn(): int => 0, $quantities);
-        if ($refusedParcel || $quantities === []) return $paid;
+        if ($refusedParcel || $quantities === []) return ['paid' => $paid, 'parcels' => []];
         $db = Db::get();
         $store = StoreContext::current()->id();
-        $parcels = $db->prepare("SELECT si.order_item_id, s.tracking_status, SUM(si.quantity) FROM shipment_items si
+        $parcels = $db->prepare("SELECT si.order_item_id, s.id, s.tracking_status, SUM(si.quantity) FROM shipment_items si
             JOIN shipments s ON s.id = si.shipment_id WHERE s.order_id = ? AND s.store_id = ? AND s.status = 'shipped'
-            AND s.tracking_status IN ('failed', 'delivered') GROUP BY 1, 2");
+            GROUP BY 1, 2, 3 ORDER BY 2");
         $parcels->execute([$orderId, $store]);
-        $refused = $delivered = [];
-        foreach ($parcels->fetchAll(PDO::FETCH_NUM) as [$item, $tracking, $units]) {
+        $refused = $delivered = $travelling = $ended = [];
+        foreach ($parcels->fetchAll(PDO::FETCH_NUM) as [$item, $shipment, $tracking, $units]) {
+            $ended[(int)$shipment] = (string)$tracking;
             if ($tracking === 'failed') $refused[(int)$item] = ($refused[(int)$item] ?? 0) + (int)$units;
-            else $delivered[(int)$item] = ($delivered[(int)$item] ?? 0) + (int)$units;
+            elseif ($tracking === 'delivered') $delivered[(int)$item] = ($delivered[(int)$item] ?? 0) + (int)$units;
+            else $travelling[(int)$item][(int)$shipment] = ($travelling[(int)$item][(int)$shipment] ?? 0) + (int)$units;
+        }
+        // Units of the other live returns bound to a parcel take its places: delivered or refused by now, or still on its way.
+        $bound = [];
+        if (Db::tableExists('rma_item_parcels')) {
+            $boundStmt = $db->prepare("SELECT ri.id, ri.order_item_id, p.shipment_id, p.quantity FROM rma_item_parcels p
+                JOIN rma_items ri ON ri.id = p.rma_item_id JOIN rma_requests r ON r.id = ri.rma_id
+                WHERE r.order_id = ? AND r.store_id = ? AND r.status <> 'rejected'");
+            $boundStmt->execute([$orderId, $store]);
+            foreach ($boundStmt->fetchAll(PDO::FETCH_NUM) as [$rmaItem, $item, $shipment, $units]) {
+                [$item, $shipment, $units] = [(int)$item, (int)$shipment, (int)$units];
+                $bound[(int)$rmaItem] = ($bound[(int)$rmaItem] ?? 0) + $units;
+                $tracking = $ended[$shipment] ?? '';
+                if ($tracking === 'failed') $refused[$item] = max(0, ($refused[$item] ?? 0) - $units);
+                elseif ($tracking === 'delivered') $delivered[$item] = max(0, ($delivered[$item] ?? 0) - $units);
+                elseif (isset($travelling[$item][$shipment])) $travelling[$item][$shipment] = max(0, $travelling[$item][$shipment] - $units);
+            }
         }
         // The other live returns of the order: their recorded split, or (opened before it was recorded) their units credited.
-        $held = $db->prepare("SELECT ri.order_item_id, ri.quantity, ri.paid_quantity,
+        $held = $db->prepare("SELECT ri.id, ri.order_item_id, ri.quantity, ri.paid_quantity,
                 COALESCE((SELECT SUM(ci.quantity) FROM credit_note_items ci JOIN order_refunds f ON f.id = ci.refund_id
                     WHERE ci.rma_item_id = ri.id AND f.status IN ('pending', 'succeeded') AND f.payment_reference = ?), 0),
                 COALESCE((SELECT SUM(ci.quantity) FROM credit_note_items ci JOIN order_refunds f ON f.id = ci.refund_id
                     WHERE ci.rma_item_id = ri.id AND f.status IN ('pending', 'succeeded') AND COALESCE(f.payment_reference, '') <> ?), 0)
             FROM rma_items ri JOIN rma_requests r ON r.id = ri.rma_id WHERE r.order_id = ? AND r.store_id = ? AND r.status <> 'rejected'");
         $held->execute([self::RECEIVABLE_REFERENCE, self::RECEIVABLE_REFERENCE, $orderId, $store]);
-        foreach ($held->fetchAll(PDO::FETCH_NUM) as [$item, $quantity, $paidQuantity, $unpaidCredited, $paidCredited]) {
+        foreach ($held->fetchAll(PDO::FETCH_NUM) as [$rmaItem, $item, $quantity, $paidQuantity, $unpaidCredited, $paidCredited]) {
             $item = (int)$item;
-            [$heldPaid, $heldUnpaid] = $paidQuantity === null ? [(int)$paidCredited, (int)$unpaidCredited] : [(int)$paidQuantity, (int)$quantity - (int)$paidQuantity];
+            [$heldPaid, $heldUnpaid] = $paidQuantity === null ? [(int)$paidCredited, (int)$unpaidCredited]
+                : [(int)$paidQuantity, max(0, (int)$quantity - (int)$paidQuantity - ($bound[(int)$rmaItem] ?? 0))];
             $delivered[$item] = max(0, ($delivered[$item] ?? 0) - $heldPaid);
             $refused[$item] = max(0, ($refused[$item] ?? 0) - $heldUnpaid);
         }
+        $onTheWay = [];
         foreach ($quantities as $item => $quantity) {
             $fromRefused = $customersGoods ? 0 : min($quantity, $refused[$item] ?? 0);
             $paid[$item] = min($quantity - $fromRefused, $delivered[$item] ?? 0);
+            $left = $quantity - $fromRefused - $paid[$item];
+            foreach ($travelling[$item] ?? [] as $shipment => $units) {
+                if ($left <= 0) break;
+                $take = min($left, $units);
+                if ($take > 0) $onTheWay[$item][$shipment] = $take;
+                $left -= $take;
+            }
         }
-        return $paid;
+        return ['paid' => $paid, 'parcels' => $onTheWay];
     }
 
     /** R69 (review round 28, low): days an e-mailed IBAN link stays valid; the admin may send a new one (resendIbanLink()). */
