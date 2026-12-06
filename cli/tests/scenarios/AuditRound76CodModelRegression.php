@@ -239,7 +239,7 @@ try {
         'R76 medium 4: a return credited against the debt before any parcel of its units was delivered is left as it is (was: a 10 € payout of goods never paid, the carrier\'s remittance refused)');
 
     // Low 7a: C x2 (parcel 1, 20 €) delivered and P x1 (parcel 2, 30 €) refused credited in one credit note against the
-    // debt (the code before R74): it stays so, and the 20 € paid at the door is flagged to be paid back by hand.
+    // debt (the code before R74): the C paid at the door is paid out, the P stays set against the debt.
     $r76cOne = $r76cOrder('r76c-one', [[97651, 'R76C-C', 2, 1000], [97652, 'R76C-P', 1, 3000]]);
     $r76cOneFirst = $r76cShip($r76cOne, [0 => 2], 2000);
     $r76cOneSecond = $r76cShip($r76cOne, [1 => 1], 3000);
@@ -253,8 +253,22 @@ try {
     assert_equals([[5000, 'succeeded', $r76cReceivable]], $r76cRefunds($r76cOne), 'R76 low 7a: the order as the code before R74 left it, one credit note set against the debt');
     $r76cMigrate();
     $r76cOneAfter = $r76cState($r76cOne, (int)$r76cOneRma);
-    assert_equals([[[5000, 'succeeded', $r76cReceivable]], 'refunded', 3, 2000], $r76cOneAfter,
-        'R76 low 7a: the credit note of paid and refused units stays set against the debt, its 20 € paid at the door flagged to be paid back (was: skipped, never paid back)');
+    assert_equals([[[2000, 'pending', ''], [3000, 'succeeded', $r76cReceivable]], 'received', 1, 0], $r76cOneAfter,
+        'R76 low 7a: of the credit note set against the debt the C x2 paid at the door (20 €) awaits its payout, the refused P (30 €) stays set against the debt (was: skipped, never paid back)');
+
+    // Low 7a, a line of both: C x3, one unit delivered, one refused, the rest cancelled; the shop's credit of C x2 against
+    // the debt stays so, the 10 € paid at the door for the delivered C is flagged to be paid back by hand.
+    $r76cHalf = $r76cOrder('r76c-half', [[97651, 'R76C-C', 3, 1000]]);
+    $r76cHalfFirst = $r76cShip($r76cHalf, [0 => 1], 1000);
+    $r76cTrack($r76cShip($r76cHalf, [0 => 1], 1000), 'failed');
+    OrderWorkflow::transition($r76cHalf, 'cancelled', 'R76C rest out of stock');
+    [, $r76cHalfRma] = Rma::create($r76cHalf, null, 'parcels back', [(int)Orders::items($r76cHalf)[0]['id'] => 2], 'SK6807200002891987426353');
+    $r76cCredit($r76cHalf, (int)$r76cHalfRma);
+    $pdo->prepare("UPDATE shipments SET tracking_status = 'delivered', delivered_at = ? WHERE id = ?")->execute([$r76cShift($r76cRefundAt($r76cHalf), -3600), $r76cHalfFirst]);
+    $r76cMigrate();
+    $r76cHalfAfter = $r76cState($r76cHalf, (int)$r76cHalfRma);
+    assert_equals([[[2000, 'succeeded', $r76cReceivable]], 'refunded', 2, 1000], $r76cHalfAfter,
+        'R76 low 7a: a line of a delivered and a refused unit credited together against the debt stays so; its 10 € paid at the door is flagged to be paid back');
 
     // Low 7b: the shop's return of the refused P left awaiting a payout by R75 (its refunds not set against the debt then)
     // is set against the debt: nothing was paid for it.
@@ -273,8 +287,32 @@ try {
     assert_equals([[[3000, 'succeeded', $r76cReceivable]], 'refunded', 1, 0], $r76cWaitAfter,
         'R76 low 7b: the refused parcel\'s return awaiting a payout is set against the debt, its unit refunded, the return closed (was: 30 € awaiting a payout never paid)');
 
+    // Low 7b: R74's payout of C x2 delivered and P x1 refused in one credit note: the payout keeps the C (20 €), the P
+    // (30 €) moves to a refund set against the debt.
+    $r76cBoth = $r76cOrder('r76c-both', [[97651, 'R76C-C', 2, 1000], [97652, 'R76C-P', 1, 3000]]);
+    $r76cBothFirst = $r76cShip($r76cBoth, [0 => 2], 2000);
+    $r76cTrack($r76cShip($r76cBoth, [1 => 1], 3000), 'failed');
+    OrderWorkflow::transition($r76cBoth, 'cancelled', 'R76C customer cancelled after shipping');
+    $r76cBothItems = Orders::items($r76cBoth);
+    [, $r76cBothRma] = Rma::create($r76cBoth, null, 'parcels back', [(int)$r76cBothItems[0]['id'] => 2, (int)$r76cBothItems[1]['id'] => 1], 'SK6807200002891987426353');
+    $r76cBothRma = (int)$r76cBothRma;
+    $r76cCredit($r76cBoth, $r76cBothRma);
+    $pdo->prepare("UPDATE order_refunds SET status = 'pending', payment_reference = NULL WHERE order_id = ?")->execute([$r76cBoth]);
+    $pdo->prepare('UPDATE rma_items SET refunded_quantity = 0 WHERE rma_id = ?')->execute([$r76cBothRma]);
+    $pdo->prepare("UPDATE rma_requests SET status = 'received' WHERE id = ?")->execute([$r76cBothRma]);
+    $pdo->prepare("UPDATE shipments SET tracking_status = 'delivered', delivered_at = ? WHERE id = ?")->execute([$r76cShift($r76cRefundAt($r76cBoth), -3600), $r76cBothFirst]);
     $r76cMigrate();
-    assert_equals([$r76cEarlyBefore, $r76cOneAfter, $r76cWaitAfter], [$r76cState($r76cEarly, $r76cEarlyRma), $r76cState($r76cOne, (int)$r76cOneRma), $r76cState($r76cWait, (int)$r76cWaitRma)],
+    $r76cBothAfter = [$r76cState($r76cBoth, $r76cBothRma), array_map(static fn(array $item): int => (int)$item['refunded_quantity'], Rma::items($r76cBothRma)),
+        array_map('intval', $pdo->query("SELECT ci.quantity FROM credit_note_items ci JOIN order_refunds r ON r.id = ci.refund_id WHERE r.order_id = {$r76cBoth} AND r.status = 'pending' ORDER BY ci.id")->fetchAll(PDO::FETCH_COLUMN))];
+    assert_equals([[[[2000, 'pending', ''], [3000, 'succeeded', $r76cReceivable]], 'received', 1, 0], [0, 1], [2]], $r76cBothAfter,
+        'R76 low 7b: the payout of paid and refused lines keeps the C x2 paid at the door (20 €); the refused P x1 (30 €) is set against the debt, its unit refunded (was: 50 € awaiting a payout)');
+
+    $r76cMigrate();
+    assert_equals($r76cBothAfter, [$r76cState($r76cBoth, $r76cBothRma), array_map(static fn(array $item): int => (int)$item['refunded_quantity'], Rma::items($r76cBothRma)),
+        array_map('intval', $pdo->query("SELECT ci.quantity FROM credit_note_items ci JOIN order_refunds r ON r.id = ci.refund_id WHERE r.order_id = {$r76cBoth} AND r.status = 'pending' ORDER BY ci.id")->fetchAll(PDO::FETCH_COLUMN))],
+        'R76 low 7b: run again, the split payout stays as it is');
+    assert_equals([$r76cEarlyBefore, $r76cOneAfter, $r76cHalfAfter, $r76cWaitAfter],
+        [$r76cState($r76cEarly, $r76cEarlyRma), $r76cState($r76cOne, (int)$r76cOneRma), $r76cState($r76cHalf, (int)$r76cHalfRma), $r76cState($r76cWait, (int)$r76cWaitRma)],
         'R76 medium 4, low 7: the migration run again changes nothing');
 } catch (Throwable $e) {
     $r76cFail('upgrade', $e);
