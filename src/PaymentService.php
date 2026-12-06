@@ -1362,6 +1362,11 @@ class PaymentService {
         if (self::adminPaymentShortfall($order, $newStatus, $amount) > 0) {
             throw new \InvalidArgumentException('A payment below the order total does not pay the order');
         }
+        // R76 (review round 34, low 9): an order owing nothing (its returns credited on the unpaid invoice) takes no payment.
+        // Was: "Paid" with the amount empty booked 0,00 € paid and queued its digital delivery (OfflinePaymentQueue refused it).
+        if ($newStatus === 'paid' && OfflinePaymentQueue::owesNothing($order)) {
+            throw new \DomainException('Order #' . (int)$order['id'] . ' owes nothing');
+        }
         $orderId = (int)$order['id'];
         $key = 'admin_payment_' . $orderId . '_' . $newStatus . '_' . time();
         $from = (string)($order['payment_status'] ?? '');

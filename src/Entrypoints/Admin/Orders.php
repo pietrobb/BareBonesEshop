@@ -791,6 +791,11 @@ function handleOrderPaymentTransition(): void {
         header("Location: admin.php?p=order&id={$orderId}");
         exit;
     }
+    if ($newStatus === 'paid' && OfflinePaymentQueue::owesNothing($order)) {
+        setFlash('err', I18n::t('admin.recovery.nothing_owed'));
+        header("Location: admin.php?p=order&id={$orderId}");
+        exit;
+    }
     $shortfall = PaymentService::adminPaymentShortfall($order, $newStatus, $amount);
     if ($shortfall > 0) {
         $currency = (string)$order['currency'];

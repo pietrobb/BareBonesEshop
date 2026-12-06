@@ -288,6 +288,15 @@ try {
         'R75 low 8: the order owing nothing leaves Awaiting payments and "Transfer received" is refused, nothing booked (was: listed with 0,00 €, a 0 € payment booked it paid)');
     assert_equals(false, PaymentService::recordDebtPaid($r75rZero, 'admin.offline_payment_received', 'r75r-zero-direct', []),
         'R75 low 8: and under the order lock nothing owed records nothing');
+    // R76 (review round 34, low 9): nor does the order page's "Paid" with the amount left empty.
+    $r76lZeroRefused = false;
+    try {
+        PaymentService::recordAdminPayment($r75rZeroNow, 'paid', 0, 'r76', 'r75r-admin');
+    } catch (DomainException) {
+        $r76lZeroRefused = true;
+    }
+    assert_equals([true, [], 'pending'], [$r76lZeroRefused, $r75rLedger($r75rZero), (string)Orders::byId($r75rZero)['payment_status']],
+        'R76 low 9: "Paid" on the order page of an order owing nothing is refused, nothing booked (was: Paid 0,00 €, its digital delivery queued)');
     assert_equals(I18n::format('admin.rma.credited_against_debt', ['id' => $r75rZeroRma, 'amount' => I18n::price(14000, 'eur')]),
         ManualRefundPayout::rmaCreditMessage($r75rZeroNow, $r75rZeroRma, $r75rZeroCredit),
         'R75 low 8: the admin reads that the 140 € were taken off what the order owes (was: "140 € awaits its payout, send the money")');
