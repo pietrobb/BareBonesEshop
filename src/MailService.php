@@ -126,6 +126,11 @@ class MailService {
             // Not 'skipped': the caller can retry once the window has passed (see deferRateLimited()).
             return ['status' => 'rate_limited', 'log_id' => 0, 'subject' => '', 'adapter' => '', 'error' => 'recipient rate limit', 'retry_after' => $window + 60];
         }
+        if (self::unconfirmedTriesSpent($to, $template, $orderId, $adapter->adapterId())) {
+            // R76: probably delivered already; deferRateLimited() drops it instead of sending a copy every day.
+            return ['status' => 'rate_limited', 'log_id' => 0, 'subject' => '', 'adapter' => '', 'error' => 'unconfirmed tries spent', 'unconfirmed_spent' => true,
+                'retry_after' => self::UNCONFIRMED_TRIES_WINDOW + 60];
+        }
         $locale = $locale !== '' ? $locale : self::defaultLocale();
 
         $rendered = self::render($template, $locale, $vars);
@@ -168,7 +173,8 @@ class MailService {
         } catch (Throwable $e) {
             $result = ['status' => 'failed', 'message' => 'Mail adapter failed'];
         }
-        self::logUpdate($logId, $result['status'] ?? 'failed', $result['message'] ?? '');
+        $unconfirmed = ($result['status'] ?? 'failed') !== 'sent' && !empty($result['unconfirmed']);
+        self::logUpdate($logId, $result['status'] ?? 'failed', ($unconfirmed ? self::UNCONFIRMED_MARK : '') . ($result['message'] ?? ''));
         if (($result['status'] ?? '') !== 'sent' && $template !== 'merchant_incident') {
             IncidentMonitor::report('mail.delivery_failed', 'mail', 'critical', $orderId !== null ? ['order_id' => $orderId] : []);
         }
@@ -179,7 +185,7 @@ class MailService {
             'subject' => $rendered['subject'],
             'adapter' => $adapter->adapterId(),
             'error'   => $result['message'] ?? '',
-        ];
+        ] + ($unconfirmed ? ['unconfirmed' => true] : []);
     }
 
     /**
@@ -331,6 +337,12 @@ class MailService {
      */
     public static function deferRateLimited(array $payload, array $result, string $type = 'email_send'): bool {
         $retries = (int)($payload['_rate_limit_retries'] ?? 0);
+        if (!empty($result['unconfirmed_spent'])) {
+            // R76 (review round 34, low 14): its tries the server may have delivered are spent; another copy a day is not sent.
+            Logger::warning('mail.unconfirmed_dropped', ['template' => (string)($payload['template'] ?? ''), 'job_type' => $type]);
+            IncidentMonitor::report('mail.unconfirmed_dropped', 'mail', 'warning', isset($payload['order_id']) ? ['order_id' => (int)$payload['order_id']] : []);
+            return false;
+        }
         if (empty($payload['order_id']) || $retries >= self::RATE_LIMIT_MAX_RETRIES) {
             Logger::warning('mail.rate_limited_dropped', ['template' => (string)($payload['template'] ?? ''), 'attempts' => $retries]);
             IncidentMonitor::report('mail.rate_limited_dropped', 'mail', 'warning', isset($payload['order_id']) ? ['order_id' => (int)$payload['order_id']] : []);
@@ -388,22 +400,38 @@ class MailService {
              WHERE recipient = :recipient AND template = :template AND created_at >= :since AND status <> 'failed'{$logScope}{$orderScope}"
         );
         $stmt->execute($params);
-        if ((int)$stmt->fetchColumn() >= $max) return $window;
-        // R75 (review round 33, low 13): tries the server refused have their own, higher cap a day: one that stores the mail
-        // and drops the connection after DATA reads as failed every time, and a job retrying it (3 + 12 requeues x 3) mailed
-        // 39 copies. Beyond the cap the job waits a day (MailService::deferRateLimited()) instead of sending another copy.
-        $params[':since'] = gmdate('Y-m-d H:i:s', time() - self::FAILED_TRIES_WINDOW);
-        $failed = Db::get()->prepare(
-            "SELECT COUNT(*) FROM email_log
-             WHERE recipient = :recipient AND template = :template AND created_at >= :since AND status = 'failed'{$logScope}{$orderScope}"
-        );
-        $failed->execute($params);
-        return (int)$failed->fetchColumn() < max(self::FAILED_TRIES_MAX, $max) ? null : self::FAILED_TRIES_WINDOW;
+        return (int)$stmt->fetchColumn() >= $max ? $window : null;
     }
 
-    /** R75: tries of one mail the server refused (status failed) within FAILED_TRIES_WINDOW before it waits (recipientWindow()). */
-    private const FAILED_TRIES_MAX = 20;
-    private const FAILED_TRIES_WINDOW = 86400;
+    /**
+     * R75 (review round 33, low 13): a server that stores the mail and drops the connection after DATA reads as failed every
+     * time, and a job retrying it (3 + 12 requeues x 3) mailed 39 copies. R76 (review round 34, medium 5, 6, low 14): only
+     * such tries count (the adapter's 'unconfirmed', logged with UNCONFIRMED_MARK), UNCONFIRMED_TRIES_MAX a day; a refused try
+     * delivered nothing (R75 counted it: an SMTP outage left every mail rate_limited for a day, download links and merchant
+     * notices failed until their jobs died). The merchant's incident mail has no such cap (it is not mailed by a job).
+     */
+    private static function unconfirmedTriesSpent(string $recipient, string $template, ?int $orderId, string $adapterId): bool {
+        if ($template === 'merchant_incident') return false;
+        $params = [':recipient' => $recipient, ':template' => $template, ':since' => gmdate('Y-m-d H:i:s', time() - self::UNCONFIRMED_TRIES_WINDOW),
+            ':mark' => self::UNCONFIRMED_MARK . '%'];
+        $orderScope = '';
+        if ($orderId !== null) {
+            $orderScope = ' AND order_id = :order';
+            $params[':order'] = $orderId;
+        }
+        $logScope = $adapterId !== 'log' ? " AND adapter <> 'log'" : '';
+        $stmt = Db::get()->prepare(
+            "SELECT COUNT(*) FROM email_log
+             WHERE recipient = :recipient AND template = :template AND created_at >= :since AND status = 'failed' AND error LIKE :mark{$logScope}{$orderScope}"
+        );
+        $stmt->execute($params);
+        return (int)$stmt->fetchColumn() >= self::UNCONFIRMED_TRIES_MAX;
+    }
+
+    /** R76: email_log.error prefix of a try the server may have delivered (MailAdapter result 'unconfirmed'). */
+    private const UNCONFIRMED_MARK = 'unconfirmed: ';
+    private const UNCONFIRMED_TRIES_MAX = 3;
+    private const UNCONFIRMED_TRIES_WINDOW = 86400;
 
     private static function defaultLocale(): string {
         $stores = DataOverrides::readStores() ?? [];

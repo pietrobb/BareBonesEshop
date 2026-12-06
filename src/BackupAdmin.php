@@ -455,7 +455,7 @@ final class BackupAdmin
      * R75 (review round 33, low 3): a TOTP code of $secrets (preRestoreSecrets()), counted in the floor file under its lock as
      * AdminRecoveryLogin counts the recovery sign-in's: from the fifth wrong one on, each locks them for 1, 2, 4 … 60 minutes,
      * and a code is used once. Was: counted on the signed-in account and IP in the restored database, which a new sign-in or
-     * a password set there cleared. 'ok', 'wrong' or 'locked'.
+     * a password set there cleared. 'ok', 'wrong', 'used', 'locked' or 'unavailable' (the floor not locked or written).
      */
     private static function confirmPreRestoreCode(array $secrets, string $code): string
     {
@@ -464,7 +464,7 @@ final class BackupAdmin
             return (string)self::withMfaFloorLock(static fn(): string => self::claimPreRestoreCode($secrets, $code));
         } catch (Throwable $e) {
             Logger::exception('backup.admin_mfa_floor_unsaved', $e);
-            return 'wrong';
+            return 'unavailable';
         }
     }
 
@@ -474,12 +474,19 @@ final class BackupAdmin
         $floor = self::readMfaFloor();
         if ($floor['time'] === PHP_INT_MAX) return 'wrong';
         if ($floor['mfa_locked_until'] > time()) return 'locked';
+        $used = false;
         foreach ($secrets as $encrypted) {
             $counter = AdminIdentity::totpCounter((string)$encrypted, $code);
-            if ($counter === null || $counter <= $floor['totp_counter']) continue;
+            if ($counter === null) continue;
+            if ($counter <= $floor['totp_counter']) {
+                $used = true;
+                continue;
+            }
             self::writeMfaFloor(['totp_counter' => $counter, 'mfa_failures' => 0, 'mfa_locked_until' => 0] + $floor);
             return 'ok';
         }
+        // R76 (review round 34, low 10): a valid code used already is no guess; it does not count towards the lock.
+        if ($used) return 'used';
         $floor['mfa_failures']++;
         if ($floor['mfa_failures'] >= self::MFA_FLOOR_ATTEMPTS) {
             $floor['mfa_locked_until'] = time() + min(3600, 60 * (2 ** min(6, $floor['mfa_failures'] - self::MFA_FLOOR_ATTEMPTS)));
@@ -509,11 +516,18 @@ final class BackupAdmin
             if ($accountId === 0) return 'admin.backups.download_mfa_setup';
             $before = self::preRestoreSecrets($download);
             if ($before === []) return 'admin.backups.download_mfa_unknown';
+            // R76 (review round 34, low 10): a used code and any digits typed (a typo, "123 456") are told the code is wrong or
+            // used, a floor that cannot be locked or written that the code was not checked; only the restored account's own
+            // code or a recovery code is told which code this backup takes (was: all of them that message).
             $result = self::confirmPreRestoreCode($before, $code);
-            if ($result !== 'wrong') return $result === 'ok' ? null : 'admin.backups.download_mfa_locked';
+            if ($result === 'ok') return null;
+            if ($result === 'locked') return 'admin.backups.download_mfa_locked';
+            if ($result === 'unavailable') return 'admin.backups.download_mfa_unavailable';
+            if ($result === 'used') return 'admin.backups.download_mfa_invalid';
             $own = (string)(AdminIdentity::accountById($accountId)['totp_secret_encrypted'] ?? '');
             $ownCode = $own !== '' && AdminIdentity::totpCounter($own, $code) !== null;
-            return !$ownCode && preg_match('/^\s*\d{6}\s*$/', $code) === 1 ? 'admin.backups.download_mfa_invalid' : 'admin.backups.download_mfa_setup';
+            $digits = preg_match('/^\d+$/', (string)preg_replace('/\s+/', '', $code)) === 1;
+            return !$ownCode && $digits ? 'admin.backups.download_mfa_invalid' : 'admin.backups.download_mfa_setup';
         }
         return $accountId > 0 && !AdminIdentity::confirmMfa($accountId, $code) ? 'admin.backups.download_mfa_invalid' : null;
     }

@@ -84,8 +84,12 @@ class SmtpMail implements MailAdapter {
         stream_set_timeout($fp, $this->timeout);
 
         $transcript = [];
-        $expect = function (int $code) use ($fp, &$transcript): bool {
+        // R76 (review round 34, low 14): the last reply read; '' once the message is sent and no answer came back.
+        $reply = '';
+        $bodySent = false;
+        $expect = function (int $code) use ($fp, &$transcript, &$reply): bool {
             $line = '';
+            $reply = '';
             while (!feof($fp)) {
                 $chunk = fgets($fp, 512);
                 if ($chunk === false) {
@@ -96,6 +100,7 @@ class SmtpMail implements MailAdapter {
                 $transcript[] = trim($chunk);
                 if (preg_match('/^\d{3} /', $chunk)) break;
             }
+            $reply = $line;
             return (int)substr(ltrim($line), 0, 3) === $code;
         };
         $cmd = function (string $line) use ($fp, &$transcript) {
@@ -138,6 +143,7 @@ class SmtpMail implements MailAdapter {
             // Dot-stuffing for lines starting with "."
             $data = preg_replace('/^\./m', '..', $data);
             $cmd($data . "\r\n.");
+            $bodySent = true;
             if (!$expect(250)) throw new \RuntimeException('message body rejected');
 
             $cmd('QUIT');
@@ -145,6 +151,11 @@ class SmtpMail implements MailAdapter {
             return ['status' => 'sent', 'message' => '', 'raw' => $transcript];
         } catch (\Throwable $e) {
             @fclose($fp);
+            // R76 (review round 34, low 14): the message went out and no reply came (connection dropped, timed out): the
+            // server may have delivered it, so MailService caps such tries (a reply code is a refusal: not delivered).
+            if ($bodySent && !preg_match('/^\s*\d{3}/', $reply)) {
+                return ['status' => 'failed', 'message' => 'no reply after the message was sent (' . $e->getMessage() . ')', 'unconfirmed' => true, 'raw' => $transcript];
+            }
             return ['status' => 'failed', 'message' => $e->getMessage(), 'raw' => $transcript];
         }
     }

@@ -1291,7 +1291,10 @@ class PaymentService {
      */
     public static function owedAfterCancel(array $order): int {
         if ((string)($order['status'] ?? '') !== 'cancelled' || (string)($order['payment_status'] ?? '') !== 'cancelled') return 0;
-        if (self::chargedTotal($order) >= (int)$order['total']) return 0;
+        // R76 (review round 34, medium 3): nothing is owed when nothing shipped; an order cancelled after every parcel
+        // shipped (no rest left uncharged) owes its shipped goods like a part-shipped one. Was: 0 whenever nothing was left
+        // uncharged, so the return of a refused parcel was paid out though its cash was never collected.
+        if (self::chargedTotal($order) >= (int)$order['total'] && !Fulfillment::hasShippedPart((int)$order['id'])) return 0;
         return self::debt($order);
     }
 
@@ -1323,6 +1326,35 @@ class PaymentService {
             WHERE order_id = ? AND store_id = ? AND status = 'shipped' AND tracking_status = 'delivered'");
         $stmt->execute([(int)$order['id'], StoreContext::current()->id()]);
         return max(0, (int)$stmt->fetchColumn());
+    }
+
+    /**
+     * Capability review 812: a cash-on-delivery parcel is delivered after returns of its goods were credited against what
+     * the order owed (their parcel then on its way: ManualRefundPayout::unpaidQuantities()). The money received (the
+     * delivered parcels' cash, or what the ledger booked if more) and the returns set against the debt together above what
+     * the order charges is flagged to pay back (flagOverpaymentWithin(), excessReceived()), less what is flagged already.
+     * Was: the door cash booked as payment (or left unbooked), the credit kept off the debt, the customer never paid back.
+     */
+    public static function flagDoorCashCredited(int $orderId): void {
+        if (!Db::hasColumn('shipments', 'cod_amount')) return;
+        self::withLockedOrder($orderId, static function (array $order): bool {
+            if (!OrderWorkflow::isCashOnDelivery($order)) return false;
+            $db = Db::get();
+            $args = [(int)$order['id'], StoreContext::current()->id()];
+            $door = $db->prepare("SELECT COALESCE(SUM(cod_amount), 0) FROM shipments WHERE order_id = ? AND store_id = ? AND status = 'shipped' AND tracking_status = 'delivered'");
+            $door->execute($args);
+            $booked = $db->prepare("SELECT COALESCE(SUM(amount), 0) FROM payment_transactions WHERE order_id = ? AND store_id = ? AND status = 'paid'");
+            $booked->execute($args);
+            $credits = $db->prepare('SELECT ' . self::debtCreditsSql('o') . ' FROM orders o WHERE o.id = ? AND o.store_id = ?');
+            $credits->execute($args);
+            $received = max((int)$door->fetchColumn(), (int)$booked->fetchColumn());
+            $credited = (int)$credits->fetchColumn();
+            $over = $received + $credited - self::chargedTotal($order) - self::excessReceived($order);
+            if ($over <= 0) return false;
+            self::flagOverpaymentWithin($order, $over, 'cod_door_' . (int)$order['id'] . '_' . $received . '_' . $credited,
+                'cash on delivery collected for goods returned against the debt');
+            return true;
+        });
     }
 
     /**
@@ -1358,6 +1390,11 @@ class PaymentService {
     public static function recordAdminPayment(array $order, string $newStatus, int $amount, string $note, string $actor): bool {
         if (self::adminPaymentShortfall($order, $newStatus, $amount) > 0) {
             throw new \InvalidArgumentException('A payment below the order total does not pay the order');
+        }
+        // R76 (review round 34, low 9): an order owing nothing (its returns credited on the unpaid invoice) takes no payment.
+        // Was: "Paid" with the amount empty booked 0,00 € paid and queued its digital delivery (OfflinePaymentQueue refused it).
+        if ($newStatus === 'paid' && OfflinePaymentQueue::owesNothing($order)) {
+            throw new \DomainException('Order #' . (int)$order['id'] . ' owes nothing');
         }
         $orderId = (int)$order['id'];
         $key = 'admin_payment_' . $orderId . '_' . $newStatus . '_' . time();

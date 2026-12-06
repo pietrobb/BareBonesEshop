@@ -659,13 +659,25 @@ class ShippingService
         }
         $left = max(0, (int)$order['total'] - (int)array_sum(array_filter($parcels, static fn($cod): bool => $cod !== null)));
         $currency = (string)($order['currency'] ?? StoreContext::current()->currency());
-        $goods = static fn(int $id): int => min($left, Money::round(Fulfillment::parcelGoodsGross($order, $id), $currency));
         $open = array_keys(array_filter($parcels, static fn($cod): bool => $cod === null));
-        if (end($open) !== $shipmentId || !Fulfillment::fullyInParcels($orderId)) return $goods($shipmentId);
-        foreach ($open as $id) {
-            if ($id !== $shipmentId) $left -= $goods($id);
+        // R76 (review round 34, low 8): the open parcels' goods are rounded cumulatively, cod_i = round(cum_i) - round(cum_i-1),
+        // like the documents. Was: each parcel rounded alone, so in HUF/CZK the parcels collected 1 Ft / 1 Kc off the documents.
+        // The cumulative sum runs over every parcel (one shipped earlier recorded its amount the same way); the cap is what is left.
+        $cum = 0;
+        $before = 0;
+        $goods = [];
+        $taken = 0;
+        foreach (array_keys($parcels) as $id) {
+            $cum += Fulfillment::parcelGoodsGross($order, $id);
+            $upTo = Money::round($cum, $currency);
+            if ($parcels[$id] === null) {
+                $goods[$id] = max(0, min($left - $taken, $upTo - $before));
+                $taken += $goods[$id];
+            }
+            $before = $upTo;
         }
-        return max(0, $left);
+        if (end($open) !== $shipmentId || !Fulfillment::fullyInParcels($orderId)) return $goods[$shipmentId];
+        return max(0, $left - (array_sum($goods) - $goods[$shipmentId]));
     }
 
     /**
@@ -1217,6 +1229,7 @@ class ShippingService
             } elseif ($status === 'delivered' && self::collectCodAfterCancel($orderId)) {
                 $result['cod_collected'] = true;
             }
+            if ($status === 'delivered') PaymentService::flagDoorCashCredited($orderId);
         } catch (\Throwable $e) {
             Idempotency::unmark($eventId);
             throw $e;
@@ -1389,6 +1402,8 @@ class ShippingService
                 }
             }
         }
+        // Capability review 812: as applyShipmentTracking().
+        if ($status === 'delivered') PaymentService::flagDoorCashCredited($orderId);
         Idempotency::complete($eventId);
 
         return $result;

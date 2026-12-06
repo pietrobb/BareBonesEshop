@@ -1386,7 +1386,8 @@ final class InvoiceService
         array $quantities,
         string $idempotencyKey,
         bool $deductOutside = false,
-        bool $keepOutside = false
+        bool $keepOutside = false,
+        ?bool $againstDebt = null
     ): array {
         if ($idempotencyKey === '' || !$quantities) throw new InvalidArgumentException('Credit quantities and idempotency key are required');
         $requestedQuantities = [];
@@ -1422,12 +1423,15 @@ final class InvoiceService
         // refund reverses its credit note: Rma::failRefund()). A return of units the customer paid for and units not paid
         // for (cash on delivery: a delivered parcel and a refused one) is two credit notes: the unpaid units first, set
         // against the debt, then the paid ones, paid out (ManualRefundPayout::unpaidQuantities()).
-        $unpaid = ManualRefundPayout::unpaidQuantities($order, $quantities);
+        // R76 (review round 34, medium 1): decided once for the whole return and handed to both parts ($againstDebt). Was:
+        // each part decided again on its own units, so the unpaid part of a customer's return took the delivered places and
+        // was paid out, the paid part then fell under the same key, and the refused unit was never credited.
+        $unpaid = $againstDebt === null ? ManualRefundPayout::unpaidQuantities($order, $quantities) : [];
         if ($unpaid !== [] && $unpaid != $quantities) {
-            self::credit($sourceInvoiceId, $rmaId, $unpaid, $idempotencyKey . self::UNPAID_PART, $deductOutside, $keepOutside);
+            self::credit($sourceInvoiceId, $rmaId, $unpaid, $idempotencyKey . self::UNPAID_PART, $deductOutside, $keepOutside, true);
             $paid = [];
             foreach ($quantities as $rmaItemId => $quantity) if ($quantity - ($unpaid[$rmaItemId] ?? 0) > 0) $paid[$rmaItemId] = $quantity - ($unpaid[$rmaItemId] ?? 0);
-            return self::credit($sourceInvoiceId, $rmaId, $paid, $idempotencyKey, $deductOutside, $keepOutside);
+            return self::credit($sourceInvoiceId, $rmaId, $paid, $idempotencyKey, $deductOutside, $keepOutside, false);
         }
         // R51 (R49 open): the outside money comes off the goods' full value, then the uncredited rest caps it (rmaCreditOwed()).
         $draftLines = $deductOutside ? self::lessOutside($fullLines, (int)$order['id'], $source)[0] : $fullLines;
@@ -1458,8 +1462,10 @@ final class InvoiceService
             [$source, $order, $snapshot, $fullLines] = self::rmaCreditDraft($db, $sourceInvoiceId, $rmaId, $quantities);
             $lockedOrder = Orders::byId((int)$order['id']) ?: $order;
             // R75 (review round 33, medium 1): decided by the units of this credit note under the lock, before its own lines.
-            $unpaidLocked = ManualRefundPayout::unpaidQuantities($lockedOrder, $quantities);
-            $lowersDebt = $unpaidLocked !== [] && $unpaidLocked == array_filter($quantities, static fn($quantity): bool => (int)$quantity > 0);
+            // R76 (review round 34, medium 1): a part of a split return keeps the split decided for the whole.
+            $unpaidLocked = $againstDebt === null ? ManualRefundPayout::unpaidQuantities($lockedOrder, $quantities) : [];
+            $lowersDebt = $againstDebt !== null ? $againstDebt && PaymentService::paymentAwaited($lockedOrder)
+                : $unpaidLocked !== [] && $unpaidLocked == array_filter($quantities, static fn($quantity): bool => (int)$quantity > 0);
             // R15 high 3: under the lock again, each VAT rate capped at what the invoice still has uncredited at that rate.
             $less = 0;
             $draftLines = $fullLines;

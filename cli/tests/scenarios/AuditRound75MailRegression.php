@@ -160,22 +160,23 @@ try {
         $r75mFail('erasure', $e);
     }
 
-    // 4. Low 13: tries the server refused have their own cap (20 a day): a server that stores the mail and drops the
-    //    connection after DATA gets no 39 copies; below the cap the mail still goes out (R74 medium 6).
+    // 4. Low 13: tries the server may have delivered have their own cap (R76: 3 a day, refused tries not counted): a server
+    //    that stores the mail and drops the connection after DATA gets no 39 copies; below the cap the mail still goes out.
     try {
         $pdo->prepare("INSERT INTO orders (order_number, status, payment_status, customer_name, customer_email, payment_method, payment_id, subtotal, total, currency, store_id, locale)
             VALUES (?, 'processing', 'paid', 'R75M', 'r75m-cap@example.test', 'card', 'pi_r75m', 5000, 5000, 'eur', 'default', 'en')")->execute(['R75MC-' . bin2hex(random_bytes(3))]);
         $r75mCapOrder = (int)$pdo->lastInsertId();
         MailService::useAdapter($r75mCapture);
-        $r75mLogRows(19, 'r75m-cap@example.test', 'invoice_issued', $r75mCapOrder, 'failed');
+        $r75mLogRows(2, 'r75m-cap@example.test', 'invoice_issued', $r75mCapOrder, 'failed');
+        $pdo->prepare("UPDATE email_log SET error = 'unconfirmed: no reply after the message was sent' WHERE order_id = ?")->execute([$r75mCapOrder]);
         $r75mBelow = MailService::send('invoice_issued', 'r75m-cap@example.test', 'en', ['order_number' => 'R75MC'], $r75mCapOrder);
-        $pdo->prepare("UPDATE email_log SET status = 'failed' WHERE id = ?")->execute([(int)$r75mBelow['log_id']]);
+        $pdo->prepare("UPDATE email_log SET status = 'failed', error = 'unconfirmed: no reply after the message was sent' WHERE id = ?")->execute([(int)$r75mBelow['log_id']]);
         $r75mAtCap = MailService::send('invoice_issued', 'r75m-cap@example.test', 'en', ['order_number' => 'R75MC'], $r75mCapOrder);
         $pdo->prepare("UPDATE email_log SET created_at = ? WHERE order_id = ? AND status = 'failed'")->execute([gmdate('Y-m-d H:i:s', time() - 86400 - 60), $r75mCapOrder]);
         $r75mNextDay = MailService::send('invoice_issued', 'r75m-cap@example.test', 'en', ['order_number' => 'R75MC'], $r75mCapOrder);
         assert_equals(['sent', 'rate_limited', 86460, 'sent'],
             [$r75mBelow['status'] ?? null, $r75mAtCap['status'] ?? null, (int)($r75mAtCap['retry_after'] ?? 0), $r75mNextDay['status'] ?? null],
-            'R75 low 13: the 21st try in a day of a mail the server refused waits a day (was: 39 copies of one invoice)');
+            'R75 low 13: the 4th try in a day of a mail the server may have delivered is not sent (was: 39 copies of one invoice)');
     } catch (Throwable $e) {
         $r75mFail('failed cap', $e);
     }

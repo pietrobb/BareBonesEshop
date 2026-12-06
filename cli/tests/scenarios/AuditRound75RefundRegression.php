@@ -288,6 +288,15 @@ try {
         'R75 low 8: the order owing nothing leaves Awaiting payments and "Transfer received" is refused, nothing booked (was: listed with 0,00 €, a 0 € payment booked it paid)');
     assert_equals(false, PaymentService::recordDebtPaid($r75rZero, 'admin.offline_payment_received', 'r75r-zero-direct', []),
         'R75 low 8: and under the order lock nothing owed records nothing');
+    // R76 (review round 34, low 9): nor does the order page's "Paid" with the amount left empty.
+    $r76lZeroRefused = false;
+    try {
+        PaymentService::recordAdminPayment($r75rZeroNow, 'paid', 0, 'r76', 'r75r-admin');
+    } catch (DomainException) {
+        $r76lZeroRefused = true;
+    }
+    assert_equals([true, [], 'pending'], [$r76lZeroRefused, $r75rLedger($r75rZero), (string)Orders::byId($r75rZero)['payment_status']],
+        'R76 low 9: "Paid" on the order page of an order owing nothing is refused, nothing booked (was: Paid 0,00 €, its digital delivery queued)');
     assert_equals(I18n::format('admin.rma.credited_against_debt', ['id' => $r75rZeroRma, 'amount' => I18n::price(14000, 'eur')]),
         ManualRefundPayout::rmaCreditMessage($r75rZeroNow, $r75rZeroRma, $r75rZeroCredit),
         'R75 low 8: the admin reads that the 140 € were taken off what the order owes (was: "140 € awaits its payout, send the money")');
@@ -321,6 +330,12 @@ try {
     assert_equals([false, true, false, true], [str_contains($r75rEn['admin.order.msg.paid_partial'], 'order total'), str_contains($r75rEn['admin.order.msg.paid_partial'], 'owes'),
         str_contains($r75rEn['admin.order.msg.paid_over'], 'order total'), str_contains($r75rEn['admin.order.msg.paid_over'], 'owed')],
         'R75 low 9: the payment messages name what the order owes, not its total (was: "153,76 € more than the order total 41,98 €" of a 195,74 € order)');
+    // R76 (review round 34, low 11): the cash collected at the door is named only when some was (was: on every order).
+    $r76lOrdersSource = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/Entrypoints/Admin/Orders.php');
+    assert_equals([false, true, true],
+        [str_contains($r75rEn['admin.order.msg.paid_partial'], 'door'), str_contains($r75rEn['admin.order.msg.paid_partial_cod'], 'door'),
+         preg_match("/PaymentService::codCollected\(\\\$order\) > 0 \? 'admin\.order\.msg\.paid_partial_cod' : 'admin\.order\.msg\.paid_partial'/", $r76lOrdersSource) === 1],
+        'R76 low 11: a partial payment of an order with no cash on delivery collected does not mention the door (was: on an invoice or transfer order too)');
     // A bank transfer order of 140 €, delivered unpaid, B x2 (60 €) returned and credited on the unpaid invoice; the
     // customer then pays the original 140 €: 60 € above what it owes.
     $r75rOver = $r75rOrder('r75r-over');

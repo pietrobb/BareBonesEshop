@@ -80,7 +80,7 @@ try {
     $r69iResent = method_exists(ManualRefundPayout::class, 'resendIbanLink') ? ManualRefundPayout::resendIbanLink($r69iId, $r69iRma) : false;
     $r69iOldDead = ManualRefundPayout::returnByIbanToken($r69iToken) === null;
     $r69iWrongOrder = method_exists(ManualRefundPayout::class, 'resendIbanLink') ? ManualRefundPayout::resendIbanLink($r69iId + 1, $r69iRma) : true;
-    assert_equals([true, true, true, true, $r69iMailsBefore + 1, true, false], [$r69iDays >= 7, $r69iFresh, $r69iExpired, $r69iResent, $r69iMails($r69iId, 'refund_account'), $r69iOldDead, $r69iWrongOrder],
+    assert_equals([true, true, true, 'sent', $r69iMailsBefore + 1, true, 'refused'], [$r69iDays >= 7, $r69iFresh, $r69iExpired, $r69iResent, $r69iMails($r69iId, 'refund_account'), $r69iOldDead, $r69iWrongOrder],
         'R69 low: the IBAN link expires, the admin sends a new one and the old one stops working');
     $r69iAdmin = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/Entrypoints/Admin/RefundPayout.php');
     $r69iRoutes = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/Entrypoints/Admin/Request.php');

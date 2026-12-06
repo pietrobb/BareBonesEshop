@@ -79,6 +79,27 @@ final class ManualRefundPayout {
         $db = Db::get();
         $orderId = (int)$order['id'];
         $store = StoreContext::current()->id();
+        // R76 (review round 34, medium 2): a return opened since records its paid units (rma_items.paid_quantity, paidPlaces()):
+        // those not credited yet are paid out first, the rest lowers the debt, whatever other parcel was delivered since. Was: decided by
+        // the parcels delivered when the return was credited, so a refused unit returned before the other parcel arrived
+        // was paid out and the order kept "owing" it.
+        $unpaid = [];
+        // Capability review 810: plus its units bound to a parcel then on its way (rma_item_parcels) that was delivered since.
+        if (Db::hasColumn('rma_items', 'paid_quantity')) {
+            $deliveredSince = Db::tableExists('rma_item_parcels') ? "COALESCE((SELECT SUM(p.quantity) FROM rma_item_parcels p JOIN shipments s ON s.id = p.shipment_id
+                    WHERE p.rma_item_id = ri.id AND s.status = 'shipped' AND s.tracking_status = 'delivered'), 0)" : '0';
+            $recorded = $db->prepare('SELECT ri.id, ri.paid_quantity + ' . $deliveredSince . ', COALESCE((SELECT SUM(ci.quantity) FROM credit_note_items ci JOIN order_refunds r ON r.id = ci.refund_id
+                    WHERE ci.rma_item_id = ri.id AND r.status IN (\'pending\', \'succeeded\') AND COALESCE(r.payment_reference, \'\') <> ?), 0)
+                FROM rma_items ri WHERE ri.paid_quantity IS NOT NULL AND ri.id IN (' . implode(', ', array_fill(0, count($quantities), '?')) . ')');
+            $recorded->execute(array_merge([self::RECEIVABLE_REFERENCE], array_keys($quantities)));
+            foreach ($recorded->fetchAll(PDO::FETCH_NUM) as [$rmaItemId, $paid, $paidCredited]) {
+                $quantity = $quantities[(int)$rmaItemId];
+                unset($quantities[(int)$rmaItemId]);
+                $fromPaid = min($quantity, max(0, (int)$paid - (int)$paidCredited));
+                if ($quantity > $fromPaid) $unpaid[(int)$rmaItemId] = $quantity - $fromPaid;
+            }
+            if ($quantities === []) return $unpaid;
+        }
         $lines = $db->prepare('SELECT ri.id, ri.order_item_id, ' . self::customerReturnSql('r') . ' FROM rma_items ri JOIN rma_requests r ON r.id = ri.rma_id
             WHERE ri.id IN (' . implode(', ', array_fill(0, count($quantities), '?')) . ')');
         $lines->execute(array_keys($quantities));
@@ -108,7 +129,6 @@ final class ManualRefundPayout {
             if ((int)$receivable === 1) $refused[$item] = max(0, ($refused[$item] ?? 0) - $units);
             else $delivered[$item] = max(0, ($delivered[$item] ?? 0) - $units);
         }
-        $unpaid = [];
         foreach ($quantities as $rmaItemId => $quantity) {
             $item = $lineOf[$rmaItemId] ?? 0;
             // Capability review 807: the customer can send back only goods received, so the customer's return takes the
@@ -136,6 +156,80 @@ final class ManualRefundPayout {
             $own[] = "EXISTS (SELECT 1 FROM withdrawal_requests w WHERE w.rma_id = {$alias}.id)";
         }
         return 'CASE WHEN ' . implode(' OR ', $own) . ' THEN 1 ELSE 0 END';
+    }
+
+    /**
+     * R76 (review round 34, medium 1-2): of a return being opened ([order item id => units]), how many units of each line
+     * came in a delivered parcel ([order item id => units]): rma_items.paid_quantity, read by unpaidQuantities(). The
+     * customer's return (goods received) takes the delivered units first, then those of parcels still on their way, never
+     * a refused one's; the shop's return the refused ones first, then the delivered, then those on their way; a refused
+     * parcel's return ($refusedParcel) none. Units other returns of the order hold take their places first. Capability
+     * review 810: the units of a parcel on its way are bound to it (rma_item_parcels, 'parcels' [order item id =>
+     * [shipment id => units]]) and decided when credited by how it ended. Was: recorded unpaid for good, so the door cash
+     * of a parcel delivered after the return was opened was set against the debt and never paid back.
+     * @param array<int, int> $quantities
+     * @return array{paid: array<int, int>, parcels: array<int, array<int, int>>}
+     */
+    public static function paidPlaces(int $orderId, array $quantities, bool $customersGoods, bool $refusedParcel = false): array {
+        $paid = array_map(static fn(): int => 0, $quantities);
+        if ($refusedParcel || $quantities === []) return ['paid' => $paid, 'parcels' => []];
+        $db = Db::get();
+        $store = StoreContext::current()->id();
+        $parcels = $db->prepare("SELECT si.order_item_id, s.id, s.tracking_status, SUM(si.quantity) FROM shipment_items si
+            JOIN shipments s ON s.id = si.shipment_id WHERE s.order_id = ? AND s.store_id = ? AND s.status = 'shipped'
+            GROUP BY 1, 2, 3 ORDER BY 2");
+        $parcels->execute([$orderId, $store]);
+        $refused = $delivered = $travelling = $ended = [];
+        foreach ($parcels->fetchAll(PDO::FETCH_NUM) as [$item, $shipment, $tracking, $units]) {
+            $ended[(int)$shipment] = (string)$tracking;
+            if ($tracking === 'failed') $refused[(int)$item] = ($refused[(int)$item] ?? 0) + (int)$units;
+            elseif ($tracking === 'delivered') $delivered[(int)$item] = ($delivered[(int)$item] ?? 0) + (int)$units;
+            else $travelling[(int)$item][(int)$shipment] = ($travelling[(int)$item][(int)$shipment] ?? 0) + (int)$units;
+        }
+        // Units of the other live returns bound to a parcel take its places: delivered or refused by now, or still on its way.
+        $bound = [];
+        if (Db::tableExists('rma_item_parcels')) {
+            $boundStmt = $db->prepare("SELECT ri.id, ri.order_item_id, p.shipment_id, p.quantity FROM rma_item_parcels p
+                JOIN rma_items ri ON ri.id = p.rma_item_id JOIN rma_requests r ON r.id = ri.rma_id
+                WHERE r.order_id = ? AND r.store_id = ? AND r.status <> 'rejected'");
+            $boundStmt->execute([$orderId, $store]);
+            foreach ($boundStmt->fetchAll(PDO::FETCH_NUM) as [$rmaItem, $item, $shipment, $units]) {
+                [$item, $shipment, $units] = [(int)$item, (int)$shipment, (int)$units];
+                $bound[(int)$rmaItem] = ($bound[(int)$rmaItem] ?? 0) + $units;
+                $tracking = $ended[$shipment] ?? '';
+                if ($tracking === 'failed') $refused[$item] = max(0, ($refused[$item] ?? 0) - $units);
+                elseif ($tracking === 'delivered') $delivered[$item] = max(0, ($delivered[$item] ?? 0) - $units);
+                elseif (isset($travelling[$item][$shipment])) $travelling[$item][$shipment] = max(0, $travelling[$item][$shipment] - $units);
+            }
+        }
+        // The other live returns of the order: their recorded split, or (opened before it was recorded) their units credited.
+        $held = $db->prepare("SELECT ri.id, ri.order_item_id, ri.quantity, ri.paid_quantity,
+                COALESCE((SELECT SUM(ci.quantity) FROM credit_note_items ci JOIN order_refunds f ON f.id = ci.refund_id
+                    WHERE ci.rma_item_id = ri.id AND f.status IN ('pending', 'succeeded') AND f.payment_reference = ?), 0),
+                COALESCE((SELECT SUM(ci.quantity) FROM credit_note_items ci JOIN order_refunds f ON f.id = ci.refund_id
+                    WHERE ci.rma_item_id = ri.id AND f.status IN ('pending', 'succeeded') AND COALESCE(f.payment_reference, '') <> ?), 0)
+            FROM rma_items ri JOIN rma_requests r ON r.id = ri.rma_id WHERE r.order_id = ? AND r.store_id = ? AND r.status <> 'rejected'");
+        $held->execute([self::RECEIVABLE_REFERENCE, self::RECEIVABLE_REFERENCE, $orderId, $store]);
+        foreach ($held->fetchAll(PDO::FETCH_NUM) as [$rmaItem, $item, $quantity, $paidQuantity, $unpaidCredited, $paidCredited]) {
+            $item = (int)$item;
+            [$heldPaid, $heldUnpaid] = $paidQuantity === null ? [(int)$paidCredited, (int)$unpaidCredited]
+                : [(int)$paidQuantity, max(0, (int)$quantity - (int)$paidQuantity - ($bound[(int)$rmaItem] ?? 0))];
+            $delivered[$item] = max(0, ($delivered[$item] ?? 0) - $heldPaid);
+            $refused[$item] = max(0, ($refused[$item] ?? 0) - $heldUnpaid);
+        }
+        $onTheWay = [];
+        foreach ($quantities as $item => $quantity) {
+            $fromRefused = $customersGoods ? 0 : min($quantity, $refused[$item] ?? 0);
+            $paid[$item] = min($quantity - $fromRefused, $delivered[$item] ?? 0);
+            $left = $quantity - $fromRefused - $paid[$item];
+            foreach ($travelling[$item] ?? [] as $shipment => $units) {
+                if ($left <= 0) break;
+                $take = min($left, $units);
+                if ($take > 0) $onTheWay[$item][$shipment] = $take;
+                $left -= $take;
+            }
+        }
+        return ['paid' => $paid, 'parcels' => $onTheWay];
     }
 
     /** R69 (review round 28, low): days an e-mailed IBAN link stays valid; the admin may send a new one (resendIbanLink()). */
@@ -256,20 +350,22 @@ final class ManualRefundPayout {
     /**
      * The order's item refunds awaiting their payout, oldest first.
      * R68 (review round 27, low L6): with where its IBAN came from and whether it may be paid to (ibanUsable()).
-     * @return list<array{refund_id:int, amount:int, credit_note_id:int, rma_id:int, rma_number:string, iban:string, iban_source:string, iban_usable:bool, created_at:string}>
+     * R76 (review round 34, low 13): 'erased' — the return's customer was erased (GDPR), so no IBAN link is e-mailed.
+     * @return list<array{refund_id:int, amount:int, credit_note_id:int, rma_id:int, rma_number:string, iban:string, iban_source:string, iban_usable:bool, erased:bool, created_at:string}>
      */
     public static function awaiting(array $order): array {
         if (!self::paidBackByHand($order)) return [];
         $sourced = Db::hasColumn('rma_requests', 'iban_source');
+        $erasable = Db::hasColumn('rma_requests', 'erased_at');
         $stmt = Db::get()->prepare("SELECT r.id, r.amount, r.credit_note_id, r.created_at, r.rma_id, q.rma_number, q.refund_iban"
-            . ($sourced ? ', q.iban_source, q.iban_confirmed_at' : '') . "
+            . ($sourced ? ', q.iban_source, q.iban_confirmed_at' : '') . ($erasable ? ', q.erased_at' : '') . "
             FROM order_refunds r LEFT JOIN rma_requests q ON q.id = r.rma_id AND q.store_id = r.store_id
             WHERE r.order_id = :order AND r.store_id = :store AND r.status = 'pending' ORDER BY r.id");
         $stmt->execute([':order' => (int)$order['id'], ':store' => StoreContext::current()->id()]);
         return array_map(static fn(array $row): array => ['refund_id' => (int)$row['id'], 'amount' => (int)$row['amount'],
             'credit_note_id' => (int)$row['credit_note_id'], 'rma_id' => (int)($row['rma_id'] ?? 0), 'rma_number' => (string)($row['rma_number'] ?? ''),
             'iban' => (string)($row['refund_iban'] ?? ''), 'iban_source' => (string)($row['iban_source'] ?? ''), 'iban_usable' => self::ibanUsable($row),
-            'created_at' => (string)($row['created_at'] ?? '')], $stmt->fetchAll(PDO::FETCH_ASSOC));
+            'erased' => trim((string)($row['erased_at'] ?? '')) !== '', 'created_at' => (string)($row['created_at'] ?? '')], $stmt->fetchAll(PDO::FETCH_ASSOC));
     }
 
     /**
@@ -373,13 +469,23 @@ final class ManualRefundPayout {
 
     /**
      * R69 (review round 28, low): the admin e-mails the customer a new link to give or confirm the IBAN of this order's
-     * return (the old link stops working). False when the return is not this order's, or its IBAN may be paid to already.
+     * return (the old link stops working). 'refused' when the return is not this order's, or its IBAN may be paid to already.
+     * R76 (review round 34, low 12 and 13): 'queued' when the mail did not go out (refused, rate-limited, or only written to
+     * the log for a misconfigured provider) — the customer's old link keeps working and job rma_account_mail sends the new
+     * one (was: told sent, the working link replaced, nothing queued); 'erased' for a return whose customer was erased
+     * (GDPR): nothing is mailed, the admin enters the IBAN the customer gives another way (was: told the IBAN was confirmed).
+     * @return 'sent'|'queued'|'erased'|'refused'
      */
-    public static function resendIbanLink(int $orderId, int $rmaId): bool {
+    public static function resendIbanLink(int $orderId, int $rmaId): string {
         $order = Orders::byId($orderId);
         $rma = Rma::byId($rmaId);
-        if (!$order || !self::paidBackByHand($order) || !$rma || (int)$rma['order_id'] !== $orderId || self::ibanUsable($rma)) return false;
-        return in_array(Withdrawal::refundAccountMail($order, $rmaId), ['sent', 'logged', 'queued'], true);
+        if (!$order || !self::paidBackByHand($order) || !$rma || (int)$rma['order_id'] !== $orderId || self::ibanUsable($rma)) return 'refused';
+        if (trim((string)($rma['erased_at'] ?? '')) !== '') return 'erased';
+        $status = Withdrawal::refundAccountMail($order, $rmaId, $result);
+        if ($status === 'skipped') return 'refused';
+        if (Withdrawal::ibanLinkMailed($result)) return 'sent';
+        WorkerJobs::retryCustomerMail('rma_account_mail', ['order_id' => $orderId, 'rma_id' => $rmaId], $result);
+        return 'queued';
     }
 
     /**

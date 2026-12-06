@@ -710,10 +710,42 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   parcel delivered and paid at the door, that an earlier version credited against the order's debt and left waiting for
   nothing, goes back to "Awaiting manual payout" for what the door collected; a split line takes the delivered units first
   for a return the customer opened and the refused units first for one the shop opened. Returns already paid out keep
-  their state.
+  their state. Review round 34: a unit counts as paid at the door only if its parcel was delivered before the return was
+  credited, so a return credited before that stays set against the debt. One credit note of delivered and refused goods
+  is split: the delivered lines go to "Awaiting manual payout", the refused ones stay set against the debt (a line with
+  both kinds of units stays set against the debt and its part paid at the door is listed as an overpayment to pay back by
+  hand). A return of a refused parcel waiting for a payout is set against the debt.
+- **Migration** `20261206090000_rma_parcel_attribution` (review round 34): adds `rma_items.paid_quantity` (the units of
+  a return that came in a delivered cash-on-delivery parcel, recorded when the return is opened),
+  `rma_requests.shipment_id` (the refused parcel a return was opened for) and the table `rma_item_parcels` (the units of
+  a return that came in a parcel still on its way when the return was opened, bound to it: paid back once that parcel
+  is delivered, set against the debt otherwise). Existing rows are not changed. A return credited while its parcel was
+  still on its way is set against the debt; when that parcel is then delivered, the cash collected at the door for
+  those goods is listed as an overpayment to pay back by hand.
 
 ### Changes
 
+- **A return of cash-on-delivery goods follows its parcel (review round 34, medium 1–4).** Goods from a delivered
+  parcel, whose cash the customer paid at the door, are paid back (IBAN, "Awaiting manual payout"); goods from a refused
+  parcel only lower what the order owes. A credit note of both kinds is split that way (was: all set against the debt,
+  or all paid out). The customer's return form offers only goods received or still on their way, never a refused
+  parcel's; a refused parcel comes back through the new "Refused parcel came back — open its return" action at the
+  order's shipment. Goods of a parcel still on its way are bound to it and decided when the return is credited; if the
+  parcel is delivered after the return was credited against the debt, the door cash above what the order charges is
+  listed as an overpayment to pay back by hand. See migrations `20261205090000` and `20261206090000` above.
+- **Mail that may have been delivered is not sent every day (review round 34, medium 5, 6, low 14).** The daily limit
+  counts only tries the mail server may have delivered (it took the message and dropped the connection before
+  confirming): three a day, then the mail is dropped (was: a copy every day). A try the server refused, e.g. during an
+  SMTP outage, no longer counts, so incident alerts, download links and invoices go out once the server is back;
+  merchant incident alerts have no limit. A copy of the IBAN link that may have been delivered keeps a working link.
+- **Smaller money, admin and backup fixes (review round 34, low 8–13).** HUF and CZK cash-on-delivery parcels round
+  their goods over the order's parcels, so together they collect what the documents charge (was: 1 Ft / 1 Kč off).
+  "Paid" on an order that owes nothing is refused (was: booked 0,00 and its digital delivery queued). A backup from
+  before a restore tells the owner a used or mistyped code is "wrong or used" and does not count it towards the lock.
+  The partial-payment refusal mentions door cash only when some was collected. "Send the IBAN link again" with a
+  misconfigured mail provider, a refused or a rate-limited mail keeps the customer's link, queues the new one and says
+  so (was: "sent", the working link replaced, nothing queued). A return whose customer was erased (GDPR) gets no link;
+  the payout list says so and the admin enters the IBAN by hand (was: "the IBAN is confirmed already").
 - **A backup made before a restore downloads only with a code of an authenticator used before that restore (review
   round 32).** Admin → My account sets up a new authenticator only with the current code as well as the password, and
   Admin → Admin users sets the password of an account without a second factor only with the actor's code. During the

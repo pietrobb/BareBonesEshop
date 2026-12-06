@@ -86,6 +86,25 @@ try {
     ]);
     assert_equals(['admin.backups.download_mfa_invalid', 'admin.backups.download_mfa_setup', 'admin.backups.download_mfa_setup', null, 'admin.backups.download_mfa_invalid'], $r75fAnswers,
         'R75 low 10: a typo is "wrong code", the account\'s own code and a recovery code are told to use an authenticator of before the restore, its code passes once (was: one message for all)');
+    // R76 (review round 34, low 10): any digits typed are "wrong code"; a used code is not counted towards the lock; a
+    // floor that cannot be locked says the code was not checked (was: all told to use an authenticator of before the restore).
+    $r76fFailures = static fn(): int => (int)(((array)json_decode((string)@file_get_contents($r75fFloor), true))['mfa_failures'] ?? 0);
+    $r76fBefore = $r76fFailures();
+    $r76fReused = BackupAdmin::secondFactorRefusal($r75fNewId, $r75fSnap, $r75fRight);
+    $r76fAfterReuse = $r76fFailures();
+    $r76fTypos = with_expected_structured_log('admin.mfa_confirm_failed', static fn(): array => [
+        BackupAdmin::secondFactorRefusal($r75fNewId, $r75fSnap, '12345'),
+        BackupAdmin::secondFactorRefusal($r75fNewId, $r75fSnap, '123 456'),
+    ]);
+    rename($r75fFloor . '.lock', $r75fFloor . '.lock.bak');
+    @mkdir($r75fFloor . '.lock', 0700);
+    $r76fNoLock = with_expected_structured_log('backup.admin_mfa_floor_unsaved',
+        static fn(): ?string => BackupAdmin::secondFactorRefusal($r75fNewId, $r75fSnap, Totp::code($r75fSecret, time() + 30)));
+    @rmdir($r75fFloor . '.lock');
+    rename($r75fFloor . '.lock.bak', $r75fFloor . '.lock');
+    assert_equals(['admin.backups.download_mfa_invalid', 0, ['admin.backups.download_mfa_invalid', 'admin.backups.download_mfa_invalid'], 'admin.backups.download_mfa_unavailable'],
+        [$r76fReused, $r76fAfterReuse - $r76fBefore, $r76fTypos, $r76fNoLock],
+        'R76 low 10: a used code is "wrong or used" and not counted, a typo and "123 456" are "wrong", an unlockable floor says the code was not checked (was: "use an authenticator of before the restore", the used code counted)');
 
     // Low 3: five wrong codes lock the pre-restore codes in the file; a new sign-in of the account does not clear them.
     $r75fLocked = with_expected_structured_log('admin.mfa_confirm_failed', static function () use ($r75fNewId, $r75fNewUser, $r75fNewSecret, $r75fSecret, $r75fSnap): array {

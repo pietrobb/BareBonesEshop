@@ -7,7 +7,8 @@
 echo "\n--- R70 withdrawal lows: claim released, link only while unconfirmed and kept on a failed mail, partial text, reason language, quantities ---\n";
 $pdo ??= test_commerce_fixture();
 Bootstrap::initStoreContext('/', '', 'default');
-JobQueue::setDir(test_fixture_path('r70w-jobs'));
+$r70wJobs = test_fixture_path('r70w-jobs');
+JobQueue::setDir($r70wJobs);
 $r70wFailed = static function (string $case, Throwable $e): void {
     assert_true(false, 'R70 withdrawal lows ' . $case . ' (' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine() . ')');
 };
@@ -108,8 +109,60 @@ try {
     } finally {
         MailService::useAdapter(null);
     }
-    assert_equals([false, true], [$r70wResent, ManualRefundPayout::returnByIbanToken($r70wOld) !== null],
+    assert_equals(['queued', true], [$r70wResent, ManualRefundPayout::returnByIbanToken($r70wOld) !== null],
         'R70 low: a new IBAN link whose e-mail failed leaves the old link working (was: the old one dead, no new one sent)');
+
+    // R76 (review round 34, low 12): with the mail provider misconfigured the new link is only written to the log - it
+    // reached nobody. The admin is told it is queued, the old link keeps working and job rma_account_mail sends it later
+    // (was: told sent, the working link replaced by the logged one, nothing queued).
+    $r70wQueued = static function () use ($r70wJobs): array {
+        $found = [];
+        if (!is_dir($r70wJobs)) return [];
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($r70wJobs, FilesystemIterator::SKIP_DOTS)) as $file) {
+            $job = json_decode((string)file_get_contents($file->getPathname()), true);
+            if (is_array($job) && ($job['type'] ?? '') === 'rma_account_mail') {
+                $found[] = (int)($job['payload']['rma_id'] ?? 0);
+                @unlink($file->getPathname());
+            }
+        }
+        return $found;
+    };
+    $r70wQueued();
+    [$r70wId, $r70wLines] = $r70wOrder('r76-resend-fellback', ['R70W-A' => 1]);
+    $r70wRma = (int)Withdrawal::submit(Orders::byId($r70wId), 'R76', [$r70wLines['R70W-A']], '', $r70wIban)['rma_id'];
+    $r70wQueued();
+    $r70wOld = ManualRefundPayout::issueIbanToken($r70wRma);
+    $r70wEnv = getenv('MAIL_ADAPTER');
+    putenv('MAIL_ADAPTER=smtp.');
+    try {
+        $r70wResent = ManualRefundPayout::resendIbanLink($r70wId, $r70wRma);
+    } finally {
+        putenv($r70wEnv === false ? 'MAIL_ADAPTER' : 'MAIL_ADAPTER=' . $r70wEnv);
+    }
+    assert_equals(['queued', true, [$r70wRma]], [$r70wResent, ManualRefundPayout::returnByIbanToken($r70wOld) !== null, $r70wQueued()],
+        'R76 low 12: a new IBAN link only logged for a misconfigured provider is queued, the old link keeps working (was: told sent, the link dead, nothing queued)');
+    $r70wAdmin = (string)file_get_contents(dirname(TEST_CLI_DIR) . '/src/Entrypoints/Admin/RefundPayout.php');
+    assert_true(str_contains($r70wAdmin, "'admin.order.msg.payout_link_' . \$outcome") && I18n::t('admin.order.msg.payout_link_queued') !== 'admin.order.msg.payout_link_queued',
+        'R76 low 12: the admin is told the link is queued, not sent');
+
+    // R76 (review round 34, low 13): a return whose customer was erased (GDPR) while its money is owed gets no link; the
+    // admin is told so and enters the IBAN by hand (was: "the IBAN is confirmed already or the return is not this order's").
+    [$r70wId, $r70wLines] = $r70wOrder('r76-resend-erased', ['R70W-A' => 1]);
+    $r70wRma = (int)Withdrawal::submit(Orders::byId($r70wId), 'R76', [$r70wLines['R70W-A']], '', $r70wIban)['rma_id'];
+    $pdo->prepare('UPDATE rma_requests SET erased_at = ? WHERE id = ?')->execute([gmdate('Y-m-d H:i:s'), $r70wRma]);
+    $r70wQueued();
+    $r70wMailsBefore = count($r70wSent);
+    MailService::useAdapter($r70wCapture);
+    try {
+        $r70wResent = ManualRefundPayout::resendIbanLink($r70wId, $r70wRma);
+    } finally {
+        MailService::useAdapter(null);
+    }
+    $r70wByAdmin = ManualRefundPayout::setIbanByAdmin($r70wId, $r70wRma, $r70wIban, 'r76');
+    assert_equals(['erased', $r70wMailsBefore, [], true, true], [$r70wResent, count($r70wSent), $r70wQueued(), $r70wByAdmin, ManualRefundPayout::ibanUsable((array)Rma::byId($r70wRma))],
+        'R76 low 13: the IBAN link of an erased return is refused as erased, nothing mailed or queued; the admin enters the IBAN by hand');
+    assert_true(str_contains($r70wAdmin, 'data-refund-payout-erased') && I18n::t('admin.order.msg.payout_link_erased') !== 'admin.order.msg.payout_link_erased',
+        'R76 low 13: the payout list tells the admin the erased customer gets no link (no resend button) and to enter the IBAN by hand');
 } catch (Throwable $e) {
     MailService::useAdapter(null);
     $r70wFailed('IBAN link', $e);

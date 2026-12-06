@@ -1,6 +1,7 @@
 <?php
 /** A12.8: shipments and tracking in the admin order detail (partial shipments through Fulfillment). */
 require_once __DIR__ . '/ShipmentLabels.php';
+require_once __DIR__ . '/RefusedParcel.php';
 
 /** The consumer's withdrawal statements (storefront withdrawal form): received when, for which lines, why. */
 function renderOrderWithdrawals(array $order, array $withdrawals): void {
@@ -144,6 +145,7 @@ function renderOrderShipments(array $order): void {
                         <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.shipment.save_tracking')) ?></button>
                     </form>
                     <?php endif; ?>
+                    <?php renderRefusedParcelBack($shipment, $action('shipment_refused_back')); ?>
                 </td>
                 <?php endif; ?>
             </tr>

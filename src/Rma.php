@@ -57,8 +57,9 @@ class Rma {
      *               without the customer's checks and acknowledgement, which the statement had.
      * @param ?string  $ibanSource R68: where the IBAN came from (ManualRefundPayout::SOURCE_*); by default the customer's
      *               account for a customer's return, else the admin.
+     * @param int      $refusedParcel R76: the refused parcel whose goods came back (openRefusedParcel()); 0 for any other.
      */
-    public static function create(int $orderId, ?int $customerId, string $reason, array $items, ?string $refundIban = null, ?int $ownerId = null, ?string $ibanSource = null): array {
+    public static function create(int $orderId, ?int $customerId, string $reason, array $items, ?string $refundIban = null, ?int $ownerId = null, ?string $ibanSource = null, int $refusedParcel = 0): array {
         if ($orderId <= 0) {
             return [false, null, 'invalid_order'];
         }
@@ -71,7 +72,8 @@ class Rma {
         // R66 (capability review of M9): a parcel refused after a withdrawal came back ("returned"); the shop (not the
         // customer: the goods are back already) opens the withdrawn lines' return carrying the refund IBAN.
         $refusedBack = ($order['status'] ?? '') === 'returned' && ($customerId === null || $customerId <= 0);
-        if (($order['status'] ?? '') !== 'delivered' && !$cancelled && !$refusedBack) {
+        // R76 (review round 34): a refused parcel's goods came back whatever the order's status (openRefusedParcel()).
+        if (($order['status'] ?? '') !== 'delivered' && !$cancelled && !$refusedBack && $refusedParcel <= 0) {
             return [false, null, 'order_not_returnable'];
         }
         if ($customerId !== null && $customerId > 0
@@ -96,6 +98,9 @@ class Rma {
         if ($iban === '' && $refundIban !== null && ManualRefundPayout::paysOutMoney($order)) return [false, null, 'iban_required'];
         // R68 (review round 27, low L6): where the IBAN came from; one typed on the public withdrawal form is used for a
         // payout only once the customer confirmed it through the e-mailed link (ManualRefundPayout::ibanUsable()).
+        // R76 (review round 34, medium 2): the customer's return (account, or a withdrawal statement's) holds goods received.
+        $customersGoods = ($customerId ?? 0) > 0 || ($ownerId ?? 0) > 0
+            || in_array($ibanSource, [ManualRefundPayout::SOURCE_WITHDRAWAL_FORM, ManualRefundPayout::SOURCE_LINK], true);
         $ibanSource = $iban === '' ? null : ($ibanSource ?? ($customerId !== null && $customerId > 0 ? ManualRefundPayout::SOURCE_ACCOUNT : ManualRefundPayout::SOURCE_ADMIN));
         $sourced = Db::hasColumn('rma_requests', 'iban_source');
         // Multiple partial RMAs may be open at once. Quantity is reserved by all
@@ -116,7 +121,8 @@ class Rma {
             foreach (Orders::items($orderId) as $oi) {
                 if (!isset($waived[(int)$oi['id']])) $orderItems[(int)$oi['id']] = $oi;
             }
-            $selected = self::normalizeItems($orderId, $items, $orderItems, $cancelled);
+            $selected = self::normalizeItems($orderId, $items, $orderItems, $cancelled || $refusedParcel > 0,
+                $customersGoods ? self::customerCap($order, $orderItems) : null);
             if (!$selected) {
                 $db->rollBack();
                 return [false, null, 'no_items'];
@@ -130,22 +136,44 @@ class Rma {
             $ins->execute(array_merge([StoreContext::current()->id(), $rmaNumber, $orderId, $customerId ?: ($ownerId ?: null), $reason, $iban !== '' ? $iban : null],
                 $sourced ? [$ibanSource, $ibanSource !== null && $ibanSource !== ManualRefundPayout::SOURCE_WITHDRAWAL_FORM ? gmdate('Y-m-d H:i:s') : null] : []));
             $rmaId = (int)$db->lastInsertId();
+            if ($refusedParcel > 0) $db->prepare('UPDATE rma_requests SET shipment_id = ? WHERE id = ?')->execute([$refusedParcel, $rmaId]);
 
+            // R76 (review round 34, medium 1-2): cash on delivery is paid by parcel. Which returned units came in a delivered
+            // parcel (paid at the door, paid out) is recorded now, as the parcels stand when the goods come back
+            // (ManualRefundPayout::paidPlaces()); the rest lowers what the order owes. Was: decided when credited, by the
+            // parcels delivered by then. Capability review 810: the units of a parcel still on its way are bound to it
+            // (rma_item_parcels) and decided when credited by how it ended. Was: recorded unpaid for good.
+            $paid = null;
+            $onTheWay = [];
+            if (Db::hasColumn('rma_items', 'paid_quantity') && OrderWorkflow::isCashOnDelivery($order) && ManualRefundPayout::paidBackByHand($order)) {
+                $byLine = [];
+                foreach ($selected as $sel) $byLine[(int)$sel['order_item']['id']] = ($byLine[(int)$sel['order_item']['id']] ?? 0) + (int)$sel['qty'];
+                ['paid' => $paid, 'parcels' => $onTheWay] = ManualRefundPayout::paidPlaces($orderId, $byLine, $customersGoods, $refusedParcel > 0);
+                if (!Db::tableExists('rma_item_parcels')) $onTheWay = [];
+            }
+            $boundIns = $onTheWay === [] ? null : $db->prepare('INSERT INTO rma_item_parcels (rma_item_id, shipment_id, quantity) VALUES (?, ?, ?)');
             $itemIns = $db->prepare(
                 "INSERT INTO rma_items
-                    (rma_id, order_item_id, product_id, sku, name, quantity)
-                 VALUES (?, ?, ?, ?, ?, ?)"
+                    (rma_id, order_item_id, product_id, sku, name, quantity" . ($paid !== null ? ', paid_quantity' : '') . ")
+                 VALUES (?, ?, ?, ?, ?, ?" . ($paid !== null ? ', ?' : '') . ")"
             );
             foreach ($selected as $sel) {
                 $oi = $sel['order_item'];
-                $itemIns->execute([
+                $take = $paid === null ? [] : [min((int)$sel['qty'], $paid[(int)$oi['id']] ?? 0)];
+                if ($paid !== null) $paid[(int)$oi['id']] = ($paid[(int)$oi['id']] ?? 0) - $take[0];
+                $itemIns->execute(array_merge([
                     $rmaId,
                     (int)$oi['id'],
                     isset($oi['product_id']) ? (int)$oi['product_id'] : null,
                     (string)($oi['sku'] ?? ''),
                     (string)($oi['name'] ?? ''),
                     $sel['qty'],
-                ]);
+                ], $take));
+                if ($boundIns !== null) {
+                    $rmaItemId = (int)$db->lastInsertId();
+                    foreach ($onTheWay[(int)$oi['id']] ?? [] as $shipment => $units) $boundIns->execute([$rmaItemId, $shipment, $units]);
+                    unset($onTheWay[(int)$oi['id']]);
+                }
             }
             $db->commit();
         } catch (\Throwable $e) {
@@ -163,6 +191,94 @@ class Rma {
             JobQueue::push('merchant_notify', ['order_id' => $orderId, 'event' => 'return:' . $rmaId], 6);
         }
         return [true, $rmaId, null];
+    }
+
+    /**
+     * R76 (review round 34, medium 2, note): the admin's "refused parcel came back": the return of exactly the units of
+     * shipped parcel $shipmentId whose delivery failed (tracking 'failed'), opened approved (the goods are back, the
+     * customer is not asked to send anything) and bound to the parcel (rma_requests.shipment_id). None of its units was
+     * paid (rma_items.paid_quantity 0): credited, they lower what the order owes; nothing is paid out. Was: no way for the
+     * admin to open one, so a guest's refused parcel never lowered the debt and a customer's own return of it was guessed.
+     * @return array{0: bool, 1: ?int, 2: ?string} [opened, rma id, error: not_found, not_refused, rma_exists, no_items]
+     */
+    public static function openRefusedParcel(int $orderId, int $shipmentId, string $reason): array {
+        $db = Db::get();
+        $parcel = $db->prepare("SELECT status, tracking_status FROM shipments WHERE id = ? AND order_id = ? AND store_id = ?");
+        $parcel->execute([$shipmentId, $orderId, StoreContext::current()->id()]);
+        $row = $parcel->fetch(PDO::FETCH_ASSOC);
+        if (!$row) return [false, null, 'not_found'];
+        if ($row['status'] !== 'shipped' || $row['tracking_status'] !== 'failed') return [false, null, 'not_refused'];
+        if (self::refusedParcelReturn($shipmentId) !== null) return [false, null, 'rma_exists'];
+        [$ok, $rmaId, $error] = self::create($orderId, null, $reason, self::parcelUnits($orderId, [$shipmentId]), null, null, null, $shipmentId);
+        if (!$ok) return [false, null, $error];
+        $db->prepare("UPDATE rma_requests SET status = 'approved', updated_at = " . Db::now() . " WHERE id = ? AND store_id = ? AND status = 'requested'")
+            ->execute([(int)$rmaId, StoreContext::current()->id()]);
+        AuditLog::log('rma_status', (int)$rmaId, null, 'approved', 'Refused parcel #' . $shipmentId . ' came back');
+        return [true, (int)$rmaId, null];
+    }
+
+    /**
+     * R76: units of each order line the given parcels carried ([order item id => units]); a bundle ships its components,
+     * counted as Fulfillment::shippedUnits() does.
+     * @param list<int> $shipmentIds
+     * @return array<int, int>
+     */
+    private static function parcelUnits(int $orderId, array $shipmentIds): array {
+        $skus = [];
+        foreach (Fulfillment::shipmentItems($shipmentIds) as $parcelItems) {
+            foreach ($parcelItems as $item) {
+                $skus[(int)$item['order_item_id']][(string)$item['sku']] = ($skus[(int)$item['order_item_id']][(string)$item['sku']] ?? 0) + (int)$item['quantity'];
+            }
+        }
+        $items = [];
+        foreach ($skus === [] ? [] : Orders::items($orderId) as $orderItem) {
+            $shipped = $skus[(int)$orderItem['id']] ?? [];
+            if ($shipped === []) continue;
+            $units = 0;
+            foreach (Inventory::reservationLines($orderItem) as $line) {
+                $perUnit = max(1, (int)($line['quantity_per_bundle'] ?? 1));
+                $units = max($units, intdiv(($shipped[(string)$line['sku']] ?? 0) + $perUnit - 1, $perUnit));
+            }
+            $items[(int)$orderItem['id']] = min((int)$orderItem['quantity'], $units);
+        }
+        return $items;
+    }
+
+    /**
+     * R76 (review round 34, medium 2): how many more units of each line the customer may return ([order item id => units]):
+     * the goods received, less those the customer's returns hold already. Never a refused parcel's units (they come back
+     * to the shop, "refused parcel came back"). A parcel still on its way (tracking lags, or the carrier reports none) is
+     * the customer's to return: its units are bound to it (ManualRefundPayout::paidPlaces()), paid out once it is
+     * delivered (capability review 810: was only the delivered parcels' units of a cash-on-delivery order cancelled after
+     * parts shipped). Was: the customer could return a refused parcel's unit, taken for one received and paid out.
+     * @return array<int, int>
+     */
+    private static function customerCap(array $order, array $orderItems): array {
+        $orderId = (int)($order['id'] ?? 0);
+        $cancelled = ($order['status'] ?? '') === 'cancelled';
+        $db = Db::get();
+        $parcels = $db->prepare("SELECT id FROM shipments WHERE order_id = ? AND store_id = ? AND status = 'shipped' AND tracking_status = 'failed'");
+        $parcels->execute([$orderId, StoreContext::current()->id()]);
+        $parcelUnits = self::parcelUnits($orderId, array_map('intval', $parcels->fetchAll(PDO::FETCH_COLUMN)));
+        $held = $db->prepare("SELECT ri.order_item_id, SUM(ri.quantity) FROM rma_items ri JOIN rma_requests rr ON rr.id = ri.rma_id
+            WHERE rr.order_id = ? AND rr.store_id = ? AND rr.status <> 'rejected' AND COALESCE(rr.customer_id, 0) > 0 GROUP BY ri.order_item_id");
+        $held->execute([$orderId, StoreContext::current()->id()]);
+        $customers = array_map('intval', $held->fetchAll(PDO::FETCH_KEY_PAIR));
+        $cap = [];
+        foreach ($orderItems as $id => $orderItem) {
+            $received = ($cancelled ? Fulfillment::shippedUnits($orderItem) : (int)$orderItem['quantity']) - ($parcelUnits[(int)$id] ?? 0);
+            $cap[(int)$id] = max(0, $received - ($customers[(int)$id] ?? 0));
+        }
+        return $cap;
+    }
+
+    /** R76: the live (not rejected) return opened for refused parcel $shipmentId, or null. */
+    public static function refusedParcelReturn(int $shipmentId): ?int {
+        if (!Db::hasColumn('rma_requests', 'shipment_id')) return null;
+        $stmt = Db::get()->prepare("SELECT id FROM rma_requests WHERE shipment_id = ? AND store_id = ? AND status <> 'rejected' ORDER BY id LIMIT 1");
+        $stmt->execute([$shipmentId, StoreContext::current()->id()]);
+        $id = $stmt->fetchColumn();
+        return $id === false ? null : (int)$id;
     }
 
     /**
@@ -332,11 +448,13 @@ class Rma {
         // R74 (review round 32, low 13): of a cancelled order only the units that shipped, as create() takes them (was: the
         // account offered every unit ordered, also the cancelled ones that never left).
         $shippedOnly = (string)(Orders::byId($orderId)['status'] ?? '') === 'cancelled';
+        // R76 (review round 34, medium 2): the customer's return holds goods received (customerCap()), as create() takes it.
+        $cap = self::customerCap((array)Orders::byId($orderId), array_column($items, null, 'id'));
         $result = [];
         foreach ($items as $item) {
             if (isset($waived[(int)$item['id']])) continue;
             $ordered = $shippedOnly ? Fulfillment::shippedUnits($item) : (int)$item['quantity'];
-            $item['returnable_quantity'] = max(0, $ordered - ($claimed[(int)$item['id']] ?? 0));
+            $item['returnable_quantity'] = min(max(0, $ordered - ($claimed[(int)$item['id']] ?? 0)), $cap[(int)$item['id']] ?? 0);
             if ($item['returnable_quantity'] > 0) $result[] = $item;
         }
         return $result;
@@ -935,7 +1053,7 @@ class Rma {
      * rows: only ids belonging to the order are kept, qty must be > 0 and is
      * clamped to the ordered quantity (of a cancelled order: to the shipped units).
      */
-    private static function normalizeItems(int $orderId, array $items, array $orderItems, bool $shippedOnly = false): array {
+    private static function normalizeItems(int $orderId, array $items, array $orderItems, bool $shippedOnly = false, ?array $cap = null): array {
         $claimedStmt = Db::get()->prepare("SELECT ri.order_item_id, COALESCE(SUM(ri.quantity), 0) AS claimed
             FROM rma_items ri JOIN rma_requests rr ON rr.id = ri.rma_id
             WHERE rr.order_id = :order AND rr.store_id = :store AND rr.status != 'rejected'
@@ -954,6 +1072,7 @@ class Rma {
             if ($qty <= 0) continue;
             $ordered = $shippedOnly ? Fulfillment::shippedUnits($orderItems[$oiId]) : max(1, (int)($orderItems[$oiId]['quantity'] ?? 1));
             $available = max(0, $ordered - ($claimed[$oiId] ?? 0));
+            if ($cap !== null) $available = min($available, $cap[$oiId] ?? 0);
             if ($available === 0) continue;
             $out[$oiId] = ['order_item' => $orderItems[$oiId], 'qty' => min($qty, $available)];
         }

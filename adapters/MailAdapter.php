@@ -27,6 +27,7 @@ interface MailAdapter {
      *   status:  'sent' | 'failed',
      *   message: string  (adapter-specific detail or empty on success),
      *   raw:     mixed   (provider response / debug info)
+     *   unconfirmed?: true  (failed, but the message went out and no answer came: it may have been delivered)
      * }
      */
     public function send(array $msg): array;

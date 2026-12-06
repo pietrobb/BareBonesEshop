@@ -162,6 +162,11 @@ class Migrator {
             '73510d498feb2cdf61fc9c94933e1ed2e96bc91e4a7465349a6e0468d1ad7aa5' => ['ce9dacccef728f853e3b2a275ffc492e29e6b984fcb9d251effdb742bd118bd7', 'c791af5bb6cda3211a339934531551f8ec508905485e98ec4e897199b5c3eeab'],
             'be1e9823d79f1e3bd474840d0e7158c4ef5135764fb0416b860201f4886e1a24' => ['ce9dacccef728f853e3b2a275ffc492e29e6b984fcb9d251effdb742bd118bd7', 'c791af5bb6cda3211a339934531551f8ec508905485e98ec4e897199b5c3eeab'],
         ],
+        // R76 (review round 34, medium 4, low 7): paid only by the parcels delivered by the credit's time; the main f58cebcc version was applied by main installs.
+        '20261205090000_cod_door_cash_returns_paid_out' => [
+            '59603bb13e20c361d7acd907922d34c947a36b5a36b5e77e6913dc7a77a36a28' => ['bf8839ae4b9fefa5b357b1a7ac7b6713f4ea397bbb161f02f1169021fe2ed0dc', '2c90b930471108b4c226ccad573ab1af9194d7d93e3b569fd3aee52b7712a404'],
+            '4282b80ca87b32e380badff1cdfe08a3cd89e324508d3f87987064dc4a10da1f' => ['bf8839ae4b9fefa5b357b1a7ac7b6713f4ea397bbb161f02f1169021fe2ed0dc', '2c90b930471108b4c226ccad573ab1af9194d7d93e3b569fd3aee52b7712a404'],
+        ],
     ];
 
     private PDO    $db;

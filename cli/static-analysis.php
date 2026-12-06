@@ -308,7 +308,9 @@ $architectureBudgets = [
     // +2 lines, +1 coupling (ShippingService) R19 low: the carrier field starts with the carrier the customer chose.
     // +16 lines R20: a withdrawn line shipped in part (1 of 3) has its own state and text.
     // +2 lines R65 (review round 25, M2): a shipment change MySQL picked as a deadlock victim runs again (Db::retryDeadlocks()).
-    /* R66: withdrawal refund to an IBAN */ /* R71 (review round 30, medium 3): a statement IBAN not confirmed yet shows masked and marked (+5) */ /* R73 (R71 #18): a settled withdrawal and its return's state (+4) */ 'src/Entrypoints/Admin/Shipments.php' => ['lines' => 330, 'functions' => 11, 'max_function_lines' => 107, 'coupling' => 15],
+    /* R66: withdrawal refund to an IBAN */ /* R71 (review round 30, medium 3): a statement IBAN not confirmed yet shows masked and marked (+5) */ /* R73 (R71 #18): a settled withdrawal and its return's state (+4) */ /* R76 (review round 34): a refused parcel's "came back" (RefusedParcel.php, +2, +1 in the page function) */ 'src/Entrypoints/Admin/Shipments.php' => ['lines' => 332, 'functions' => 11, 'max_function_lines' => 108, 'coupling' => 15],
+    // R76 (review round 34, medium 2): "refused parcel came back" on a refused parcel opens the return of exactly its units.
+    'src/Entrypoints/Admin/RefusedParcel.php' => ['lines' => 40, 'functions' => 2, 'max_function_lines' => 13, 'coupling' => 6],
     // R11 H9: carrier label per parcel (create, COD amount from the order, carriers whose API is not connected) and the
     // cash on delivery of every parcel, shown also when no carrier API is connected.
     // +14 lines, +1 function R15: only the carrier the customer chose is offered (adminOrderLabelCarriers).
