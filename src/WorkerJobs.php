@@ -229,6 +229,9 @@ final class WorkerJobs
         if ($claim === null) throw new RuntimeException("Digital fulfilment of order #{$orderId} is already in progress");
         try {
             $logged = self::fulfilDigitalOrder($orderId, $claim);
+        } catch (MailRateLimited $e) {
+            MailService::deferRateLimited($payload, $e->result, 'digital_fulfill');
+            return;
         } catch (MailDeliveryFailed $e) {
             // R73: the links it revoked are granted anew by the requeued job (DigitalDelivery::DELIVERY_RETRY_REASONS).
             if (self::requeueMailAfterError('digital_fulfill', $payload, $job)) return;
@@ -283,7 +286,11 @@ final class WorkerJobs
         ], $orderId, [], self::orderMailProvider($order, $fellBack));
         $ids = array_column($links, 'id');
         if (($result['status'] ?? '') !== 'sent') {
-            DigitalDelivery::revokeIssued($ids, 'delivery_email_failed');
+            // R76 (review round 34, low 14): links in a mail the server may have delivered stay valid (the retry's grant()
+            // replaces them, or they are the customer's if the mail is not sent again).
+            if (empty($result['unconfirmed'])) DigitalDelivery::revokeIssued($ids, 'delivery_email_failed');
+            // R76 (review round 34, medium 6): rate-limited, the job waits for the window (was: a failed try each time).
+            if (($result['status'] ?? '') === 'rate_limited') throw new MailRateLimited($result);
             throw new MailDeliveryFailed('Digital delivery email failed: ' . ($result['error'] ?? 'unknown error'));
         }
         if ($fellBack) {
@@ -304,6 +311,9 @@ final class WorkerJobs
         if ($orderId <= 0) return;
         try {
             MerchantNotifier::send($orderId, (string)($payload['event'] ?? 'paid'));
+        } catch (MailRateLimited $e) {
+            // R76 (review round 34, medium 6): waits for the window (was: a failed try each time, the job died).
+            MailService::deferRateLimited($payload, $e->result, 'merchant_notify');
         } catch (MailDeliveryFailed $e) {
             // R73: the recipients already told are not mailed again (MerchantNotifier::claim()).
             if (self::requeueMailAfterError('merchant_notify', $payload, $job)) return;

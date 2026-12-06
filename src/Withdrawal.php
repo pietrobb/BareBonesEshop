@@ -449,7 +449,8 @@ class Withdrawal {
         $sent = false;
         try {
             $result = self::sendRefundAccountMail($order, (string)$rma['rma_number'], $token, (string)($rma['refund_iban'] ?? ''));
-            $sent = in_array(MailService::shownStatus($result), ['sent', 'logged'], true);
+            // R76 (review round 34, low 14): a mail the server may have delivered keeps its link (was: put back, the copy dead).
+            $sent = in_array(MailService::shownStatus($result), ['sent', 'logged'], true) || !empty($result['unconfirmed']);
             return MailService::shownStatus($result);
         } finally {
             if (!$sent) ManualRefundPayout::restoreIbanToken($rmaId, $token, $previous);
@@ -479,7 +480,7 @@ class Withdrawal {
         try {
             $iban = (string)($statement['refund_iban'] ?? '');
             $result = self::sendRefundAccountMail($order, '', $token, BankTransferInstructions::validIban($iban) ? $iban : '');
-            $sent = in_array(MailService::shownStatus($result), ['sent', 'logged'], true);
+            $sent = in_array(MailService::shownStatus($result), ['sent', 'logged'], true) || !empty($result['unconfirmed']);
             return MailService::shownStatus($result);
         } finally {
             if (!$sent) ManualRefundPayout::restoreIbanToken($statementId, $token, $previous, 'withdrawal_requests');

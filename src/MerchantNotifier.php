@@ -68,6 +68,7 @@ class MerchantNotifier {
                         'total' => I18n::price((int)$item['total'], $order['currency'] ?? null),
                     ], $items),
                 ], $orderId);
+                if (($result['status'] ?? '') === 'rate_limited') throw new MailRateLimited($result);
                 if (($result['status'] ?? '') !== 'sent') {
                     throw new MailDeliveryFailed((string)($result['error'] ?? 'Mail send failed'));
                 }
@@ -76,6 +77,8 @@ class MerchantNotifier {
                 $sent++;
             } catch (Throwable $e) {
                 self::finish($orderId, $event, $recipient, 'failed', $e->getMessage());
+                // R76 (review round 34, medium 6): rate-limited, the job waits for the window (WorkerJobs::handleMerchantNotify()).
+                if ($e instanceof MailRateLimited) throw new MailRateLimited($e->result, "Merchant notification rate limited for {$recipient}", $e);
                 // R73: a refused mail is queued again (WorkerJobs::handleMerchantNotify()); any other error fails as before.
                 $class = $e instanceof MailDeliveryFailed ? MailDeliveryFailed::class : RuntimeException::class;
                 throw new $class("Merchant notification failed for {$recipient}", 0, $e);
