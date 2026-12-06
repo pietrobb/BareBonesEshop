@@ -3103,7 +3103,10 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.order.payout_set_iban' => 'IBAN megadása',
     'admin.order.msg.payout_iban_saved' => 'A visszatérítés IBAN-ja elmentve.',
     'admin.order.payout_resend_link' => 'IBAN-link újraküldése',
+    'admin.order.payout_erased_no_link' => 'Ügyfél törölve (GDPR): IBAN-link nem megy e-mailben — adja meg az IBAN-t, amelyet az ügyfél más módon közöl.',
     'admin.order.msg.payout_link_sent' => 'Új linket küldtünk a vásárlónak az IBAN megadásához.',
     'admin.order.msg.payout_link_refused' => 'A link nem lett elküldve (az IBAN már meg van erősítve, vagy a visszaküldés nem ehhez a rendeléshez tartozik).',
+    'admin.order.msg.payout_link_queued' => 'Az új IBAN-linket most nem sikerült elküldeni; sorba került, és kimegy, amint a levelezőszerver vagy szolgáltató működik. Az ügyfél jelenlegi linkje továbbra is érvényes.',
+    'admin.order.msg.payout_link_erased' => 'Ennek a visszaküldésnek az ügyféladatai törölve lettek (GDPR), ezért nem küldünk linket. Adja meg az IBAN-t, amelyet az ügyfél más módon közöl.',
     'admin.audit.entity.rma_refund_iban' => 'Visszaküldés visszatérítési IBAN',
 ]);

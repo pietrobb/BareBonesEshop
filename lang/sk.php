@@ -3133,7 +3133,10 @@ return [
     'admin.order.payout_set_iban' => 'Zadať IBAN',
     'admin.order.msg.payout_iban_saved' => 'IBAN na vrátenie peňazí bol uložený.',
     'admin.order.payout_resend_link' => 'Poslať odkaz na IBAN znova',
+    'admin.order.payout_erased_no_link' => 'Zákazník vymazaný (GDPR): odkaz na IBAN sa neposiela — zadajte IBAN, ktorý vám zákazník oznámi iným spôsobom.',
     'admin.order.msg.payout_link_sent' => 'Zákazníkovi sme poslali nový odkaz na zadanie IBAN.',
     'admin.order.msg.payout_link_refused' => 'Odkaz sa nedal poslať (IBAN je už potvrdený alebo vrátenie nepatrí k objednávke).',
+    'admin.order.msg.payout_link_queued' => 'Nový odkaz na IBAN sa teraz nepodarilo poslať; je zaradený a odíde, keď poštový server alebo poskytovateľ začne fungovať. Doterajší odkaz zákazníka naďalej platí.',
+    'admin.order.msg.payout_link_erased' => 'Údaje zákazníka tohto vrátenia boli vymazané (GDPR), preto mu odkaz neposielame. Zadajte IBAN, ktorý vám zákazník oznámi iným spôsobom.',
     'admin.audit.entity.rma_refund_iban' => 'IBAN na vrátenie peňazí',
 ];

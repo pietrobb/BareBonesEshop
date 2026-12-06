@@ -3103,7 +3103,10 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.order.payout_set_iban' => 'IBAN eingeben',
     'admin.order.msg.payout_iban_saved' => 'Die IBAN der Erstattung wurde gespeichert.',
     'admin.order.payout_resend_link' => 'IBAN-Link erneut senden',
+    'admin.order.payout_erased_no_link' => 'Kunde gelöscht (DSGVO): kein IBAN-Link per E-Mail — geben Sie die IBAN ein, die der Kunde Ihnen auf anderem Weg mitteilt.',
     'admin.order.msg.payout_link_sent' => 'Dem Kunden wurde ein neuer Link zur Eingabe der IBAN gesendet.',
     'admin.order.msg.payout_link_refused' => 'Der Link wurde nicht gesendet (die IBAN ist bereits bestätigt oder die Rücksendung gehört nicht zu dieser Bestellung).',
+    'admin.order.msg.payout_link_queued' => 'Der neue IBAN-Link konnte gerade nicht gesendet werden; er ist eingereiht und geht raus, sobald Mailserver bzw. Anbieter funktionieren. Der bisherige Link des Kunden bleibt gültig.',
+    'admin.order.msg.payout_link_erased' => 'Die Daten des Kunden dieser Rücksendung wurden gelöscht (DSGVO), daher wird kein Link gesendet. Geben Sie die IBAN ein, die der Kunde Ihnen auf anderem Weg mitteilt.',
     'admin.audit.entity.rma_refund_iban' => 'Erstattungs-IBAN der Rücksendung',
 ]);

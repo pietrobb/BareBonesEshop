@@ -3124,7 +3124,10 @@ return [
     'admin.order.payout_set_iban' => 'Set IBAN',
     'admin.order.msg.payout_iban_saved' => 'The IBAN of the refund was saved.',
     'admin.order.payout_resend_link' => 'Send the IBAN link again',
+    'admin.order.payout_erased_no_link' => 'Customer erased (GDPR): no IBAN link is e-mailed — enter the IBAN the customer gives you another way.',
     'admin.order.msg.payout_link_sent' => 'A new link to give the IBAN was sent to the customer.',
     'admin.order.msg.payout_link_refused' => 'The link was not sent (the IBAN is confirmed already or the return is not this order\'s).',
+    'admin.order.msg.payout_link_queued' => 'The new IBAN link could not be e-mailed now; it is queued and goes out once the mail server or provider works. The customer\'s current link keeps working.',
+    'admin.order.msg.payout_link_erased' => 'The customer of this return was erased (GDPR), so no link is e-mailed. Enter the IBAN the customer gives you another way.',
     'admin.audit.entity.rma_refund_iban' => 'Return refund IBAN',
 ];

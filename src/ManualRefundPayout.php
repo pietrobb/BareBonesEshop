@@ -350,20 +350,22 @@ final class ManualRefundPayout {
     /**
      * The order's item refunds awaiting their payout, oldest first.
      * R68 (review round 27, low L6): with where its IBAN came from and whether it may be paid to (ibanUsable()).
-     * @return list<array{refund_id:int, amount:int, credit_note_id:int, rma_id:int, rma_number:string, iban:string, iban_source:string, iban_usable:bool, created_at:string}>
+     * R76 (review round 34, low 13): 'erased' — the return's customer was erased (GDPR), so no IBAN link is e-mailed.
+     * @return list<array{refund_id:int, amount:int, credit_note_id:int, rma_id:int, rma_number:string, iban:string, iban_source:string, iban_usable:bool, erased:bool, created_at:string}>
      */
     public static function awaiting(array $order): array {
         if (!self::paidBackByHand($order)) return [];
         $sourced = Db::hasColumn('rma_requests', 'iban_source');
+        $erasable = Db::hasColumn('rma_requests', 'erased_at');
         $stmt = Db::get()->prepare("SELECT r.id, r.amount, r.credit_note_id, r.created_at, r.rma_id, q.rma_number, q.refund_iban"
-            . ($sourced ? ', q.iban_source, q.iban_confirmed_at' : '') . "
+            . ($sourced ? ', q.iban_source, q.iban_confirmed_at' : '') . ($erasable ? ', q.erased_at' : '') . "
             FROM order_refunds r LEFT JOIN rma_requests q ON q.id = r.rma_id AND q.store_id = r.store_id
             WHERE r.order_id = :order AND r.store_id = :store AND r.status = 'pending' ORDER BY r.id");
         $stmt->execute([':order' => (int)$order['id'], ':store' => StoreContext::current()->id()]);
         return array_map(static fn(array $row): array => ['refund_id' => (int)$row['id'], 'amount' => (int)$row['amount'],
             'credit_note_id' => (int)$row['credit_note_id'], 'rma_id' => (int)($row['rma_id'] ?? 0), 'rma_number' => (string)($row['rma_number'] ?? ''),
             'iban' => (string)($row['refund_iban'] ?? ''), 'iban_source' => (string)($row['iban_source'] ?? ''), 'iban_usable' => self::ibanUsable($row),
-            'created_at' => (string)($row['created_at'] ?? '')], $stmt->fetchAll(PDO::FETCH_ASSOC));
+            'erased' => trim((string)($row['erased_at'] ?? '')) !== '', 'created_at' => (string)($row['created_at'] ?? '')], $stmt->fetchAll(PDO::FETCH_ASSOC));
     }
 
     /**
@@ -467,13 +469,23 @@ final class ManualRefundPayout {
 
     /**
      * R69 (review round 28, low): the admin e-mails the customer a new link to give or confirm the IBAN of this order's
-     * return (the old link stops working). False when the return is not this order's, or its IBAN may be paid to already.
+     * return (the old link stops working). 'refused' when the return is not this order's, or its IBAN may be paid to already.
+     * R76 (review round 34, low 12 and 13): 'queued' when the mail did not go out (refused, rate-limited, or only written to
+     * the log for a misconfigured provider) — the customer's old link keeps working and job rma_account_mail sends the new
+     * one (was: told sent, the working link replaced, nothing queued); 'erased' for a return whose customer was erased
+     * (GDPR): nothing is mailed, the admin enters the IBAN the customer gives another way (was: told the IBAN was confirmed).
+     * @return 'sent'|'queued'|'erased'|'refused'
      */
-    public static function resendIbanLink(int $orderId, int $rmaId): bool {
+    public static function resendIbanLink(int $orderId, int $rmaId): string {
         $order = Orders::byId($orderId);
         $rma = Rma::byId($rmaId);
-        if (!$order || !self::paidBackByHand($order) || !$rma || (int)$rma['order_id'] !== $orderId || self::ibanUsable($rma)) return false;
-        return in_array(Withdrawal::refundAccountMail($order, $rmaId), ['sent', 'logged', 'queued'], true);
+        if (!$order || !self::paidBackByHand($order) || !$rma || (int)$rma['order_id'] !== $orderId || self::ibanUsable($rma)) return 'refused';
+        if (trim((string)($rma['erased_at'] ?? '')) !== '') return 'erased';
+        $status = Withdrawal::refundAccountMail($order, $rmaId, $result);
+        if ($status === 'skipped') return 'refused';
+        if (Withdrawal::ibanLinkMailed($result)) return 'sent';
+        WorkerJobs::retryCustomerMail('rma_account_mail', ['order_id' => $orderId, 'rma_id' => $rmaId], $result);
+        return 'queued';
     }
 
     /**

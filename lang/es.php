@@ -3077,7 +3077,10 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.order.payout_set_iban' => 'Introducir IBAN',
     'admin.order.msg.payout_iban_saved' => 'Se ha guardado el IBAN del reembolso.',
     'admin.order.payout_resend_link' => 'Enviar de nuevo el enlace del IBAN',
+    'admin.order.payout_erased_no_link' => 'Cliente borrado (RGPD): no se envía enlace del IBAN — introduzca el IBAN que el cliente le comunique por otra vía.',
     'admin.order.msg.payout_link_sent' => 'Se ha enviado al cliente un nuevo enlace para indicar el IBAN.',
     'admin.order.msg.payout_link_refused' => 'No se ha enviado el enlace (el IBAN ya está confirmado o la devolución no es de este pedido).',
+    'admin.order.msg.payout_link_queued' => 'El nuevo enlace del IBAN no se pudo enviar ahora; está en cola y saldrá cuando el servidor o proveedor de correo funcione. El enlace actual del cliente sigue siendo válido.',
+    'admin.order.msg.payout_link_erased' => 'Los datos del cliente de esta devolución se borraron (RGPD), así que no se envía ningún enlace. Introduzca el IBAN que el cliente le comunique por otra vía.',
     'admin.audit.entity.rma_refund_iban' => 'IBAN del reembolso de la devolución',
 ]);

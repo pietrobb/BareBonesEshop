@@ -3103,7 +3103,10 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.order.payout_set_iban' => 'Wpisz IBAN',
     'admin.order.msg.payout_iban_saved' => 'IBAN do zwrotu został zapisany.',
     'admin.order.payout_resend_link' => 'Wyślij link do IBAN ponownie',
+    'admin.order.payout_erased_no_link' => 'Klient usunięty (RODO): link do IBAN nie jest wysyłany — wpisz IBAN, który klient poda w inny sposób.',
     'admin.order.msg.payout_link_sent' => 'Klient otrzymał nowy link do podania IBAN.',
     'admin.order.msg.payout_link_refused' => 'Nie wysłano linku (IBAN jest już potwierdzony lub zwrot nie należy do tego zamówienia).',
+    'admin.order.msg.payout_link_queued' => 'Nowego linku do IBAN nie udało się teraz wysłać; jest w kolejce i wyjdzie, gdy serwer lub dostawca poczty zacznie działać. Dotychczasowy link klienta nadal działa.',
+    'admin.order.msg.payout_link_erased' => 'Dane klienta tego zwrotu zostały usunięte (RODO), więc link nie jest wysyłany. Wpisz IBAN, który klient poda w inny sposób.',
     'admin.audit.entity.rma_refund_iban' => 'IBAN zwrotu',
 ]);
