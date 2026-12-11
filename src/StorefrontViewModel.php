@@ -118,6 +118,13 @@ final class StorefrontViewModel
         $gtin = (string)($source['gtin'] ?? '');
         if (preg_match('/^(\d{8}|\d{12,14})$/', $gtin)) $jsonLd['gtin' . strlen($gtin)] = $gtin;
         if (trim((string)($source['mpn'] ?? '')) !== '') $jsonLd['mpn'] = trim((string)$source['mpn']);
+        // Merchant listings (shipping, returns, brand/GTIN fallbacks) from the store's seo.product; the offer is digital
+        // when the product is, or when its offered variant is a download (an e-book of a printed book).
+        $store = StoreContext::current();
+        $seo = $store->config()['seo'] ?? null;
+        $jsonLd = MerchantListingJsonLd::apply($jsonLd, $product, is_array($seo) ? ($seo['product'] ?? null) : null,
+            VariantAvailability::isDigitalType($product['type']) || ($chosen !== null && !empty($variants[$chosen]['digital'])),
+            $store->currency(), (string)($store->legal()['country'] ?? ''));
 
         $model = [
             'page' => [
