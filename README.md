@@ -477,6 +477,40 @@ The **Content & Marketing** admin page publishes menus, banners, landing pages, 
 301/302/307/308 redirects with CSRF, store permissions, validation, sanitization,
 and audit records. `/feeds/google.xml` and `/feeds/meta.csv` export the active store
 catalog from integer-cent prices; set an absolute `app_url` before enabling them.
+
+### Product structured data for merchant listings
+
+Every product page carries a schema.org `Product` JSON-LD (name, SKU, offer price and availability, images,
+brand, GTIN, MPN). Google Search Console reports the fields its *Merchant listings* also want, such as
+`Missing field "shippingDetails" (in "offers")`. A store adds them with `seo.product` in its block of
+`stores.json`; a store without it renders exactly the JSON-LD it did before:
+
+```json
+"seo": {
+    "product": {
+        "brand": "AEON",
+        "gtin_attribute": "isbn",
+        "item_condition": "NewCondition",
+        "shipping": {"country": "SK", "rate_minor": 350, "handling_days": [0, 1], "transit_days": [1, 2]},
+        "return_policy": {"days": 14, "method": "ReturnByMail", "fees": "ReturnFeesCustomerResponsibility"}
+    }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `brand` | Brand of the products without one of their own (1–150 characters). |
+| `gtin_attribute` | Product attribute holding the GTIN of the products without one, e.g. `isbn`. Spaces and hyphens are dropped (`978-80-89285-15-0`); only an 8/12/13/14-digit GTIN with a valid GS1 check digit is published. |
+| `item_condition` | `offers.itemCondition`: `NewCondition` (default), `UsedCondition`, `RefurbishedCondition` or `DamagedCondition`. |
+| `shipping` | `offers.shippingDetails`. `country` (ISO 3166-1 alpha-2) and `rate_minor` (delivery of one item, minor units of the store's currency, `0` = free) are required; `handling_days` and `transit_days` are optional `[min, max]` whole days. |
+| `return_policy` | `offers.hasMerchantReturnPolicy` with a finite return window: `days` (1–365) is required; `method` `ReturnByMail` (default), `ReturnInStore` or `ReturnAtKiosk`; `fees` `ReturnFeesCustomerResponsibility` (default), `FreeReturn` or `OriginalShippingFees`; `country` defaults to `shipping.country`, then the seller's country. |
+
+Digital products (and a download variant offered on the page) ship at 0 with no transit time and carry no return
+policy. The shipping rate is not derived from the shipping methods: their prices depend on the order's weight,
+total (free shipping thresholds), cash on delivery and pick-up point, while the JSON-LD states one price per
+product. Set `rate_minor` to what one item costs with your usual method, and change it together with that price.
+`php cli/setup.php doctor` names any part of `seo.product` that is not valid; such a part is left out of the
+product pages, never guessed.
 Analytics integrations subscribe to the first-party `barebones:consent-ready` event,
 which is not emitted until analytics or marketing opt-in exists.
 

@@ -337,6 +337,7 @@ class Setup
         }
         foreach (is_array($stores) ? (array)($stores['stores'] ?? []) : [] as $storeId => $store) {
             if (is_array($store) && ($check = self::ipCountryHeaderCheck($config, (string)$storeId, $store)) !== null) $add(...array_values($check));
+            if (is_array($store) && ($check = self::seoProductCheck((string)$storeId, $store)) !== null) $add(...array_values($check));
         }
         try {
             $probe = $db ?? Db::get();
@@ -418,6 +419,24 @@ class Setup
                 'action' => 'Correct them in trusted_proxies of config.php (e.g. 173.245.48.0/20).'];
         }
         return ['status' => 'pass', 'name' => $name, 'message' => "Store {$storeId} reads the buyer's IP country from {$header} of its trusted proxies.", 'action' => ''];
+    }
+
+    /**
+     * The store's seo.product (merchant-listing fields of the Product JSON-LD, MerchantListingJsonLd): a part that is not
+     * valid is left out of every product page, so it is named here. Null when the store sets none.
+     * @return ?array{status: string, name: string, message: string, action: string}
+     */
+    public static function seoProductCheck(string $storeId, array $store): ?array {
+        if (!array_key_exists('seo', $store)) return null;
+        $seo = $store['seo'];
+        $problems = is_array($seo) && ($seo === [] || !array_is_list($seo)) ? MerchantListingJsonLd::problems($seo['product'] ?? null) : ['seo must be an object'];
+        if (is_array($seo) && !isset($seo['product']) && $problems === []) return null;
+        $name = 'stores.seo_product.' . $storeId;
+        if ($problems !== []) {
+            return ['status' => 'warn', 'name' => $name, 'message' => "Store {$storeId}: " . implode('; ', $problems) . '. Product pages describe the rest only.',
+                'action' => 'Correct seo.product of the store in stores.json (README: Product structured data for merchant listings).'];
+        }
+        return ['status' => 'pass', 'name' => $name, 'message' => "Store {$storeId} describes its products for merchant listings (seo.product).", 'action' => ''];
     }
 
     public static function legalIdentityProblems(array $legal): array
