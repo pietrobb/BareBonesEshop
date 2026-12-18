@@ -653,6 +653,11 @@ final class WorkerJobs
     public static function handleInvoiceIssue(array $payload, array $job): void {
         $orderId = (int)($payload['order_id'] ?? 0);
         if (!$orderId) return;
+        // The store invoices in its own accounting system: the admin uploads and mails that invoice (UploadedInvoices).
+        if (UploadedInvoices::external()) {
+            Logger::info('invoice.issue_external', ['order_id' => $orderId]);
+            return;
+        }
 
         // Paid, then cancelled (or the payment failed) before the worker ran: nothing to invoice any more. Retrying would
         // only raise the same "not paid" incident until the job is dead; an invoice that already exists is still mailed.

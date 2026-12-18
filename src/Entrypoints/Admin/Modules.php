@@ -18,11 +18,12 @@ return [
     'products'   => $catalog,
     'product'    => $catalog,
     'orders'     => array_merge($orders, ['OrderOperations']),
-    'order'      => array_merge($orders, ['OrderOperations', 'ManualOrders', 'PacketaAdmin']), // + payment link (R10 UX3), line edit (UX7), Packeta validate
+    'order'      => array_merge($orders, ['OrderOperations', 'ManualOrders', 'PacketaAdmin', 'UploadedInvoices']), // + payment link (R10 UX3), line edit (UX7), Packeta validate, uploaded invoices
     'order_new'  => ['ManualOrders'],
     'awaiting_payment' => ['Recovery'],
     'abandoned_carts' => ['Recovery'],
     'invoice_pdf' => $orders,
+    'invoice_upload_pdf' => ['UploadedInvoices'],
     'delivery_note' => ['OrderOperations'],
     'shipping_label' => ['ShipmentLabels'], // a carrier label's PDF (Packeta) or mock text
     'import'     => $operations,
@@ -60,5 +61,5 @@ return [
     'mail'       => ['MailDelivery'],
     'integrations' => ['Integrations'],
     'backups'    => ['Integrations', 'Backups'],
-    'stores'     => ['StoreSettings', 'StoreManagement'],
+    'stores'     => ['StoreSettings', 'StoreManagement', 'UploadedInvoices'], // + the store's invoicing choice
 ];

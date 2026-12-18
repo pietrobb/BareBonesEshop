@@ -78,8 +78,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 // Downloads (PDF, CSV import template) leave before the HTML layout starts, otherwise they are wrapped in admin markup.
-if (in_array($page, ['invoice_pdf', 'delivery_note', 'shipping_label'], true) || ($page === 'import' && $action === 'template')) {
-    match ($page) { 'invoice_pdf' => pageInvoicePdf(), 'delivery_note' => pageDeliveryNotes(), 'shipping_label' => pageShippingLabel(), default => handleImportTemplate() };
+if (in_array($page, ['invoice_pdf', 'invoice_upload_pdf', 'delivery_note', 'shipping_label'], true) || ($page === 'import' && $action === 'template')) {
+    match ($page) { 'invoice_pdf' => pageInvoicePdf(), 'invoice_upload_pdf' => pageUploadedInvoicePdf(), 'delivery_note' => pageDeliveryNotes(), 'shipping_label' => pageShippingLabel(), default => handleImportTemplate() };
     exit;
 }
 
@@ -175,10 +175,10 @@ tr:hover{background:#fafbfc}td a:not(.btn){color:var(--accent-d);font-weight:500
 .badge-cancelled,.badge-failed{background:#fee2e2;color:#991b1b}.badge-returned{background:#fce7f3;color:#9d174d}.badge-refunded{background:#e2e8f0;color:#475569}.badge-processing{background:#e0e7ff;color:#3730a3}
 .badge-refund_pending{background:#fef3c7;color:#92400e}.badge-authorized{background:#dbeafe;color:#1e40af}
 .badge-active{background:#d1fae5;color:#065f46}.badge-draft{background:#e2e8f0;color:#475569}
-.btn{display:inline-block;padding:.42rem .85rem;border-radius:6px;font:inherit;font-size:.85rem;cursor:pointer;border:1px solid #d6dae0;background:#fff;color:var(--text);white-space:nowrap}
-.btn:hover{border-color:#b8bec8;background:#f9fafb;text-decoration:none}.btn-primary,.bbf-submit{background:var(--accent-d);color:#fff;border-color:var(--accent-d);font-weight:600}
-.btn-primary:hover,.bbf-submit:hover{background:var(--accent-dd);border-color:var(--accent-dd)}.btn-danger{background:#dc2626;color:#fff;border-color:#dc2626}.btn-danger:hover{background:#b91c1c}
-.btn-sm{padding:.18rem .55rem;font-size:.75rem}
+.btn{display:inline-block;padding:.45rem .95rem;border-radius:8px;font:inherit;font-size:.85rem;font-weight:500;cursor:pointer;border:1px solid #d6dae0;background:#fff;color:var(--text);white-space:nowrap;box-shadow:0 1px 2px rgba(16,24,40,.06);transition:background-color .15s,border-color .15s,color .15s,box-shadow .15s,transform .08s}.btn:hover{border-color:#f3b38a;background:var(--accent-bg);color:var(--accent-dd);text-decoration:none;box-shadow:0 3px 8px rgba(194,65,12,.12)}.btn:active{transform:translateY(1px);box-shadow:none}
+.btn-primary,.bbf-submit{background:linear-gradient(180deg,var(--accent-d),var(--accent-dd));color:#fff;border-color:var(--accent-dd);font-weight:600;box-shadow:0 2px 6px rgba(194,65,12,.28)}.btn-primary:hover,.bbf-submit:hover{background:var(--accent-dd);border-color:var(--accent-dd);color:#fff;box-shadow:0 4px 12px rgba(154,52,18,.32)}.btn-danger{background:#dc2626;color:#fff;border-color:#dc2626}.btn-danger:hover{background:#b91c1c;border-color:#b91c1c;color:#fff;box-shadow:0 3px 8px rgba(185,28,28,.25)}
+.btn-ghost-danger{color:#b91c1c}.btn-ghost-danger:hover{background:#fef2f2;border-color:#fca5a5;color:#991b1b;box-shadow:0 3px 8px rgba(185,28,28,.12)}.btn-sm{padding:.22rem .6rem;font-size:.75rem;border-radius:6px}.btn-group form,.btn-group>.btn{margin:.12rem .3rem .12rem 0;vertical-align:middle}.upload-box{margin-top:.9rem;padding:1rem 1.1rem;border:1.5px dashed #f3b38a;border-radius:var(--radius);background:linear-gradient(180deg,#fffaf5,#fff)}.upload-box .form-row input:not([type=checkbox]){width:min(100%,26rem)}label.check{display:flex;align-items:center;gap:.2rem;margin:.1rem 0 .8rem;font-size:.85rem}
+.card>h3{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}.card>h3::before{content:"";flex:none;width:4px;height:1.05em;border-radius:2px;background:var(--accent)}
 .flash{padding:.75rem 1rem;border-radius:8px;margin-bottom:1rem;overflow-wrap:anywhere;border:1px solid transparent}code{overflow-wrap:anywhere;font-family:var(--mono);font-size:.85em}
 .flash-ok{background:#ecfdf3;color:#065f46;border-color:#a7f3d0}.flash-err{background:#fef2f2;color:#991b1b;border-color:#fecaca}.flash-warn{background:#fffbeb;color:#92400e;border-color:#fde68a}.flash-info{background:#eff6ff;color:#1e40af;border-color:#bfdbfe}
 input,select,textarea{padding:.45rem .65rem;border:1px solid #d6dae0;border-radius:6px;font:inherit;font-size:.9rem;max-width:100%;background:#fff;color:var(--text)}

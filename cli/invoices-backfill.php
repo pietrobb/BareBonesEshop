@@ -54,6 +54,11 @@ foreach ($candidates as $row) {
     $oid = (int)$row['id'];
     $num = $row['order_number'];
     $st  = $row['status'];
+    // A store that invoices in its own accounting system gets no shop invoice (UploadedInvoices).
+    if (UploadedInvoices::external((array)(Bootstrap::stores()['stores'][(string)$row['store_id']] ?? []))) {
+        echo "  [SKIP] order #{$oid} ({$num}): the store invoices in its own accounting system\n";
+        continue;
+    }
 
     if ($dryRun) {
         echo "  [DRY] order #{$oid} ({$num}, status={$st})\n";

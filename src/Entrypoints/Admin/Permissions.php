@@ -11,7 +11,7 @@ return [
     'order_new'  => 'orders.edit',
     'awaiting_payment' => 'orders.view',
     'abandoned_carts' => 'orders.view',
-    'invoice_pdf' => 'orders.view',
+    'invoice_pdf' => 'orders.view', 'invoice_upload_pdf' => 'orders.view',
     'delivery_note' => 'orders.print', 'shipping_label' => 'orders.print',
     'import'     => 'import',
     'cache'      => 'cache',

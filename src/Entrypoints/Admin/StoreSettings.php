@@ -90,7 +90,7 @@ function pageStoreSettings(): void {
                 <select id="store-<?= esc($storeId) ?>-cross_border_pricing" name="cross_border_pricing" data-store-cross-border-pricing aria-describedby="store-<?= esc($storeId) ?>-cross_border_pricing-hint">
                     <?php foreach (['net', 'gross'] as $option): ?><option value="<?= $option ?>"<?= $option === $pricing ? ' selected' : '' ?>><?= esc(I18n::t('admin.stores.cross_border_pricing.' . $option)) ?></option><?php endforeach; ?>
                 </select>
-                <small class="muted" id="store-<?= esc($storeId) ?>-cross_border_pricing-hint"><?= esc(I18n::t('admin.stores.cross_border_pricing_hint')) ?></small></div>
+                <small class="muted" id="store-<?= esc($storeId) ?>-cross_border_pricing-hint"><?= esc(I18n::t('admin.stores.cross_border_pricing_hint')) ?></small></div><?php if (function_exists('adminStoreInvoicingField')) adminStoreInvoicingField($store, $storeId, $draft); ?>
             <?php if ($storeId !== $defaultId): ?>
             <input type="hidden" name="public" value="0"><label style="display:block"><input type="checkbox" name="public" value="1" data-store-public<?= ($draft !== null ? ($draft['public'] ?? '') === '1' : StoreContext::isPublicConfig($store)) ? ' checked' : '' ?>> <?= esc(I18n::t('admin.stores.field.public')) ?></label>
             <?php endif; ?>

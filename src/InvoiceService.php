@@ -2659,6 +2659,12 @@ final class InvoiceService
         return self::resolvePdfPath((string)($invoice['pdf_path'] ?? ''));
     }
 
+    /** Absolute path of a PDF kept in invoice_storage_dir under $relativePath (validated as the invoices' own paths): UploadedInvoices. */
+    public static function storagePath(string $relativePath): string
+    {
+        return self::resolvePdfPath($relativePath);
+    }
+
     /**
      * The invoice's PDF file, or null. A lost file (e.g. a database restored without the invoice storage) is
      * re-rendered from the snapshots stored at issue time, so the document reads as it was issued.

@@ -257,7 +257,7 @@ $architectureBudgets = [
     // +2 lines R61: "Refunded in full" names the amount it pays, and a return refunded by hand closes the payment.
     // +3 lines R62: no refund button before the invoice is issued, the refund by hand names its amount and admin.
     /* R49: a received return names the money refunded outside it and what "Refunded" still pays after counting it;
-       +1 line, +1 coupling (Withdrawal) R70 (review round 29, medium 6/7): the list marks a business purchase and a parcel gone wrong */ /* +1 coupling R72 (low 15): the issued invoice mail is queued after the order's e-mails */ /* +10 lines, +1 coupling 2026-12 operator request: "Payment received" for a transfer awaiting payment (OfflinePaymentQueue) */ 'src/Entrypoints/Admin/Orders.php' => ['lines' => 1048, 'functions' => 17, 'max_function_lines' => 332, 'coupling' => 29],
+       +1 line, +1 coupling (Withdrawal) R70 (review round 29, medium 6/7): the list marks a business purchase and a parcel gone wrong */ /* +1 coupling R72 (low 15): the issued invoice mail is queued after the order's e-mails */ /* +10 lines, +1 coupling 2026-12 operator request: "Payment received" for a transfer awaiting payment (OfflinePaymentQueue) */ /* +2 lines 2026-12-18 operator: a store invoicing in its own system shows the uploaded invoices, no "Issue invoice" (UploadedInvoices.php) */ 'src/Entrypoints/Admin/Orders.php' => ['lines' => 1050, 'functions' => 17, 'max_function_lines' => 332, 'coupling' => 29],
     // R10 UX7: manual order form and the pending order's line editor; pricing and stock rules live in ManualOrder.
     // +4 lines, +3 function lines R31: the manual order form has the billing address fields.
     // +23 lines, +1 function R38: fields that are not UTF-8 are refused with 400 naming the field (was HTTP 500).
@@ -310,6 +310,8 @@ $architectureBudgets = [
     // +2 lines R65 (review round 25, M2): a shipment change MySQL picked as a deadlock victim runs again (Db::retryDeadlocks()).
     /* R66: withdrawal refund to an IBAN */ /* R71 (review round 30, medium 3): a statement IBAN not confirmed yet shows masked and marked (+5) */ /* R73 (R71 #18): a settled withdrawal and its return's state (+4) */ /* R76 (review round 34): a refused parcel's "came back" (RefusedParcel.php, +2, +1 in the page function) */ /* 2026-12 operator request: "Create parcel and label" and "mark the transfer received first" (+12, +2 in the page function, +1 coupling OfflinePaymentQueue) */ /* 2026-12-18 operator: a parcel shipped without a label gets "Create label" (+1, +1 in the page function) */ 'src/Entrypoints/Admin/Shipments.php' => ['lines' => 345, 'functions' => 11, 'max_function_lines' => 111, 'coupling' => 16],
     // R76 (review round 34, medium 2): "refused parcel came back" on a refused parcel opens the return of exactly its units.
+    // 2026-12-18 operator: invoices of the merchant's own accounting system uploaded to the order as PDF and mailed (UploadedInvoices).
+    'src/Entrypoints/Admin/UploadedInvoices.php' => ['lines' => 173, 'functions' => 11, 'max_function_lines' => 52, 'coupling' => 7],
     'src/Entrypoints/Admin/RefusedParcel.php' => ['lines' => 40, 'functions' => 2, 'max_function_lines' => 13, 'coupling' => 6],
     // R11 H9: carrier label per parcel (create, COD amount from the order, carriers whose API is not connected) and the
     // cash on delivery of every parcel, shown also when no carrier API is connected.
