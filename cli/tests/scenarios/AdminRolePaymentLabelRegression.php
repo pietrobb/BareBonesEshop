@@ -173,7 +173,44 @@ try {
         $arpLabel('ARP label: one click plans the parcel and creates its Packeta label', $r));
     $page = $arpOrder();
     assert_true(str_contains($page, 'data-label-download'), 'ARP label: the label is offered for printing at the parcel');
+
+    // 4. Operator 2026-12-18: "Create and ship" clicked before any label; the shipped parcel still gets its Packeta label.
+    $arpOrder2 = $arpCheckout('arp-shipped@example.com');
+    $r = $arpRun('arp-majka', 'awaiting_payment', 'confirm', ['id' => (string)$arpOrder2, 'return' => 'order']);
+    $page = (string)$arpRun('arp-majka', 'order', '', ['__get' => ['id' => (string)$arpOrder2]])['out'];
+    preg_match('#<form[^>]*data-shipment-create>.*?</form>#s', $page, $arpForm);
+    preg_match_all('#<input type="hidden" name="(shipment_key|warehouse)" value="([^"]*)"#', $arpForm[0] ?? '', $arpHidden, PREG_SET_ORDER);
+    preg_match_all('#name="(qty\[[^"]+\])"[^>]*value="(\d+)"#', $arpForm[0] ?? '', $arpQty, PREG_SET_ORDER);
+    $arpPost = ['__get' => ['id' => (string)$arpOrder2], 'ship_now' => '1', 'carrier' => 'packeta', 'tracking_number' => '', 'tracking_url' => '', 'qty' => []];
+    foreach ($arpHidden as [, $arpField, $arpValue]) $arpPost[$arpField] = html_entity_decode($arpValue);
+    foreach ($arpQty as [, $arpField, $arpValue]) $arpPost['qty'][substr(html_entity_decode($arpField), 4, -1)] = $arpValue;
+    $r = $arpRun('arp-majka', 'order', 'shipment_create', $arpPost);
+    $arpShipped = (int)$arpRead("SELECT id FROM shipments WHERE order_id = ? AND status = 'shipped'", [$arpOrder2]);
+    $arpStock = (string)$arpRead('SELECT stock FROM products WHERE id = 97261');
+    assert_true($arpShipped > 0 && (int)$arpRead('SELECT COUNT(*) FROM shipping_labels WHERE order_id = ?', [$arpOrder2]) === 0,
+        $arpLabel('ARP shipped: fixture parcel shipped without a label', $r));
+    $page = (string)$arpRun('arp-majka', 'order', '', ['__get' => ['id' => (string)$arpOrder2]])['out'];
+    assert_true(str_contains($page, 'data-shipped-without-label') && str_contains($page, 'data-shipment-label-form'),
+        'ARP shipped: the shipped parcel without a label offers "Create label"');
+    $r = $arpRun('arp-editor', 'order', 'shipment_label', ['__get' => ['id' => (string)$arpOrder2], 'shipment_id' => (string)$arpShipped, 'label_carrier' => 'packeta']);
+    assert_true((int)$arpRead('SELECT COUNT(*) FROM shipping_labels WHERE order_id = ?', [$arpOrder2]) === 0, 'ARP shipped: a role without orders.ship cannot create the label');
+    $arpLabelPost = ['__get' => ['id' => (string)$arpOrder2], 'shipment_id' => (string)$arpShipped, 'label_carrier' => 'packeta'];
+    $r = $arpRun('arp-majka', 'order', 'shipment_label', $arpLabelPost);
+    assert_true(($r['flash']['type'] ?? '') === 'ok'
+        && (int)$arpRead("SELECT COUNT(*) FROM shipping_labels WHERE order_id = ? AND shipment_id = ? AND carrier = 'packeta' AND status != 'cancelled'", [$arpOrder2, $arpShipped]) === 1
+        && $arpRead('SELECT status FROM shipments WHERE id = ?', [$arpShipped]) === 'shipped'
+        && (string)$arpRead('SELECT tracking_number FROM shipments WHERE id = ?', [$arpShipped]) !== ''
+        && (string)$arpRead('SELECT stock FROM products WHERE id = 97261') === $arpStock,
+        $arpLabel('ARP shipped: the label is created, the parcel stays shipped with its tracking number, stock unchanged', $r));
+    $r = $arpRun('arp-majka', 'order', 'shipment_label', $arpLabelPost);
+    assert_true(($r['flash']['type'] ?? '') === 'err' && (int)$arpRead('SELECT COUNT(*) FROM shipping_labels WHERE order_id = ?', [$arpOrder2]) === 1,
+        $arpLabel('ARP shipped: a second request creates no second label', $r));
+    $page = (string)$arpRun('arp-majka', 'order', '', ['__get' => ['id' => (string)$arpOrder2]])['out'];
+    assert_true(str_contains($page, 'data-label-download') && !str_contains($page, 'data-shipped-without-label'),
+        'ARP shipped: the label is offered for printing and the form is gone');
 } finally {
+    // The suite shares one database: the fixture labels (one on a shipped parcel) must not be polled by later Packeta tracking scenarios.
+    $pdo->exec("UPDATE shipping_labels SET status = 'cancelled' WHERE order_id IN (" . (int)$arpOrderId . ', ' . (int)($arpOrder2 ?? 0) . ')');
     $arpTree = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($arpRoot, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
     foreach ($arpTree as $arpPath) $arpPath->isDir() ? rmdir($arpPath->getPathname()) : unlink($arpPath->getPathname());
     rmdir($arpRoot);

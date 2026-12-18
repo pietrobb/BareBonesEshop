@@ -92,6 +92,15 @@ function renderShipmentLabelForm(array $order, array $shipment, array $labels, a
     <?php endif;
 }
 
+/** "Create label" at a parcel marked shipped without a label, when the order's carrier has a connected label API. */
+function renderShippedLabelForm(array $order, array $shipment, string $action): void {
+    if ((string)$order['status'] === 'cancelled') return;
+    $ready = array_filter(adminOrderLabelCarriers($order, ShippingService::labelCarriers()), static fn(?string $reason): bool => $reason === null);
+    if (!$ready) return; ?>
+    <p class="form-error" style="margin-top:.25rem" data-shipped-without-label><?= esc(I18n::t('admin.shipment.shipped_without_label')) ?></p>
+    <?php renderShipmentLabelForm($order, $shipment, [], $ready, $action);
+}
+
 /** The PDF (or mock text) of one active carrier label of an order, as a download (admin.php?p=shipping_label&id=&label=). */
 function pageShippingLabel(): void {
     try {
@@ -110,19 +119,35 @@ function pageShippingLabel(): void {
     echo $document['body'];
 }
 
-/** Create the carrier label of a planned parcel (ShippingService::generateLabel; idempotent per parcel and carrier). */
+/**
+ * Create the carrier label of a planned parcel (ShippingService::generateLabel; idempotent per parcel and carrier).
+ * Operator 2026-12-18: also of a parcel already marked shipped without one ("Ship" clicked before the label), on an order
+ * no longer open for shipping; its stock and e-mails are done, only the label and tracking number are added.
+ */
 function handleOrderShipmentLabel(): void {
     Security::adminRequire('orders.ship');
     $orderId = Security::int($_GET['id'] ?? 0);
     adminShipmentAction($orderId, static function(array $order) use ($orderId): string {
-        $shipment = adminOrderShipment($orderId, 'planned');
+        $posted = Security::int($_POST['shipment_id'] ?? 0);
+        $shipped = in_array($posted, array_map('intval', array_column(adminShippedUnlabelled($orderId), 'id')), true);
+        if (!$shipped && !Fulfillment::orderShippable($order)) throw new DomainException('admin.shipment.not_shippable');
+        $shipment = adminOrderShipment($orderId, $shipped ? 'shipped' : 'planned');
         $carrier = (string)($_POST['label_carrier'] ?? '');
         $carriers = adminOrderLabelCarriers($order, ShippingService::labelCarriers());
         if (!array_key_exists($carrier, $carriers)) throw new DomainException('admin.shipment.msg.invalid_form');
         if ($carriers[$carrier] !== null) throw new DomainException('admin.shipment.msg.label_unavailable');
         adminCreateShipmentLabel($orderId, $carrier, (int)$shipment['id']);
         return 'admin.shipment.msg.label_created';
-    }, true, false);
+    }, false, false);
+}
+
+/** Parcels of the order marked shipped that have no active carrier label (not of a cancelled order). */
+function adminShippedUnlabelled(int $orderId): array {
+    $order = Orders::byId($orderId);
+    if (!$order || (string)$order['status'] === 'cancelled') return [];
+    $labelled = array_keys(adminShipmentLabelState($orderId, false)[1]);
+    return array_values(array_filter(Fulfillment::shipments($orderId),
+        static fn(array $s): bool => $s['status'] === 'shipped' && !in_array((int)$s['id'], $labelled, true)));
 }
 
 function adminCreateShipmentLabel(int $orderId, string $carrier, int $shipmentId): void {
