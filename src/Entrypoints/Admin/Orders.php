@@ -503,7 +503,7 @@ function pageOrder(): void {
     ?>
     <div class="card" id="invoices">
         <h3><?= esc(I18n::t('admin.order.invoices')) ?></h3>
-        <?php $invExternal = adminInvoicesExternal(); if ($invExternal) renderUploadedInvoices($order); ?>
+        <?php $invExternal = function_exists('adminInvoicesExternal') && adminInvoicesExternal(); if ($invExternal) renderUploadedInvoices($order); ?>
         <?php if ($invoices): ?>
         <table>
             <tr><th><?= esc(I18n::t('admin.common.number')) ?></th><th><?= esc(I18n::t('admin.common.type')) ?></th><th><?= esc(I18n::t('admin.order.vat_scenario')) ?></th><th><?= esc(I18n::t('admin.order.issued')) ?></th><th><?= esc(I18n::t('admin.order.due')) ?></th><th><?= esc(I18n::t('admin.order.grand_total')) ?></th><th><?= esc(I18n::t('admin.th.status')) ?></th><th><?= esc(I18n::t('admin.th.actions')) ?></th></tr>
@@ -978,7 +978,7 @@ function handleOrderEmailResend(): void {
 function handleOrderInvoiceIssue(): void {
     Security::adminRequire('orders.edit');
     $orderId = Security::int($_GET['id'] ?? 0);
-    if (adminInvoicesExternal()) uploadedInvoicesRefuseIssue($orderId); // invoiced in the merchant's own accounting system
+    if (function_exists('adminInvoicesExternal') && adminInvoicesExternal()) uploadedInvoicesRefuseIssue($orderId); // invoiced in the merchant's own accounting system
     // Same rule as the button: no invoice for an order that is not paid (InvoiceService::issue() refuses it too).
     $order = $orderId > 0 ? Orders::byId($orderId) : null;
     $unpaid = $order !== null && !InvoiceService::byOrderId($orderId) && !InvoiceService::canIssue($order);
