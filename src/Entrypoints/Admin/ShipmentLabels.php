@@ -120,12 +120,42 @@ function handleOrderShipmentLabel(): void {
         $carriers = adminOrderLabelCarriers($order, ShippingService::labelCarriers());
         if (!array_key_exists($carrier, $carriers)) throw new DomainException('admin.shipment.msg.invalid_form');
         if ($carriers[$carrier] !== null) throw new DomainException('admin.shipment.msg.label_unavailable');
-        try {
-            $label = ShippingService::generateLabel($orderId, $carrier, (int)$shipment['id']);
-        } catch (PacketaApiException $e) { // Packeta's own reasons (refused attributes) reach the admin, not only the log
-            throw new DomainException(I18n::format('admin.packeta.refused', ['error' => $e->getMessage()]), 0, $e);
-        }
-        AuditLog::log('shipment', (int)$shipment['id'], null, ['label_carrier' => $carrier, 'awb' => $label['awb'], 'cod_amount' => (int)($label['cod_amount'] ?? 0)], 'Admin shipment label');
+        adminCreateShipmentLabel($orderId, $carrier, (int)$shipment['id']);
         return 'admin.shipment.msg.label_created';
     }, true, false);
+}
+
+function adminCreateShipmentLabel(int $orderId, string $carrier, int $shipmentId): void {
+    try {
+        $label = ShippingService::generateLabel($orderId, $carrier, $shipmentId);
+    } catch (PacketaApiException $e) { // Packeta's own reasons (refused attributes) reach the admin, not only the log
+        throw new DomainException(I18n::format('admin.packeta.refused', ['error' => $e->getMessage()]), 0, $e);
+    }
+    AuditLog::log('shipment', $shipmentId, null, ['label_carrier' => $carrier, 'awb' => $label['awb'], 'cod_amount' => (int)($label['cod_amount'] ?? 0)], 'Admin shipment label');
+}
+
+/**
+ * The carrier of the one-click "Create parcel and label": the customer's own carrier when its label API is ready
+ * (adminOrderLabelCarriers()), else null and the parcel is planned and labelled in two steps.
+ * @param array<string,?string> $carriers ShippingService::labelCarriers()
+ */
+function adminQuickLabelCarrier(array $order, array $carriers): ?string {
+    if (ShippingService::orderCarrier($order) === null) return null;
+    $ready = array_keys(array_filter(adminOrderLabelCarriers($order, $carriers), static fn(?string $reason): bool => $reason === null));
+    return count($ready) === 1 ? (string)$ready[0] : null;
+}
+
+/** The label of the parcel "Create parcel and label" just committed; when it fails the parcel stays planned and the message says so. */
+function adminQuickLabel(int $orderId, string $carrier, int $shipmentId): string {
+    $order = Orders::byId($orderId);
+    if (!$order || adminQuickLabelCarrier($order, ShippingService::labelCarriers()) !== $carrier) throw new DomainException('admin.shipment.msg.label_failed');
+    try {
+        adminCreateShipmentLabel($orderId, $carrier, $shipmentId);
+    } catch (DomainException $e) {
+        throw $e;
+    } catch (Throwable $e) {
+        Logger::phpLog("Admin shipment label [{$orderId}]: " . $e->getMessage());
+        throw new DomainException('admin.shipment.msg.label_failed', 0, $e);
+    }
+    return 'admin.shipment.msg.created_with_label';
 }

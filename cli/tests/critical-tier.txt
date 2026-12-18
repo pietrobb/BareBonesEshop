@@ -64,6 +64,7 @@ AuditInvoiceMailFailureRegression.php
 # Permissions and security
 AuditRoleMatrixRegression.php
 AuditAdminUsersRegression.php
+AdminRolePaymentLabelRegression.php   # role change of an account, fulfillment books a received transfer, one-click parcel label
 AuditSessionHardeningRegression.php
 AuditPasswordResetRegression.php
 AuditBoundaryInputRegression.php

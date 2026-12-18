@@ -112,11 +112,11 @@ try {
     $r = $a071Run('router', 'editor', 'products', '');
     assert_true(!$a071Denied($r) && str_contains($r['out'], 'A071 role item') && !str_contains($r['out'], 'Fatal error'), $a071Label('A07.1 editor: catalogue work is still allowed', $r));
 
-    // Fulfillment: ships orders, but never confirms payments or refunds.
+    // Fulfillment: ships orders and books a received transfer (AdminRolePaymentLabelRegression), but sets no other payment state and never refunds.
     $r = $a071Run('router', 'fulfillment', 'order', 'payment_transition', ['__get' => ['id' => (string)$a071OrderId], 'new_payment_status' => 'paid', 'amount' => '1500']);
     assert_true($a071Denied($r) && $a071PaymentStatus() === 'pending', $a071Label('A07.1 fulfillment: cannot change payment status', $r));
-    $r = $a071Run('router', 'fulfillment', 'awaiting_payment', 'confirm', ['id' => (string)$a071OrderId, 'note' => 'fake statement']);
-    assert_true($a071Denied($r) && $a071PaymentStatus() === 'pending', $a071Label('A07.1 fulfillment: cannot confirm an offline payment', $r));
+    $r = $a071Run('router', 'editor', 'awaiting_payment', 'confirm', ['id' => (string)$a071OrderId, 'note' => 'fake statement']);
+    assert_true($a071Denied($r) && $a071PaymentStatus() === 'pending', $a071Label('A07.1 editor: cannot confirm an offline payment', $r));
     $r = $a071Run('router', 'fulfillment', 'order', 'refund_request', ['__get' => ['id' => (string)$a071OrderId], 'amount' => '100', 'note' => 'refund']);
     assert_true($a071Denied($r), $a071Label('A07.1 fulfillment: cannot request a refund', $r));
     $r = $a071Run('router', 'fulfillment', 'order', 'status', ['__get' => ['id' => (string)$a071OrderId], 'new_status' => 'refunded']);

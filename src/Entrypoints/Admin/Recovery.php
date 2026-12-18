@@ -3,7 +3,7 @@
 
 function pageAwaitingPayment(): void {
     $orders = OfflinePaymentQueue::awaiting();
-    $canEdit = Security::adminCan('orders.payments');
+    $canEdit = Security::adminCanConfirmPayment();
     ?>
     <h1><?= esc(I18n::t('admin.title.awaiting_payment')) ?> <span class="muted">(<?= count($orders) ?>)</span></h1>
     <div class="card table-scroll">
@@ -80,8 +80,10 @@ function pageAbandonedCarts(): void {
 }
 
 function handleAwaitingPaymentConfirm(): void {
-    Security::adminRequire('orders.payments');
+    if (!Security::adminCanConfirmPayment()) Security::adminRequire('orders.payments');
     $orderId = Security::int($_POST['id'] ?? 0);
+    // "Payment received" on the order detail returns there; the awaiting-payment list returns to the list.
+    $back = ($_POST['return'] ?? '') === 'order' ? "admin.php?p=order&id={$orderId}" : 'admin.php?p=awaiting_payment';
     $note = mb_substr(trim((string)($_POST['note'] ?? '')), 0, 200);
     try {
         $shippedPart = OfflinePaymentQueue::paysShippedPart(Orders::byId($orderId) ?? []);
@@ -101,6 +103,6 @@ function handleAwaitingPaymentConfirm(): void {
         Logger::phpLog("Offline payment confirm error [{$orderId}]: " . $e->getMessage());
         setFlash('err', I18n::t('admin.recovery.confirm_failed'));
     }
-    header('Location: admin.php?p=awaiting_payment');
+    header('Location: ' . $back);
     exit;
 }

@@ -170,7 +170,7 @@ $architectureBudgets = [
     // Loads Shared/Request/StoreScope always and only the route's page modules (Admin/Modules.php).
     /* -3 lines R58 (review round 23, medium S3): the admin languages are the shipped ones (I18n::shippedLocales()); +2 R69: Backups page; R70 (capability review run 770): a restore's failed window serves Admin → Backups only (+8, +1 coupling); R71 (low 17): its menu links Backups only (+1) */ 'src/Entrypoints/Admin.php' => ['lines' => 295, 'functions' => 0, 'max_function_lines' => 0, 'coupling' => 6],
     // +2 functions, +10 lines R10: own or owner password/TOTP changes and creating an owner need the actor's current password; the legacy session that creates the first DB account is handed off and ended.
-    /* R72 (review round 31, low 15): roles by name, the store permissions explained, the new TOTP as a QR code (+2, +1 coupling); R73 (medium 1): a minting action takes the actor's second factor (adminUsersActorMfa, adminUsersMfaField, +2) */ 'src/Entrypoints/Admin/AdminUsers.php' => ['lines' => 332, 'functions' => 17, 'max_function_lines' => 90, 'coupling' => 7],
+    /* R72 (review round 31, low 15): roles by name, the store permissions explained, the new TOTP as a QR code (+2, +1 coupling); R73 (medium 1): a minting action takes the actor's second factor (adminUsersActorMfa, adminUsersMfaField, +2) */ /* 2026-12 operator request: the role of an existing account can be changed (handleAdminUserRole), the account forms fold under each row (adminUsersAccountRows, so the page function shrinks) (+55, +2 functions) */ 'src/Entrypoints/Admin/AdminUsers.php' => ['lines' => 387, 'functions' => 19, 'max_function_lines' => 74, 'coupling' => 7],
     // R14 UX4: every signed-in admin account changes its own password and TOTP (current password, per-session throttle).
     'src/Entrypoints/Admin/MyAccount.php' => ['lines' => 105, 'functions' => 6, 'max_function_lines' => 40, 'coupling' => 4],
     'src/Entrypoints/Admin/B2b.php' => ['lines' => 180, 'functions' => 9, 'max_function_lines' => 64, 'coupling' => 5],
@@ -257,7 +257,7 @@ $architectureBudgets = [
     // +2 lines R61: "Refunded in full" names the amount it pays, and a return refunded by hand closes the payment.
     // +3 lines R62: no refund button before the invoice is issued, the refund by hand names its amount and admin.
     /* R49: a received return names the money refunded outside it and what "Refunded" still pays after counting it;
-       +1 line, +1 coupling (Withdrawal) R70 (review round 29, medium 6/7): the list marks a business purchase and a parcel gone wrong */ /* +1 coupling R72 (low 15): the issued invoice mail is queued after the order's e-mails */ 'src/Entrypoints/Admin/Orders.php' => ['lines' => 1038, 'functions' => 17, 'max_function_lines' => 332, 'coupling' => 28],
+       +1 line, +1 coupling (Withdrawal) R70 (review round 29, medium 6/7): the list marks a business purchase and a parcel gone wrong */ /* +1 coupling R72 (low 15): the issued invoice mail is queued after the order's e-mails */ /* +10 lines, +1 coupling 2026-12 operator request: "Payment received" for a transfer awaiting payment (OfflinePaymentQueue) */ 'src/Entrypoints/Admin/Orders.php' => ['lines' => 1048, 'functions' => 17, 'max_function_lines' => 332, 'coupling' => 29],
     // R10 UX7: manual order form and the pending order's line editor; pricing and stock rules live in ManualOrder.
     // +4 lines, +3 function lines R31: the manual order form has the billing address fields.
     // +23 lines, +1 function R38: fields that are not UTF-8 are refused with 400 naming the field (was HTTP 500).
@@ -281,7 +281,7 @@ $architectureBudgets = [
     'src/Entrypoints/Admin/Complaints.php' => ['lines' => 70, 'functions' => 2, 'max_function_lines' => 55, 'coupling' => 4],
     // +1 line R58: shipping:file_method_save.
     // +1 line R65: warehouse:stock_transfer.
-    /* +2 lines R66: integrations actions; +1 R69: backups actions; +1 R70: restore and upload */ /* R72 (review round 31, medium 3): adminCatalogWriteAllowed() before any handler (+17 lines, +3 coupling) */ 'src/Entrypoints/Admin/Request.php' => ['lines' => 113, 'functions' => 2, 'max_function_lines' => 10, 'coupling' => 5],
+    /* +2 lines R66: integrations actions; +1 R69: backups actions; +1 R70: restore and upload */ /* R72 (review round 31, medium 3): adminCatalogWriteAllowed() before any handler (+17 lines, +3 coupling) */ /* +1 2026-12: admin_users:role */ 'src/Entrypoints/Admin/Request.php' => ['lines' => 114, 'functions' => 2, 'max_function_lines' => 10, 'coupling' => 5],
     // +1 function, +1 coupling: adminCodeLabel shows stored codes (product/page status, attribute type) in the admin language (A15.5).
     // +lines: windowed pagination (first, last and a window around the current page) instead of one link per page.
     // +5 lines R21: a flash message lists its details (the rows an import or feed sync refused, and why).
@@ -308,7 +308,7 @@ $architectureBudgets = [
     // +2 lines, +1 coupling (ShippingService) R19 low: the carrier field starts with the carrier the customer chose.
     // +16 lines R20: a withdrawn line shipped in part (1 of 3) has its own state and text.
     // +2 lines R65 (review round 25, M2): a shipment change MySQL picked as a deadlock victim runs again (Db::retryDeadlocks()).
-    /* R66: withdrawal refund to an IBAN */ /* R71 (review round 30, medium 3): a statement IBAN not confirmed yet shows masked and marked (+5) */ /* R73 (R71 #18): a settled withdrawal and its return's state (+4) */ /* R76 (review round 34): a refused parcel's "came back" (RefusedParcel.php, +2, +1 in the page function) */ 'src/Entrypoints/Admin/Shipments.php' => ['lines' => 332, 'functions' => 11, 'max_function_lines' => 108, 'coupling' => 15],
+    /* R66: withdrawal refund to an IBAN */ /* R71 (review round 30, medium 3): a statement IBAN not confirmed yet shows masked and marked (+5) */ /* R73 (R71 #18): a settled withdrawal and its return's state (+4) */ /* R76 (review round 34): a refused parcel's "came back" (RefusedParcel.php, +2, +1 in the page function) */ /* 2026-12 operator request: "Create parcel and label" and "mark the transfer received first" (+12, +2 in the page function, +1 coupling OfflinePaymentQueue) */ 'src/Entrypoints/Admin/Shipments.php' => ['lines' => 344, 'functions' => 11, 'max_function_lines' => 110, 'coupling' => 16],
     // R76 (review round 34, medium 2): "refused parcel came back" on a refused parcel opens the return of exactly its units.
     'src/Entrypoints/Admin/RefusedParcel.php' => ['lines' => 40, 'functions' => 2, 'max_function_lines' => 13, 'coupling' => 6],
     // R11 H9: carrier label per parcel (create, COD amount from the order, carriers whose API is not connected) and the
@@ -320,7 +320,7 @@ $architectureBudgets = [
     // +9 lines, +1 function R68 (review round 27, low): the labels of a shipped parcel are listed with "Download label" too
     // (renderShipmentLabelLinks), with the carrier's own tracking number; max_function_lines ratcheted to the current 22.
     // +1 line R69 (review round 28, low): a label shows a parcel gone wrong (ShippingService::labelCarrierState()).
-    'src/Entrypoints/Admin/ShipmentLabels.php' => ['lines' => 131, 'functions' => 8, 'max_function_lines' => 22, 'coupling' => 6],
+    /* 2026-12 operator request: the one-click parcel label (adminQuickLabelCarrier, adminQuickLabel) and the label step both share (adminCreateShipmentLabel) (+30, +3 functions, +1 coupling Logger) */ 'src/Entrypoints/Admin/ShipmentLabels.php' => ['lines' => 161, 'functions' => 11, 'max_function_lines' => 22, 'coupling' => 7],
     // Packeta settings card (Admin → Shipping, PacketaSettings) and "Validate with Packeta" (packetAttributesValid dry run).
     // +47 lines, +1 function, +2 max_function_lines, +3 coupling: home delivery (packeta_home) — the carrier per destination
     // country, chosen from the synced Packeta carrier list (renderPacketaHomeCarriers), and validation of home-delivery parcels.

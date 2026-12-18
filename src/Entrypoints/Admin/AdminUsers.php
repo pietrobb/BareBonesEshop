@@ -28,49 +28,12 @@ function pageAdminUsers(): void {
     ?>
     <div class="card table-scroll">
         <?php // R72 (review round 31, low 15): roles by name and what the store permissions field takes (was: codes, free text). ?>
+        <p class="muted"><?= esc(I18n::t('admin.users.roles_help')) ?></p>
         <p class="muted" id="au-permissions-help"><?= esc(I18n::t('admin.users.store_permissions_help')) ?></p>
         <table>
             <tr><th><?= esc(I18n::t('admin.users.username')) ?></th><th><?= esc(I18n::t('admin.users.role')) ?></th><th><?= esc(I18n::t('admin.users.status')) ?></th>
-                <th>MFA</th><th><?= esc(I18n::t('admin.users.last_login')) ?></th><th><?= esc(I18n::t('admin.users.store_permissions')) ?> (<?= esc($storeId) ?>)</th><th></th></tr>
-            <?php foreach (AdminIdentity::accounts() as $a): $id = (int)$a['id'];
-                $passwordInput = '<input type="password" name="current_password" required autocomplete="current-password" placeholder="' . esc(I18n::t('admin.users.current_password')) . '" aria-label="' . esc(I18n::t('admin.users.current_password')) . '">';
-                $currentPassword = adminUsersIsSelf($a) || $a['role'] === 'owner' ? $passwordInput : '';
-                $mfaReauth = $currentPassword !== '' || adminUsersActorMfa() ? $passwordInput . adminUsersMfaField() : ''; ?>
-            <tr>
-                <td><?= esc((string)$a['username']) ?></td>
-                <td><?= esc(adminCodeLabel('admin.user.role.', (string)$a['role'])) ?></td>
-                <td><span class="badge badge-<?= $a['status'] === 'active' ? 'active' : 'draft' ?>"><?= esc(adminCodeLabel('admin.user.status.', (string)$a['status'])) ?></span></td>
-                <td><?= !empty($a['mfa_required']) ? '✓' : '—' ?></td>
-                <td class="muted"><?= esc(I18n::dateTime((string)($a['last_login_at'] ?? ''))) ?></td>
-                <td>
-                    <form method="post" action="admin.php?p=admin_users&amp;action=grant" style="display:flex;flex-wrap:wrap;gap:.25rem">
-                        <input type="hidden" name="csrf_token" value="<?= esc($csrf) ?>"><input type="hidden" name="account_id" value="<?= $id ?>">
-                        <input name="permissions" value="<?= esc(implode(',', adminUsersStoreGrant($id, $storeId))) ?>" aria-label="<?= esc(I18n::t('admin.users.store_permissions')) ?>" aria-describedby="au-permissions-help">
-                        <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.users.save')) ?></button>
-                    </form>
-                </td>
-                <td style="display:flex;flex-wrap:wrap;gap:.25rem">
-                    <form method="post" action="admin.php?p=admin_users&amp;action=status">
-                        <input type="hidden" name="csrf_token" value="<?= esc($csrf) ?>"><input type="hidden" name="account_id" value="<?= $id ?>">
-                        <input type="hidden" name="status" value="<?= $a['status'] === 'active' ? 'disabled' : 'active' ?>">
-                        <button class="btn btn-sm" type="submit"><?= esc(I18n::t($a['status'] === 'active' ? 'admin.users.disable' : 'admin.users.enable')) ?></button>
-                    </form>
-                    <form method="post" action="admin.php?p=admin_users&amp;action=mfa" data-confirm="<?= esc(I18n::t('admin.users.mfa_reset')) ?>?">
-                        <input type="hidden" name="csrf_token" value="<?= esc($csrf) ?>"><input type="hidden" name="account_id" value="<?= $id ?>"><?= $mfaReauth ?>
-                        <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.users.mfa_reset')) ?></button>
-                    </form>
-                    <form method="post" action="admin.php?p=admin_users&amp;action=revoke_sessions">
-                        <input type="hidden" name="csrf_token" value="<?= esc($csrf) ?>"><input type="hidden" name="account_id" value="<?= $id ?>">
-                        <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.users.revoke_sessions')) ?></button>
-                    </form>
-                    <form method="post" action="admin.php?p=admin_users&amp;action=password" style="display:flex;flex-wrap:wrap;gap:.25rem">
-                        <input type="hidden" name="csrf_token" value="<?= esc($csrf) ?>"><input type="hidden" name="account_id" value="<?= $id ?>"><?= empty($a['mfa_required']) ? $mfaReauth : $currentPassword ?>
-                        <input type="password" name="password" minlength="12" autocomplete="new-password" required aria-label="<?= esc(I18n::t('admin.users.password')) ?>">
-                        <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.users.reset_password')) ?></button>
-                    </form>
-                </td>
-            </tr>
-            <?php endforeach; ?>
+                <th>MFA</th><th><?= esc(I18n::t('admin.users.last_login')) ?></th><th><?= esc(I18n::t('admin.users.store_permissions')) ?> (<?= esc($storeId) ?>)</th></tr>
+            <?php foreach (AdminIdentity::accounts() as $a) adminUsersAccountRows($a, $roles, $storeId, $csrf); ?>
         </table>
     </div>
     <div class="card">
@@ -87,6 +50,72 @@ function pageAdminUsers(): void {
             <button class="btn btn-primary" type="submit"><?= esc(I18n::t('admin.users.create')) ?></button>
         </form>
     </div>
+    <?php
+}
+
+/** One account of the admin list: its overview row and, folded below it, the forms that change it. */
+function adminUsersAccountRows(array $a, array $roles, string $storeId, string $csrf): void {
+    $id = (int)$a['id'];
+    $self = adminUsersIsSelf($a);
+    $passwordInput = '<input type="password" name="current_password" required autocomplete="current-password" placeholder="' . esc(I18n::t('admin.users.current_password')) . '" aria-label="' . esc(I18n::t('admin.users.current_password')) . '">';
+    $currentPassword = $self || $a['role'] === 'owner' ? $passwordInput : '';
+    $mfaReauth = $currentPassword !== '' || adminUsersActorMfa() ? $passwordInput . adminUsersMfaField() : '';
+    $grant = adminUsersStoreGrant($id, $storeId);
+    $hidden = '<input type="hidden" name="csrf_token" value="' . esc($csrf) . '"><input type="hidden" name="account_id" value="' . $id . '">';
+    // Own role: never; others only when the actor outranks them (handleAdminUserRole() enforces it through adminUsersTarget()).
+    $roleEditable = !$self && adminUsersCanManage($a);
+    ?>
+    <tr class="au-row" data-admin-account="<?= esc((string)$a['username']) ?>">
+        <td><strong><?= esc((string)$a['username']) ?></strong><?= $self ? ' <span class="muted">(' . esc(I18n::t('admin.users.you')) . ')</span>' : '' ?></td>
+        <td><?= esc(adminCodeLabel('admin.user.role.', (string)$a['role'])) ?></td>
+        <td><span class="badge badge-<?= $a['status'] === 'active' ? 'active' : 'draft' ?>"><?= esc(adminCodeLabel('admin.user.status.', (string)$a['status'])) ?></span></td>
+        <td><?= !empty($a['mfa_required']) ? '✓' : '—' ?></td>
+        <td class="muted"><?= esc(I18n::dateTime((string)($a['last_login_at'] ?? ''))) ?></td>
+        <td><code><?= esc($grant ? implode(', ', $grant) : '—') ?></code></td>
+    </tr>
+    <tr class="au-edit">
+        <td colspan="6"><details>
+            <summary><?= esc(I18n::format('admin.users.manage', ['username' => (string)$a['username']])) ?></summary>
+            <div class="au-panel">
+                <?php if ($roleEditable): ?>
+                <form method="post" action="admin.php?p=admin_users&amp;action=role" data-role-form>
+                    <span class="au-label"><?= esc(I18n::t('admin.users.role')) ?></span><?= $hidden ?>
+                    <select name="role" aria-label="<?= esc(I18n::t('admin.users.role')) ?>">
+                        <?php foreach ($roles as $role): ?><option value="<?= esc($role) ?>"<?= $role === $a['role'] ? ' selected' : '' ?>><?= esc(adminCodeLabel('admin.user.role.', $role)) ?></option><?php endforeach; ?>
+                    </select>
+                    <?php if ($a['role'] === 'owner'): ?><?= $passwordInput ?><?php elseif (in_array('owner', $roles, true)): ?><input type="password" name="current_password" autocomplete="current-password" placeholder="<?= esc(I18n::t('admin.users.current_password_owner')) ?>" aria-label="<?= esc(I18n::t('admin.users.current_password_owner')) ?>"><?php endif; ?>
+                    <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.users.change_role')) ?></button>
+                </form>
+                <?php endif; ?>
+                <form method="post" action="admin.php?p=admin_users&amp;action=grant">
+                    <span class="au-label"><?= esc(I18n::t('admin.users.store_permissions')) ?></span><?= $hidden ?>
+                    <input name="permissions" value="<?= esc(implode(',', $grant)) ?>" aria-label="<?= esc(I18n::t('admin.users.store_permissions')) ?>" aria-describedby="au-permissions-help" style="min-width:16rem">
+                    <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.users.save')) ?></button>
+                </form>
+                <form method="post" action="admin.php?p=admin_users&amp;action=password">
+                    <span class="au-label"><?= esc(I18n::t('admin.users.new_password')) ?></span><?= $hidden ?><?= empty($a['mfa_required']) ? $mfaReauth : $currentPassword ?>
+                    <input type="password" name="password" minlength="12" autocomplete="new-password" required placeholder="<?= esc(I18n::t('admin.users.new_password_hint')) ?>" aria-label="<?= esc(I18n::t('admin.users.new_password')) ?>">
+                    <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.users.reset_password')) ?></button>
+                </form>
+                <form method="post" action="admin.php?p=admin_users&amp;action=mfa" data-confirm="<?= esc(I18n::t('admin.users.mfa_reset')) ?>?">
+                    <span class="au-label">MFA</span><?= $hidden ?><?= $mfaReauth ?>
+                    <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.users.mfa_reset')) ?></button>
+                </form>
+                <div style="display:flex;flex-wrap:wrap;gap:.35rem;align-items:center">
+                    <span class="au-label"><?= esc(I18n::t('admin.users.access')) ?></span>
+                    <form method="post" action="admin.php?p=admin_users&amp;action=revoke_sessions"><?= $hidden ?>
+                        <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.users.revoke_sessions')) ?></button>
+                    </form>
+                    <?php if (!$self): ?>
+                    <form method="post" action="admin.php?p=admin_users&amp;action=status"><?= $hidden ?>
+                        <input type="hidden" name="status" value="<?= $a['status'] === 'active' ? 'disabled' : 'active' ?>">
+                        <button class="btn btn-sm<?= $a['status'] === 'active' ? ' btn-danger' : '' ?>" type="submit"><?= esc(I18n::t($a['status'] === 'active' ? 'admin.users.disable' : 'admin.users.enable')) ?></button>
+                    </form>
+                    <?php endif; ?>
+                </div>
+            </div>
+        </details></td>
+    </tr>
     <?php
 }
 
@@ -265,6 +294,32 @@ function handleAdminUserStatus(): void {
         } catch (InvalidArgumentException $e) {
             setFlash('err', I18n::t('admin.users.failed'));
         }
+    }
+    adminUsersDone();
+}
+
+/**
+ * Changes the role of another account. The new role must be one the actor may hand out (adminCanAssumeRole: a delegated
+ * admins.manage never grants more than it holds), owner accounts are changed by owners only (adminUsersTarget) and never
+ * one's own (so an active owner always remains), and making or unmaking an owner takes the actor's current password.
+ */
+function handleAdminUserRole(): void {
+    Security::adminRequire('admins.manage');
+    $target = adminUsersTarget();
+    $role = Security::clean($_POST['role'] ?? '');
+    if ($target && adminUsersIsSelf($target)) {
+        setFlash('err', I18n::t('admin.users.self_role'));
+        $target = null;
+    }
+    if ($target && (!in_array($role, AdminIdentity::roles(), true) || !Security::adminCanAssumeRole($role))) {
+        setFlash('err', I18n::t($role === 'owner' ? 'admin.users.forbidden_owner' : 'admin.users.forbidden_role'));
+        $target = null;
+    }
+    $ownerChange = $target && ($target['role'] === 'owner' || $role === 'owner');
+    if ($target && !adminUsersReauthenticated(['role' => $ownerChange ? 'owner' : (string)$target['role']] + $target)) $target = null;
+    if ($target) {
+        AdminIdentity::setRole((int)$target['id'], $role);
+        setFlash('ok', I18n::t('admin.users.saved'));
     }
     adminUsersDone();
 }

@@ -725,6 +725,16 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
 
 ### Changes
 
+- **Admin roles, transfer confirmation and Packeta labels (operator request).** The role of an existing admin account can
+  be changed in Admin users (only to roles the actor may hand out, never one's own; making or unmaking an owner takes the
+  actor's password; audited; applies to the account's open sessions at once). The admin list is a compact table with
+  the forms of each account folded below it. The Fulfillment role may book a bank transfer that arrived
+  (`orders.payments.confirm`: the amount owed, nothing else; other payment states and refunds stay with
+  `orders.payments`). An unpaid transfer shows "Payment received (amount)" on the order detail, and the parcel section
+  says the parcel waits for that payment. A paid order whose carrier has a ready label API (Packeta, Z-BOX) gets
+  "Create parcel and label": one click plans the parcel and creates its label; if the carrier refuses, the parcel stays
+  planned and the message says so.
+
 - **A return of cash-on-delivery goods follows its parcel (review round 34, medium 1–4).** Goods from a delivered
   parcel, whose cash the customer paid at the door, are paid back (IBAN, "Awaiting manual payout"); goods from a refused
   parcel only lower what the order owes. A credit note of both kinds is split that way (was: all set against the debt,

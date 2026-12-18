@@ -892,8 +892,9 @@ class Security {
                           'payments.manage', 'shipping.manage', 'rma.manage', 'pricing.manage', 'emails.manage'],
         'editor'      => ['products.edit', 'products.view', 'categories.edit', 'media.upload'],
         // orders.status moves an order along its workflow; orders.edit (items, prices, manual orders, cancelling,
-        // payment links, invoices) is not warehouse work.
-        'fulfillment' => ['orders.view', 'orders.status', 'orders.ship', 'orders.print'],
+        // payment links, invoices) is not warehouse work. orders.payments.confirm books a bank transfer that arrived
+        // (the amount owed, nothing else); setting other payment states and refunds stay with orders.payments/refund.
+        'fulfillment' => ['orders.view', 'orders.status', 'orders.ship', 'orders.print', 'orders.payments.confirm'],
         'viewer'      => ['products.view', 'orders.view', 'reports.view'],
     ];
 
@@ -1176,6 +1177,11 @@ class Security {
      */
     public static function orderStatusPermission(string $to): string {
         return $to !== 'cancelled' && self::adminCan('orders.status') ? 'orders.status' : 'orders.edit';
+    }
+
+    /** "Transfer received" (OfflinePaymentQueue::confirm): orders.payments, or only that action with orders.payments.confirm. */
+    public static function adminCanConfirmPayment(): bool {
+        return self::adminCan('orders.payments') || self::adminCan('orders.payments.confirm');
     }
 
     /** Check if current admin has a permission */

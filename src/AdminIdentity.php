@@ -146,6 +146,17 @@ class AdminIdentity {
         self::audit($accountId, ['status' => $old['status']], ['status' => $status], 'Admin lifecycle changed');
     }
 
+    /** The role applies from the account's next request: sessions read it from the account (session()). */
+    public static function setRole(int $accountId, string $role): void {
+        if (!in_array($role, self::ROLES, true)) throw new InvalidArgumentException('Invalid admin role');
+        $old = self::account($accountId);
+        if (!$old) throw new RuntimeException('Admin account not found');
+        if ($old['role'] === $role) return;
+        Db::get()->prepare('UPDATE admin_accounts SET role=:role, updated_at=:updated WHERE id=:id')
+            ->execute([':role' => $role, ':updated' => gmdate('Y-m-d H:i:s'), ':id' => $accountId]);
+        self::audit($accountId, ['role' => $old['role']], ['role' => $role], 'Admin role changed');
+    }
+
     public static function setPassword(int $accountId, string $password): void {
         if (!self::account($accountId)) throw new RuntimeException('Admin account not found');
         self::assertPassword($password);
