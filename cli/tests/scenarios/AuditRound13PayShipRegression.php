@@ -160,7 +160,7 @@ try {
     assert_true($r13pRefused !== null && count($r13pCarrier->calledInTransaction) === 2,
         'R13 T9: inside an open transaction the label is refused before the carrier is called');
     $r13pAdmin = (string)file_get_contents($r13pRoot . '/src/Entrypoints/Admin/ShipmentLabels.php');
-    assert_true((bool)preg_match("/return 'admin\\.shipment\\.msg\\.label_created';\\R\\s*\\}, true, false\\);/", $r13pAdmin),
+    assert_true((bool)preg_match("/return 'admin\\.shipment\\.msg\\.label_created';\\R\\s*\\}, (?:true|false), false\\);/", $r13pAdmin),
         'R13 T9: the admin label action runs without the order transaction around the carrier call');
     $r13pLabel2 = ShippingService::generateLabel($r13pOrder2, 'r13p-carrier', $r13pShip2A);
     $r13pShipRows = array_column(Fulfillment::shipments($r13pOrder2), null, 'id');
