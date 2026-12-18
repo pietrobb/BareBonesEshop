@@ -209,6 +209,8 @@ try {
     assert_true(str_contains($page, 'data-label-download') && !str_contains($page, 'data-shipped-without-label'),
         'ARP shipped: the label is offered for printing and the form is gone');
 } finally {
+    // The suite shares one database: the fixture labels (one on a shipped parcel) must not be polled by later Packeta tracking scenarios.
+    $pdo->exec("UPDATE shipping_labels SET status = 'cancelled' WHERE order_id IN (" . (int)$arpOrderId . ', ' . (int)($arpOrder2 ?? 0) . ')');
     $arpTree = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($arpRoot, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
     foreach ($arpTree as $arpPath) $arpPath->isDir() ? rmdir($arpPath->getPathname()) : unlink($arpPath->getPathname());
     rmdir($arpRoot);
