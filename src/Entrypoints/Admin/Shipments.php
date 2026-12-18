@@ -198,7 +198,7 @@ function handleOrderShipmentCreate(): void {
     Security::adminRequire('orders.ship');
     $orderId = Security::int($_GET['id'] ?? 0);
     $withLabel = is_string($_POST['with_label'] ?? null) && ($_POST['ship_now'] ?? '') !== '1' ? (string)$_POST['with_label'] : '';
-    $createdId = null;
+    /** @var int|null $createdId set by reference in the action closure */ $createdId = null;
     // "Create parcel and label": the label (a carrier-API call) follows the committed parcel (adminQuickLabel()).
     $labelAfter = $withLabel === '' ? null : static function(string $message) use ($orderId, $withLabel, &$createdId): string {
         return $createdId === null ? $message : adminQuickLabel($orderId, $withLabel, $createdId);
