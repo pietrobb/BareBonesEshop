@@ -240,6 +240,9 @@ final class StoreSettings {
         $store['oss_enabled'] = ($input['oss_enabled'] ?? '') === '1';
         // A form without the field keeps the store's choice (Cart::keepsNetAbroad(), default "net").
         if (in_array($input['cross_border_pricing'] ?? null, ['net', 'gross'], true)) $store['cross_border_pricing'] = $input['cross_border_pricing'];
+        // Operator request 2026-12-18: invoices issued by the shop, or in the merchant's own system (UploadedInvoices).
+        if (($input['invoicing'] ?? null) === 'external') $store['invoicing'] = 'external';
+        elseif (($input['invoicing'] ?? null) === 'auto') unset($store['invoicing']);
         if ($timezone !== '') $store['timezone'] = $timezone;
         if ($domains !== null) $store['domains'] = $domains;
         if ($languages !== null) $store['languages'] = $languages;
@@ -248,8 +251,8 @@ final class StoreSettings {
         if ($public) unset($store['public']); else $store['public'] = false;
         $data['stores'][$storeId] = $store;
         if (!self::write($data)) return ['ok' => false, 'errors' => [I18n::t('admin.stores.err.write')]];
-        AuditLog::log('store_settings', 0, ['store' => $storeId, 'name' => $before['name'] ?? null, 'timezone' => $before['timezone'] ?? null, 'oss_enabled' => $before['oss_enabled'] ?? null, 'cross_border_pricing' => $before['cross_border_pricing'] ?? null, 'public' => StoreContext::isPublicConfig($before), 'legal' => $before['legal'] ?? null],
-            ['store' => $storeId, 'name' => $store['name'], 'timezone' => $store['timezone'] ?? null, 'oss_enabled' => $store['oss_enabled'], 'cross_border_pricing' => $store['cross_border_pricing'] ?? null, 'public' => $public, 'legal' => $store['legal']]
+        AuditLog::log('store_settings', 0, ['store' => $storeId, 'name' => $before['name'] ?? null, 'timezone' => $before['timezone'] ?? null, 'oss_enabled' => $before['oss_enabled'] ?? null, 'cross_border_pricing' => $before['cross_border_pricing'] ?? null, 'invoicing' => $before['invoicing'] ?? 'auto', 'public' => StoreContext::isPublicConfig($before), 'legal' => $before['legal'] ?? null],
+            ['store' => $storeId, 'name' => $store['name'], 'timezone' => $store['timezone'] ?? null, 'oss_enabled' => $store['oss_enabled'], 'cross_border_pricing' => $store['cross_border_pricing'] ?? null, 'invoicing' => $store['invoicing'] ?? 'auto', 'public' => $public, 'legal' => $store['legal']]
             + ($domains !== null ? ['domains' => $domains, 'domains_before' => $before['domains'] ?? []] : [])
             + ($languages !== null ? ['languages' => $languages, 'languages_before' => $before['languages'] ?? []] : [])
             + ($marketCountry !== null ? ['country' => $store['country'] ?? null, 'country_before' => $before['country'] ?? null] : []));

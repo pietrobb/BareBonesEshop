@@ -501,8 +501,9 @@ function pageOrder(): void {
     $invStmt->execute([':oid' => $id]);
     $invoices = $invStmt->fetchAll();
     ?>
-    <div class="card">
+    <div class="card" id="invoices">
         <h3><?= esc(I18n::t('admin.order.invoices')) ?></h3>
+        <?php $invExternal = adminInvoicesExternal(); if ($invExternal) renderUploadedInvoices($order); ?>
         <?php if ($invoices): ?>
         <table>
             <tr><th><?= esc(I18n::t('admin.common.number')) ?></th><th><?= esc(I18n::t('admin.common.type')) ?></th><th><?= esc(I18n::t('admin.order.vat_scenario')) ?></th><th><?= esc(I18n::t('admin.order.issued')) ?></th><th><?= esc(I18n::t('admin.order.due')) ?></th><th><?= esc(I18n::t('admin.order.grand_total')) ?></th><th><?= esc(I18n::t('admin.th.status')) ?></th><th><?= esc(I18n::t('admin.th.actions')) ?></th></tr>
@@ -526,11 +527,11 @@ function pageOrder(): void {
             </tr>
             <?php endforeach; ?>
         </table>
-        <?php else: ?>
+        <?php elseif (!$invExternal): ?>
         <p class="muted"><?= esc(I18n::t('admin.order.no_invoices')) ?></p>
         <?php endif; ?>
         <?php // R72 (review round 31, low 15): only while the order has no invoice in force (issue() would return that one). ?>
-        <?php if (InvoiceService::canIssue($order) && (($invCurrent = InvoiceService::byOrderId($id)) === null
+        <?php if (!$invExternal && InvoiceService::canIssue($order) && (($invCurrent = InvoiceService::byOrderId($id)) === null
             || ((string)($invCurrent['type'] ?? 'invoice') === 'invoice' && (string)($invCurrent['status'] ?? '') === InvoiceService::STATUS_CANCELLED))): ?>
         <form method="post" action="admin.php?p=order&id=<?= $id ?>&action=invoice_issue" style="display:inline;margin-top:.5rem">
             <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
@@ -977,6 +978,7 @@ function handleOrderEmailResend(): void {
 function handleOrderInvoiceIssue(): void {
     Security::adminRequire('orders.edit');
     $orderId = Security::int($_GET['id'] ?? 0);
+    if (adminInvoicesExternal()) uploadedInvoicesRefuseIssue($orderId); // invoiced in the merchant's own accounting system
     // Same rule as the button: no invoice for an order that is not paid (InvoiceService::issue() refuses it too).
     $order = $orderId > 0 ? Orders::byId($orderId) : null;
     $unpaid = $order !== null && !InvoiceService::byOrderId($orderId) && !InvoiceService::canIssue($order);

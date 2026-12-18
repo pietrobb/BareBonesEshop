@@ -82,3 +82,4 @@ AuditRound68OpsRegression.php   # R68: the worker's daily backup and GDPR retent
 # Storefront and the test runner itself
 AuditStorefrontCoreRegression.php
 AuditSuiteProgressRegression.php
+UploadedInvoicesRegression.php   # invoices from the merchant's own accounting system: no shop invoice, PDF uploaded to the order and mailed
