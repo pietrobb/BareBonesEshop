@@ -289,10 +289,20 @@ function pageOrder(): void {
                 <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.order.send_payment_link')) ?></button>
             </form>
             <?php endif; ?>
+            <?php if (($transferDue = Security::adminCanConfirmPayment() ? OfflinePaymentQueue::confirmableAmount($order) : 0) > 0): ?>
+            <form method="post" action="admin.php?p=awaiting_payment&amp;action=confirm" style="margin-top:.5rem" data-payment-received data-confirm="<?= esc(I18n::format('admin.recovery.confirm_paid', ['number' => $order['order_number']])) ?>">
+                <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
+                <input type="hidden" name="id" value="<?= $id ?>">
+                <input type="hidden" name="return" value="order">
+                <input name="note" maxlength="200" aria-label="<?= esc(I18n::t('admin.common.note')) ?>" placeholder="<?= esc(I18n::t('admin.recovery.note_placeholder')) ?>">
+                <button class="btn btn-primary btn-sm" type="submit"><?= esc(I18n::format('admin.order.payment_received', ['amount' => I18n::price($transferDue, $order['currency'])])) ?></button>
+            </form>
+            <?php endif; ?>
             <?php if (!empty($paymentTransitions)): ?>
             <form method="post" action="admin.php?p=order&id=<?= $id ?>&action=payment_transition" style="margin-top:.5rem">
                 <input type="hidden" name="csrf_token" value="<?= Security::csrfToken() ?>">
-                <select name="new_payment_status" aria-label="<?= esc(I18n::t('admin.order.change_payment')) ?>">
+                <select name="new_payment_status" required aria-label="<?= esc(I18n::t('admin.order.change_payment')) ?>">
+                    <option value="" selected>— <?= esc(I18n::t('admin.orders.bulk.choose_status')) ?> —</option>
                     <?php foreach ($paymentTransitions as $s): ?>
                     <option value="<?= esc($s) ?>"><?= esc(OrderStatusLabels::payment($s)) ?></option>
                     <?php endforeach; ?>

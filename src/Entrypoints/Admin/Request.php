@@ -77,6 +77,7 @@ function handlePost(string $page, string $action): void {
         'customer:status' => handleCustomerStatus(),
         'admin_users:create' => handleAdminUserCreate(),
         'admin_users:status' => handleAdminUserStatus(),
+        'admin_users:role' => handleAdminUserRole(),
         'admin_users:password' => handleAdminUserPassword(),
         'admin_users:mfa' => handleAdminUserMfa(),
         'admin_users:revoke_sessions' => handleAdminUserRevokeSessions(),

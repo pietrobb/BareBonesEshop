@@ -89,6 +89,7 @@ function renderOrderShipments(array $order): void {
     $groups = $open ? array_values(array_filter(Fulfillment::shippable($orderId),
         static fn(array $g): bool => array_sum(array_column($g['lines'], 'remaining')) > 0)) : [];
     [$labelCarriers, $labels] = adminShipmentLabelState($orderId, $open);
+    $quickLabel = $labelCarriers ? adminQuickLabelCarrier($order, $labelCarriers) : null;
     $warehouses = adminShipmentWarehouseNames();
     // R19: shipping now fills in the carrier the customer chose (the shipment was saved without one).
     $orderCarrier = (string)(ShippingService::orderCarrier($order) ?? '');
@@ -174,12 +175,13 @@ function renderOrderShipments(array $order): void {
             </table>
             <p style="margin-top:.5rem"><?php $trackingFields(['carrier' => $orderCarrier]); ?></p>
             <?= $withdrawalAck ?>
+            <?php if ($quickLabel !== null): ?><button class="btn btn-primary btn-sm" type="submit" name="with_label" value="<?= esc($quickLabel) ?>" data-shipment-quick-label><?= esc(I18n::format('admin.shipment.create_with_label', ['carrier' => MethodLabels::carrier($quickLabel)])) ?></button><?php endif; ?>
             <button class="btn btn-primary btn-sm" type="submit" name="ship_now" value="1"><?= esc(I18n::t('admin.shipment.create_and_ship')) ?></button>
             <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.shipment.create_planned')) ?></button>
         </form>
         <?php endforeach; ?>
         <?php if ($canShip && !$open && $order['status'] !== 'shipped'): ?>
-        <p class="muted"><?= esc(I18n::t('admin.shipment.not_shippable')) ?></p>
+        <p class="muted" data-shipment-blocked><?= esc(I18n::t(OfflinePaymentQueue::confirmableAmount($order) > 0 ? 'admin.shipment.awaiting_transfer' : 'admin.shipment.not_shippable')) ?></p>
         <?php endif; ?>
     </div>
     <?php
@@ -195,7 +197,13 @@ function adminShipmentWarehouseNames(): array {
 function handleOrderShipmentCreate(): void {
     Security::adminRequire('orders.ship');
     $orderId = Security::int($_GET['id'] ?? 0);
-    adminShipmentAction($orderId, static function(array $order) use ($orderId): string|array {
+    $withLabel = is_string($_POST['with_label'] ?? null) && ($_POST['ship_now'] ?? '') !== '1' ? (string)$_POST['with_label'] : '';
+    $createdId = null;
+    // "Create parcel and label": the label (a carrier-API call) follows the committed parcel (adminQuickLabel()).
+    $labelAfter = $withLabel === '' ? null : static function(string $message) use ($orderId, $withLabel, &$createdId): string {
+        return $createdId === null ? $message : adminQuickLabel($orderId, $withLabel, $createdId);
+    };
+    adminShipmentAction($orderId, static function(array $order) use ($orderId, &$createdId): string|array {
         $key = (string)($_POST['shipment_key'] ?? '');
         if (!preg_match('/^[a-f0-9]{32}$/', $key)) throw new DomainException('admin.shipment.msg.invalid_form');
         $coreKey = "admin:{$orderId}:{$key}";
@@ -226,13 +234,14 @@ function handleOrderShipmentCreate(): void {
         if ($shipNow) adminShipmentWithdrawalCheck($orderId);
         $tracking = adminShipmentTrackingInput();
         $shipmentId = Fulfillment::createShipment($orderId, $group['warehouse_id'], $items, $coreKey);
+        $createdId = $shipmentId;
         if ($shipNow) Fulfillment::ship($shipmentId, ...$tracking);
         AuditLog::log('shipment', $shipmentId, null, [
             'order_id' => $orderId, 'warehouse_id' => $group['warehouse_id'], 'items' => $items,
             'status' => $shipNow ? 'shipped' : 'planned',
         ] + ($shipNow ? array_combine(['carrier', 'tracking_number', 'tracking_url'], $tracking) : []), 'Admin shipment');
         return $shipNow ? ['admin.shipment.msg.shipped', Fulfillment::shippedJobsWithin($orderId, $shipmentId)] : 'admin.shipment.msg.created';
-    });
+    }, afterCommit: $labelAfter);
 }
 
 function handleOrderShipmentShip(): void {
@@ -278,8 +287,10 @@ function handleOrderShipmentCancel(): void {
 /**
  * Run one shipment change in a transaction (false: carrier-API changes take their own short one); DomainException
  * messages are admin i18n keys. $change returns the message key, or [key, deferred jobs] pushed after the commit.
+ * $afterCommit (a carrier-API step on the committed change) takes that key and returns the one shown; when it throws,
+ * the committed change stays and its error is shown.
  */
-function adminShipmentAction(int $orderId, Closure $change, bool $requireOpenOrder = true, bool $transaction = true): void {
+function adminShipmentAction(int $orderId, Closure $change, bool $requireOpenOrder = true, bool $transaction = true, ?Closure $afterCommit = null): void {
     $db = Db::get();
     $run = static function () use ($orderId, $change, $requireOpenOrder, $transaction): array {
         // Lock before the first read: on MySQL that read fixes the transaction's snapshot.
@@ -293,6 +304,7 @@ function adminShipmentAction(int $orderId, Closure $change, bool $requireOpenOrd
         // R65 (review round 25, M2): a change MySQL picked as a deadlock victim runs again (was: "shipment failed").
         [$message, $jobs] = $transaction ? Db::retryDeadlocks($run, $db) : $run();
         OrderWorkflow::pushDeferredJobs($jobs);
+        if ($afterCommit !== null) $message = $afterCommit($message);
         setFlash('ok', I18n::t($message));
     } catch (Throwable $e) {
         // Db::retryDeadlocks() rolled its transaction back; one the caller opened is the caller's to end.

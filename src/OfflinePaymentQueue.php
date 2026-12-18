@@ -71,6 +71,16 @@ class OfflinePaymentQueue {
         return $recorded;
     }
 
+    /**
+     * What "Payment received" on the order detail books for an open order still waiting for its transfer, or 0 (paid,
+     * closed, not paid by transfer, owing nothing). The shipped part of a cancelled order is confirmed from awaiting().
+     */
+    public static function confirmableAmount(array $order): int {
+        if ((string)($order['payment_status'] ?? '') !== 'pending' || in_array((string)($order['status'] ?? ''), self::CLOSED_ORDER_STATUSES, true)) return 0;
+        $snapshot = json_decode((string)($order['payment_method_snapshot'] ?? ''), true) ?: [];
+        return self::awaitsTransfer($order, $snapshot) ? max(0, PaymentService::debt($order)) : 0;
+    }
+
     /** R75 (review round 33, low 8): a pending order whose returns credited on its unpaid invoice left it owing nothing. */
     public static function owesNothing(array $order): bool {
         return in_array((string)($order['payment_status'] ?? ''), ['pending', ''], true) && PaymentService::debt($order) <= 0;
