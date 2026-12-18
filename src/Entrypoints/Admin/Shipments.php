@@ -145,6 +145,7 @@ function renderOrderShipments(array $order): void {
                         <?php $trackingFields($shipment); ?>
                         <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.shipment.save_tracking')) ?></button>
                     </form>
+                    <?php if (empty($labels[$shipmentId])) renderShippedLabelForm($order, $shipment, $action('shipment_label')); ?>
                     <?php endif; ?>
                     <?php renderRefusedParcelBack($shipment, $action('shipment_refused_back')); ?>
                 </td>
@@ -176,7 +177,7 @@ function renderOrderShipments(array $order): void {
             <p style="margin-top:.5rem"><?php $trackingFields(['carrier' => $orderCarrier]); ?></p>
             <?= $withdrawalAck ?>
             <?php if ($quickLabel !== null): ?><button class="btn btn-primary btn-sm" type="submit" name="with_label" value="<?= esc($quickLabel) ?>" data-shipment-quick-label><?= esc(I18n::format('admin.shipment.create_with_label', ['carrier' => MethodLabels::carrier($quickLabel)])) ?></button><?php endif; ?>
-            <button class="btn btn-primary btn-sm" type="submit" name="ship_now" value="1"><?= esc(I18n::t('admin.shipment.create_and_ship')) ?></button>
+            <button class="btn <?= $quickLabel === null ? 'btn-primary ' : '' ?>btn-sm" type="submit" name="ship_now" value="1"><?= esc(I18n::t('admin.shipment.create_and_ship')) ?></button>
             <button class="btn btn-sm" type="submit"><?= esc(I18n::t('admin.shipment.create_planned')) ?></button>
         </form>
         <?php endforeach; ?>
