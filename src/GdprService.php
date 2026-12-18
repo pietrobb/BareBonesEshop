@@ -113,6 +113,9 @@ class GdprService {
             'reason' => '10-year accounting retention (SK Act 431/2002 §35), scrubbed by cli/gdpr-gc.php afterwards; ip_address, customer_phone and notes are no accounting data: erased with the customer and scrubbed after 180 days (orders_contact)'],
         'order_items'                  => ['columns' => ['name'], 'erase' => 'retain', 'export' => 'orders', 'reason' => 'accounting record of the retained order'],
         'invoices'                     => ['columns' => ['customer_snapshot'], 'erase' => 'retain', 'export' => 'orders', 'reason' => 'accounting record of the retained order'],
+        // Invoice PDFs from the merchant's own accounting system (stores.json "invoicing": "external"), mailed to the customer.
+        'order_uploaded_invoices'      => ['columns' => ['original_name', 'sent_to'], 'erase' => 'retain', 'export' => null,
+            'reason' => 'accounting document of the retained order issued in the merchant\'s own accounting system, which answers access requests for it; the order itself is exported'],
         // Proof of the consent given at checkout (Art.7(1)), kept with the retained order; R51 (low): the browser's
         // user-agent proves nothing of it and is erased (was: kept for the 10 years).
         'order_consents'               => ['columns' => ['ip_hash', 'user_agent'], 'erase' => 'scrub', 'export' => 'orders'],

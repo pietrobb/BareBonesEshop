@@ -663,6 +663,7 @@ return [
     'admin.email.tpl.core_drift_alert' => 'upozornenie na zmenené súbory jadra (obchodník)',
     'admin.email.tpl.digital_delivery' => 'odkazy na stiahnutie digitálneho tovaru',
     'admin.email.tpl.invoice_issued' => 'vystavená faktúra',
+    'admin.email.tpl.invoice_uploaded' => 'nahratá faktúra z vlastného fakturačného systému',
     'admin.email.tpl.merchant_order_created' => 'nová objednávka (obchodník)',
     'admin.email.tpl.merchant_order_paid' => 'zaplatená objednávka (obchodník)',
     'admin.email.tpl.merchant_stock_low' => 'nízka zásoba (obchodník)',

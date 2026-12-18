@@ -722,6 +722,9 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   is delivered, set against the debt otherwise). Existing rows are not changed. A return credited while its parcel was
   still on its way is set against the debt; when that parcel is then delivered, the cash collected at the door for
   those goods is listed as an overpayment to pay back by hand.
+- **Migration** `20261218090000_order_uploaded_invoices` (operator request): adds the table `order_uploaded_invoices`
+  (invoice PDFs uploaded to an order by a store that invoices in its own accounting system). Existing rows are not
+  changed; the shop keeps issuing its own invoices until a store is switched to "invoicing": "external".
 
 ### Changes
 
@@ -734,6 +737,13 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   says the parcel waits for that payment. A paid order whose carrier has a ready label API (Packeta, Z-BOX) gets
   "Create parcel and label": one click plans the parcel and creates its label; if the carrier refuses, the parcel stays
   planned and the message says so.
+- **Invoices from the merchant's own accounting system (operator request).** Admin → Stores → "Invoices": a store set
+  to its own accounting system (`stores.json` `"invoicing": "external"`) issues no shop invoice, neither automatically
+  nor by "Issue invoice"; invoices already issued stay. The order detail takes the invoice number and its PDF, mails it
+  to the customer at once (default) or later ("Send to customer" / "Send again", with the time and address it went to),
+  and deletes a wrong upload. Uploading, sending and deleting take `orders.edit`; viewing the PDF takes order access. A
+  return refund through RMA still needs a shop invoice, so for such a store the credit note and refund are made in the
+  accounting system and paid by hand. The admin buttons and section headings have a livelier look.
 
 - **A return of cash-on-delivery goods follows its parcel (review round 34, medium 1–4).** Goods from a delivered
   parcel, whose cash the customer paid at the door, are paid back (IBAN, "Awaiting manual payout"); goods from a refused

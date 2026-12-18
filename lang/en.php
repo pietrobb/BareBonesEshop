@@ -658,6 +658,7 @@ return [
     'admin.email.tpl.core_drift_alert' => 'changed core files alert (merchant)',
     'admin.email.tpl.digital_delivery' => 'download links for digital goods',
     'admin.email.tpl.invoice_issued' => 'invoice issued',
+    'admin.email.tpl.invoice_uploaded' => 'uploaded invoice from your own accounting system',
     'admin.email.tpl.merchant_order_created' => 'new order (merchant)',
     'admin.email.tpl.merchant_order_paid' => 'order paid (merchant)',
     'admin.email.tpl.merchant_stock_low' => 'low stock (merchant)',

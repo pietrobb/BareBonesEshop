@@ -192,7 +192,7 @@ try {
         // Answer to a request the customer is looking at (the page says whether it went), or an admin resend shown in the admin.
         'AccountViewModel.php account_welcome', 'BackInStock.php back_in_stock_confirm', 'Customers.php account_password_reset',
         'Customers.php account_email_verification', 'GuestCheckoutAccount.php account_offer', 'GuestCheckoutAccount.php account_welcome',
-        'Orders.php invoice_issued',
+        'Orders.php invoice_issued', 'UploadedInvoices.php self::TEMPLATE',
         // To the merchant, not the customer.
         'IncidentMonitor.php merchant_incident', 'IncidentMonitor.php merchant_incident', 'MerchantNotifier.php $template', 'StockAlerts.php merchant_stock_low',
     ];

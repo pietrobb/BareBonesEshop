@@ -656,6 +656,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.email.tpl.core_drift_alert' => 'alert o zmienionych plikach rdzenia (sprzedawca)',
     'admin.email.tpl.digital_delivery' => 'linki do pobrania produktów cyfrowych',
     'admin.email.tpl.invoice_issued' => 'wystawiona faktura',
+    'admin.email.tpl.invoice_uploaded' => 'przesłana faktura z własnego systemu księgowego',
     'admin.email.tpl.merchant_order_created' => 'nowe zamówienie (sprzedawca)',
     'admin.email.tpl.merchant_order_paid' => 'opłacone zamówienie (sprzedawca)',
     'admin.email.tpl.merchant_stock_low' => 'niski stan magazynowy (sprzedawca)',

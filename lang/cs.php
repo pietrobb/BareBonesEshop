@@ -656,6 +656,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.email.tpl.core_drift_alert' => 'upozornění na změněné soubory jádra (obchodník)',
     'admin.email.tpl.digital_delivery' => 'odkazy ke stažení digitálního zboží',
     'admin.email.tpl.invoice_issued' => 'vystavená faktura',
+    'admin.email.tpl.invoice_uploaded' => 'nahraná faktura z vlastního fakturačního systému',
     'admin.email.tpl.merchant_order_created' => 'nová objednávka (obchodník)',
     'admin.email.tpl.merchant_order_paid' => 'zaplacená objednávka (obchodník)',
     'admin.email.tpl.merchant_stock_low' => 'nízká zásoba (obchodník)',

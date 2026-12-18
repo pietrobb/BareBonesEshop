@@ -8,6 +8,7 @@ function adminInvoicesExternal(): bool {
 
 /** "Issue invoice" posted for a store that invoices in its own accounting system: refused. */
 function uploadedInvoicesRefuseIssue(int $orderId): never {
+    Security::adminRequire('orders.edit');
     setFlash('err', I18n::t('admin.order.msg.invoice_external'));
     uploadedInvoicesBack($orderId);
 }

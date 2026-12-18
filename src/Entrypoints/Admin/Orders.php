@@ -978,7 +978,6 @@ function handleOrderEmailResend(): void {
 function handleOrderInvoiceIssue(): void {
     Security::adminRequire('orders.edit');
     $orderId = Security::int($_GET['id'] ?? 0);
-    if (function_exists('adminInvoicesExternal') && adminInvoicesExternal()) uploadedInvoicesRefuseIssue($orderId); // invoiced in the merchant's own accounting system
     // Same rule as the button: no invoice for an order that is not paid (InvoiceService::issue() refuses it too).
     $order = $orderId > 0 ? Orders::byId($orderId) : null;
     $unpaid = $order !== null && !InvoiceService::byOrderId($orderId) && !InvoiceService::canIssue($order);

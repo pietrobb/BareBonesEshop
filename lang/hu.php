@@ -656,6 +656,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.email.tpl.core_drift_alert' => 'figyelmeztetés módosított alapfájlokról (kereskedő)',
     'admin.email.tpl.digital_delivery' => 'letöltési hivatkozások digitális termékekhez',
     'admin.email.tpl.invoice_issued' => 'kiállított számla',
+    'admin.email.tpl.invoice_uploaded' => 'feltöltött számla a saját számlázó rendszerből',
     'admin.email.tpl.merchant_order_created' => 'új rendelés (kereskedő)',
     'admin.email.tpl.merchant_order_paid' => 'kifizetett rendelés (kereskedő)',
     'admin.email.tpl.merchant_stock_low' => 'alacsony készlet (kereskedő)',

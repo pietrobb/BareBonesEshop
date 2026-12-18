@@ -827,6 +827,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'admin.email.tpl.core_drift_alert' => 'alerta de archivos del núcleo modificados (comerciante)',
     'admin.email.tpl.digital_delivery' => 'enlaces de descarga de productos digitales',
     'admin.email.tpl.invoice_issued' => 'factura emitida',
+    'admin.email.tpl.invoice_uploaded' => 'factura subida desde su propio sistema de facturación',
     'admin.email.tpl.merchant_order_created' => 'nuevo pedido (comerciante)',
     'admin.email.tpl.merchant_order_paid' => 'pedido pagado (comerciante)',
     'admin.email.tpl.merchant_stock_low' => 'stock bajo (comerciante)',
