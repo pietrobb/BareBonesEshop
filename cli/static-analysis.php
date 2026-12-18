@@ -311,7 +311,7 @@ $architectureBudgets = [
     /* R66: withdrawal refund to an IBAN */ /* R71 (review round 30, medium 3): a statement IBAN not confirmed yet shows masked and marked (+5) */ /* R73 (R71 #18): a settled withdrawal and its return's state (+4) */ /* R76 (review round 34): a refused parcel's "came back" (RefusedParcel.php, +2, +1 in the page function) */ /* 2026-12 operator request: "Create parcel and label" and "mark the transfer received first" (+12, +2 in the page function, +1 coupling OfflinePaymentQueue) */ /* 2026-12-18 operator: a parcel shipped without a label gets "Create label" (+1, +1 in the page function) */ 'src/Entrypoints/Admin/Shipments.php' => ['lines' => 345, 'functions' => 11, 'max_function_lines' => 111, 'coupling' => 16],
     // R76 (review round 34, medium 2): "refused parcel came back" on a refused parcel opens the return of exactly its units.
     // 2026-12-18 operator: invoices of the merchant's own accounting system uploaded to the order as PDF and mailed (UploadedInvoices).
-    'src/Entrypoints/Admin/UploadedInvoices.php' => ['lines' => 172, 'functions' => 11, 'max_function_lines' => 52, 'coupling' => 7],
+    'src/Entrypoints/Admin/UploadedInvoices.php' => ['lines' => 173, 'functions' => 11, 'max_function_lines' => 52, 'coupling' => 7],
     'src/Entrypoints/Admin/RefusedParcel.php' => ['lines' => 40, 'functions' => 2, 'max_function_lines' => 13, 'coupling' => 6],
     // R11 H9: carrier label per parcel (create, COD amount from the order, carriers whose API is not connected) and the
     // cash on delivery of every parcel, shown also when no carrier API is connected.
