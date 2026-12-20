@@ -3599,7 +3599,7 @@ final class InvoiceService
     }
 
     /** Country whose national VAT act the exemption wording of a document language cites. */
-    private const NOTICE_LAW_COUNTRY = ['sk' => 'SK', 'cs' => 'CZ', 'pl' => 'PL', 'hu' => 'HU', 'de' => 'DE', 'es' => 'ES'];
+    private const NOTICE_LAW_COUNTRY = ['sk' => 'SK', 'cs' => 'CZ', 'pl' => 'PL', 'hu' => 'HU', 'de' => 'DE', 'es' => 'ES', 'ro' => 'RO'];
 
     /**
      * Text of the document's VAT notice (exemption / reverse charge wording), or null. The exemption is granted by
@@ -4023,6 +4023,28 @@ final class InvoiceService
                 'reverse_charge_services_note' => 'Inversión del sujeto pasivo (art. 196 Directiva 2006/112/CE)',
                 'credit_title' => 'Factura rectificativa n.º', 'reversal_title' => 'Anulación de rectificativa n.º', 'refers_to' => 'Rectifica la factura n.º', 'refers_to_issued_at' => 'Fecha de la factura', 'credit_total' => 'Total rectificado', 'refund' => 'Reembolso', 'cancellation' => 'Anulación de factura', 'credit_reversal' => 'Anulación de la factura rectificativa n.º', 'credit_correction' => 'Corrección de la factura rectificativa n.º', 'correction_reason' => 'Motivo de la rectificación', 'reason_return' => 'Devolución de mercancía', 'reason_refund' => 'Reducción del precio (reembolso)', 'reason_cancellation' => 'Cancelación del pedido', 'reason_correction' => 'Corrección de una factura rectificativa errónea', 'refund_method' => 'Forma de reembolso', 'refund_original' => 'al medio de pago original', 'refund_transfer' => 'por transferencia bancaria', 'discount' => 'Descuento',
                 'payment_fee' => 'Comisión de pago', 'rounding' => 'Redondeo', 'col_unit_net' => 'Precio unit. sin IVA', 'col_net_total' => 'Sin IVA',
+            ],
+            'ro' => [
+                'title' => 'Factura nr.', 'issued_at' => 'Data emiterii',
+                'delivery_date' => 'Data livrării', 'due_date' => 'Scadența',
+                'seller' => 'Vânzător', 'customer' => 'Cumpărător', 'delivery_address' => 'Adresa de livrare',
+                'col_item' => 'Articol', 'col_qty' => 'Cant.', 'col_unit_price' => 'Preț unitar',
+                'col_vat' => 'TVA', 'col_total' => 'Total',
+                'shipping' => 'Livrare',
+                'total_net' => 'Total fără TVA', 'total_vat' => 'Total TVA', 'total_gross' => 'Total de plată', 'total_paid' => 'Total (plătit)', 'paid_note' => 'Plătit – nu mai aveți nimic de plătit.',
+                'vat_recap' => 'Recapitularea TVA', 'col_net' => 'Baza', 'reverse_charge_note' => 'Livrare intracomunitară de bunuri scutită de TVA (art. 294 din Legea nr. 227/2015 privind Codul fiscal, art. 138 din Directiva 2006/112/CE)',
+                'export_note' => 'Export de bunuri scutit de TVA (art. 294 din Legea nr. 227/2015 privind Codul fiscal, art. 146 din Directiva 2006/112/CE)', 'non_vat_payer_note' => 'Vânzătorul nu este înregistrat în scopuri de TVA',
+                'payment_method' => 'Metoda de plată', 'iban' => 'IBAN', 'variable_symbol' => 'Referința plății',
+                'ico' => 'Nr. de înregistrare', 'dic' => 'CUI', 'ic_dph' => 'Cod de TVA', 'ic_dph_unverified' => 'neverificat în sistemul VIES',
+                'reverse_charge_note_eu' => 'Livrare intracomunitară de bunuri scutită de TVA (art. 138 din Directiva 2006/112/CE)', 'export_note_eu' => 'Export de bunuri scutit de TVA (art. 146 din Directiva 2006/112/CE)',
+                'reverse_charge_services_note' => 'Taxare inversă — TVA se plătește de către beneficiar (art. 196 din Directiva 2006/112/CE)',
+                'credit_title' => 'Factură de stornare nr.', 'reversal_title' => 'Anularea facturii de stornare nr.',
+                'refers_to' => 'Corectează factura nr.', 'refers_to_issued_at' => 'Data facturii', 'credit_total' => 'Total stornat', 'refund' => 'Rambursare', 'cancellation' => 'Anularea facturii', 'credit_reversal' => 'Anularea facturii de stornare nr.', 'credit_correction' => 'Corectarea facturii de stornare nr.', 'correction_reason' => 'Motivul corectării', 'reason_return' => 'Returnarea bunurilor', 'reason_refund' => 'Reducerea prețului (rambursare)', 'reason_cancellation' => 'Anularea comenzii', 'reason_correction' => 'Corectarea unei facturi de stornare eronate', 'refund_method' => 'Metoda de rambursare', 'refund_original' => 'pe instrumentul de plată inițial', 'refund_transfer' => 'prin transfer bancar',
+                'discount' => 'Reducere',
+                'payment_fee' => 'Taxă de plată',
+                'rounding' => 'Rotunjire',
+                'col_unit_net' => 'Preț unitar fără TVA',
+                'col_net_total' => 'Fără TVA',
             ],
             'en' => [
                 'title' => 'Invoice No.', 'issued_at' => 'Issue date',
