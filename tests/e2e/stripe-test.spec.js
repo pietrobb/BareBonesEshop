@@ -24,6 +24,7 @@ test('HTML card checkout opens a real Stripe test-mode Checkout session', async 
   await page.goto('/?page=checkout');
   await page.locator('input[name="name"]').fill('Stripe Test Customer');
   await page.locator('input[name="email"]').fill('stripe-test-e2e@example.test');
+  await page.locator('input[name="phone"]').fill('+421900000013');
   await page.locator('input[name="street"]').fill('Gateway 3');
   await page.locator('input[name="city"]').fill('Bratislava');
   await page.locator('input[name="zip"]').fill('81101');
