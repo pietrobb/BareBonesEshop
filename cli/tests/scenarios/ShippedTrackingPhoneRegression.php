@@ -13,11 +13,13 @@ $pdo->exec("INSERT INTO products (id, store_id, category_id, name, slug, sku, pr
     VALUES (97281, 'default', {$sttCategory}, 'STT book', 'stt-book', 'STT-BOOK', 'simple', 1500, 'eur', 'active', 20, 'deny')");
 $pdo->exec("INSERT INTO products (id, store_id, category_id, name, slug, sku, product_type, price, currency, status, stock)
     VALUES (97282, 'default', {$sttCategory}, 'STT ebook', 'stt-ebook', 'STT-EBOOK', 'digital', 500, 'eur', 'active', 100)");
+$pdo->exec("INSERT INTO digital_assets (sku, asset_key, label, storage_path, download_name, content_type, active)
+    VALUES ('STT-EBOOK', 'pdf', 'PDF', 'stt.pdf', 'stt.pdf', 'application/pdf', 1)");
 Warehouse::setStock($sttWarehouse, 'STT-BOOK', 20, 'count', 'test', 'stt-opening');
 Security::setRateDbForTesting(new PDO('sqlite::memory:'));
 $_SERVER['REQUEST_METHOD'] = 'POST';
-$_SESSION['csrf_token'] = 'stt-checkout';
 $sttCheckout = static function (int $productId, array $post, string $ip): array {
+    $_SESSION['csrf_token'] = 'stt-checkout'; // a placed order rotates the token
     Cart::clear();
     Cart::add($productId, null, 1);
     $_SERVER['REMOTE_ADDR'] = $ip;

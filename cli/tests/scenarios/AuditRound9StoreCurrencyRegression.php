@@ -127,7 +127,7 @@ try {
     $_SERVER['HTTP_HOST'] = 'localhost';
     $_SERVER['REMOTE_ADDR'] = '127.0.9.93';
     $_SESSION['csrf_token'] = 'r9c-checkout';
-    $_POST = ['csrf_token' => 'r9c-checkout', 'name' => 'R9C Kupující', 'email' => 'r9c-buyer@example.com', 'phone' => '', 'country' => 'CZ',
+    $_POST = ['csrf_token' => 'r9c-checkout', 'name' => 'R9C Kupující', 'email' => 'r9c-buyer@example.com', 'phone' => '+420 777 123 456', 'country' => 'CZ',
         'street' => 'Václavské nám. 1', 'city' => 'Praha', 'zip' => '11000', 'shipping_method' => 'gls', 'payment_method' => 'bank_transfer'];
     $r9cResult = apiCheckout();
     $_POST = [];
