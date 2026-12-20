@@ -20,6 +20,14 @@ class CheckoutService {
         return $field === '' ? [] : [$field => true];
     }
 
+    /**
+     * A phone is required for goods that travel (the carrier texts the delivery notice or pick-up code to it) unless the
+     * store's "checkout_phone" is "carrier": then only a carrier that needs one asks (home delivery). Downloads never.
+     */
+    public static function phoneRequired(): bool {
+        return (StoreContext::current()->config()['checkout_phone'] ?? 'physical') !== 'carrier';
+    }
+
     /** R72 (review round 31, low 16): a phone number is digits (at least six) with spaces, dashes, brackets, dots, a slash and a leading "+". */
     public static function phoneLooksValid(string $phone): bool {
         return preg_match('~^\+?[0-9 ()./-]+$~', $phone) === 1 && preg_match_all('/[0-9]/', $phone) >= 6;
