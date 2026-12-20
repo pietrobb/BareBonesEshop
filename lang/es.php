@@ -2462,6 +2462,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'checkout.error.email_required' => 'Introduzca su dirección de correo electrónico.',
     'checkout.error.email_invalid' => 'Introduzca una dirección de correo completa, por ejemplo jana@example.com.',
     'checkout.error.phone_invalid' => 'Introduzca el número de teléfono en cifras, por ejemplo +34 600 123 456.',
+    'checkout.error.phone_required' => 'Introduzca un número de teléfono: el transportista envía a él el aviso de entrega o el código de recogida.',
     'checkout.invoice_over_limit' => 'La compra con factura no está disponible: este pedido supera el crédito restante de su empresa ({credit}). Elija otro método de pago o contacte con la tienda.',
     'checkout.error.invalid_payment_method' => 'Seleccione un método de pago válido.',
     'checkout.error.no_available_items' => 'Ningún producto del carrito está disponible.',

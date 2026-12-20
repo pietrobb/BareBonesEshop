@@ -9,7 +9,7 @@ class CheckoutService {
         + OrderAddress::BILLING_FIELDS;
     /** HTML checkout fields a refusal code points at when the refusal names no field itself (aria-invalid + focus). */
     public const ERROR_FIELDS = ['checkout.error.name_required' => 'name', 'checkout.error.email_required' => 'email', 'checkout.error.email_invalid' => 'email',
-        'checkout.error.phone_invalid' => 'phone', 'checkout.error.phone_required_home' => 'phone', 'checkout.error.phone_country_home' => 'phone',
+        'checkout.error.phone_invalid' => 'phone', 'checkout.error.phone_required' => 'phone', 'checkout.error.phone_required_home' => 'phone', 'checkout.error.phone_country_home' => 'phone',
         'checkout.error.phone_invalid_home' => 'phone', 'checkout.error.address_required' => 'street', 'checkout.error.house_number_home' => 'street',
         'checkout.error.street_too_long_home' => 'street', 'checkout.error.city_too_long_home' => 'city', 'checkout.error.name_too_long_home' => 'name',
         'checkout.error.zip_invalid' => 'zip'];

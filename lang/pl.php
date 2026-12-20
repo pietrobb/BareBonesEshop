@@ -2517,6 +2517,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'checkout.error.email_required' => 'Podaj adres e-mail.',
     'checkout.error.email_invalid' => 'Podaj pełny adres e-mail, na przykład jana@example.com.',
     'checkout.error.phone_invalid' => 'Podaj numer telefonu cyframi, na przykład +48 600 123 456.',
+    'checkout.error.phone_required' => 'Podaj numer telefonu: przewoźnik wyśle na niego SMS o doręczeniu lub kod odbioru przesyłki.',
     'checkout.invoice_over_limit' => 'Zakup na fakturę nie jest dostępny: zamówienie przekracza pozostały limit kredytowy Twojej firmy ({credit}). Wybierz inną metodę płatności lub skontaktuj się ze sklepem.',
     'checkout.error.invalid_payment_method' => 'Wybierz prawidłową metodę płatności.',
     'checkout.error.no_available_items' => 'Żaden produkt w koszyku nie jest dostępny.',

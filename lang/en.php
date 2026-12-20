@@ -2538,6 +2538,7 @@ return [
     'checkout.error.email_required' => 'Enter your e-mail address.',
     'checkout.error.email_invalid' => 'Enter a complete e-mail address, for example jana@example.com.',
     'checkout.error.phone_invalid' => 'Enter the phone number in digits, for example +421 900 123 456.',
+    'checkout.error.phone_required' => 'Enter a phone number: the carrier texts the delivery notice or the pick-up code to it.',
     'checkout.invoice_over_limit' => 'Purchase on invoice is not offered: this order exceeds the credit your company has left ({credit}). Choose another payment method or contact the shop.',
     'checkout.error.invalid_payment_method' => 'Select a valid payment method.',
     'checkout.error.no_available_items' => 'No products in your cart are available.',

@@ -795,6 +795,10 @@ function checkoutExecute(array $input, ?array $runtimeConfig = null): array {
         $shippingMethod = 'digital';
     } elseif (trim((string)($input['street'] ?? '')) === '' || trim((string)($input['city'] ?? '')) === '' || trim((string)($input['zip'] ?? '')) === '') {
         return checkoutRefusal('checkout.error.address_required');
+    } elseif ($phone === '') {
+        // Goods that travel need a phone: the carrier texts the pick-up code (aeon.sk order 33 reached its Packeta
+        // point without one). An order of downloads only keeps it optional.
+        return checkoutRefusal('checkout.error.phone_required', 422, ['field' => 'phone']);
     } elseif (($zip = OrderAddress::postcode(trim(Security::str($input['zip'])), $country)) === null) {
         return checkoutRefusal('checkout.error.zip_invalid', 422, ['field' => 'zip']); // R58 (low N2): SK/CZ five digits
     } elseif (!array_key_exists($country, ShippingService::destinationCountries())) {

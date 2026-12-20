@@ -130,7 +130,7 @@ function renderCheckout(): string {
     [$freeLabel, $freeFeeLabel] = [$t('free_shipping'), $t('free')]; // a free payment fee is not "free shipping"
     if (in_array($placed['error_code'] ?? '', ['checkout.error.total_changed', 'checkout.error.vat_changed', 'checkout.error.cod_unavailable'], true)) $checkoutError .= ' ' . $t('total_price') . ': ' . $price($subtotal - $discount + $shipping + $paymentFee); // R35: on a phone the new total is far below the message; R36: also after a refused cash on delivery (pickup)
     return Template::render('storefront/checkout', [
-        'breadcrumbs' => $breadcrumbs, 'title' => $t('checkout_title'), 'csrf_token' => Security::csrfToken(), 'address_required' => !$quote['digital'],
+        'breadcrumbs' => $breadcrumbs, 'title' => $t('checkout_title'), 'csrf_token' => Security::csrfToken(), 'address_required' => !$quote['digital'], 'phone_required' => !$quote['digital'],
         'refresh_label' => $t('checkout.refresh'), 'recalculate_label' => $t('checkout.recalculate'), 'consents' => CheckoutService::consentsView($country, $cart, $posted ? ($_POST['consents'] ?? null) : null),
         'contact_label' => $t('contact'), 'name_label' => $t('name'), 'email_label' => $t('email'), 'phone_label' => $t('phone'),
         'address_label' => $t('address'), 'street_label' => $t('street'), 'city_label' => $t('city'), 'zip_label' => $t('zip'),

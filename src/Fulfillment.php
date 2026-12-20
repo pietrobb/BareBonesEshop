@@ -223,6 +223,11 @@ class Fulfillment {
         // The cash on delivery the parcel leaves with is recorded, so another parcel never collects it again (R11 H9).
         $order = Db::hasColumn('shipments', 'cod_amount') ? Orders::byId((int)$shipment['order_id']) : null;
         $cod = $order !== null ? ShippingService::parcelCodAmount($order, $shipmentId) : null;
+        // A parcel shipped without a number keeps the one its carrier label already wrote (aeon.sk order 33: "shipped"
+        // in the admin blanked the Packeta number). A number given now replaces carrier, number and link together.
+        if ($trackingNumber === null && $trackingUrl === null && ($carrier === null || $carrier === $shipment['carrier'])) {
+            [$carrier, $trackingNumber, $trackingUrl] = [$shipment['carrier'] ?? null, $shipment['tracking_number'] ?? null, $shipment['tracking_url'] ?? null];
+        }
         $db->prepare("UPDATE shipments SET status = 'shipped', carrier = :carrier,
                 tracking_number = :tracking, tracking_url = :url, shipped_at = " . Db::now() . ", updated_at = " . Db::now()
                 . ($cod !== null ? ', cod_amount = COALESCE(cod_amount, :cod)' : '') . "
