@@ -35,6 +35,13 @@ if (function_exists('posix_kill')) {
     }
 }
 copy(dirname(TEST_CLI_DIR) . '/' . DataOverrides::STORES_EXAMPLE, TEST_DATA_DIR . '/stores.json');
+// The suite's checkouts predate the phone required for physical goods (2026-12-20): its stores ask for one only where the
+// carrier needs it; ShippedTrackingPhoneRegression covers the default.
+(static function (): void {
+    $stores = json_decode((string)file_get_contents(TEST_DATA_DIR . '/stores.json'), true);
+    foreach (array_keys($stores['stores'] ?? []) as $id) $stores['stores'][$id]['checkout_phone'] = 'carrier';
+    file_put_contents(TEST_DATA_DIR . '/stores.json', json_encode($stores, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+})();
 DataOverrides::isolateSuiteForTesting(TEST_DATA_DIR);
 // R17: the suite and every process it starts read this copy of config.php (AppConfig::path), with the developer's
 // extensions, outbound webhooks, mail/ERP/carrier providers and gateway keys taken out: an enabled extension broke

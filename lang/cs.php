@@ -2517,6 +2517,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'checkout.error.email_required' => 'Zadejte e-mailovou adresu.',
     'checkout.error.email_invalid' => 'Zadejte úplnou e-mailovou adresu, například jana@example.com.',
     'checkout.error.phone_invalid' => 'Zadejte telefonní číslo číslicemi, například +420 601 123 456.',
+    'checkout.error.phone_required' => 'Zadejte telefonní číslo: dopravce na něj pošle SMS o doručení nebo kód k vyzvednutí zásilky.',
     'checkout.invoice_over_limit' => 'Nákup na fakturu není k dispozici: objednávka přesahuje zbývající úvěr vaší firmy ({credit}). Zvolte jinou platbu nebo kontaktujte obchod.',
     'checkout.error.invalid_payment_method' => 'Vyberte platný způsob platby.',
     'checkout.error.no_available_items' => 'V košíku nejsou žádné dostupné produkty.',

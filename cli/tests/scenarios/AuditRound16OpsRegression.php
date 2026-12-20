@@ -16,7 +16,10 @@ $r16oFail = static function (string $what, Throwable $e): void {
 $r16oInstalled = (string)((require AppConfig::path($r16oApp))['private_runtime_dir'] ?? '');
 assert_true(DataOverrides::dir() === str_replace('\\', '/', TEST_DATA_DIR) && DataOverrides::dir() !== rtrim(str_replace('\\', '/', $r16oInstalled), '/'),
     'R16 ops tests: the suite reads its own data directory, not config.php\'s private_runtime_dir (was: the installed stores.json hid every sample store)');
-assert_equals((string)file_get_contents($r16oApp . '/stores.example.json'), (string)file_get_contents(DataOverrides::storesPath()),
+// TestHarness sets "checkout_phone": "carrier" on every store (the suite's checkouts predate the phone for physical goods).
+$r16oSuiteStores = json_decode((string)file_get_contents(DataOverrides::storesPath()), true);
+foreach (array_keys($r16oSuiteStores['stores'] ?? []) as $r16oId) unset($r16oSuiteStores['stores'][$r16oId]['checkout_phone']);
+assert_equals(json_decode((string)file_get_contents($r16oApp . '/stores.example.json'), true), $r16oSuiteStores,
     'R16 ops tests: the suite\'s stores.json is the shipped stores.example.json');
 DataOverrides::setDirForTesting($r16oRoot . '/scenario-data');
 DataOverrides::setDirForTesting(null);

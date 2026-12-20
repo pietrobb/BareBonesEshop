@@ -744,6 +744,14 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   and deletes a wrong upload. Uploading, sending and deleting take `orders.edit`; viewing the PDF takes order access. A
   return refund through RMA still needs a shop invoice, so for such a store the credit note and refund are made in the
   accounting system and paid by hand. The admin buttons and section headings have a livelier look.
+- **Checkout requires a phone for physical goods (operator request).** The carrier texts the delivery notice or the
+  pick-up code to it; up to now only home delivery asked, so a parcel to a pick-up point or Z-BOX could come without
+  one and got no text. An order of downloads only keeps the phone optional. A store may keep the old behaviour with
+  `stores.json` `"checkout_phone": "carrier"` (only a carrier that needs a phone asks). Existing orders and labels
+  are not changed. JSON clients of `/api/v1` checkout get `checkout.error.phone_required` (field `phone`).
+- **A parcel shipped without a number keeps its label's.** Setting the order to "shipped" after its carrier label was
+  created blanked the parcel's carrier and tracking number (Admin → Shipments showed none; the shipped e-mail kept the
+  number only through the order). A number given when shipping still replaces carrier, number and link together.
 
 - **A return of cash-on-delivery goods follows its parcel (review round 34, medium 1–4).** Goods from a delivered
   parcel, whose cash the customer paid at the door, are paid back (IBAN, "Awaiting manual payout"); goods from a refused

@@ -2517,6 +2517,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'checkout.error.email_required' => 'Adja meg az e-mail-címét.',
     'checkout.error.email_invalid' => 'Adjon meg teljes e-mail-címet, például jana@example.com.',
     'checkout.error.phone_invalid' => 'A telefonszámot számjegyekkel adja meg, például +36 30 123 4567.',
+    'checkout.error.phone_required' => 'Adjon meg telefonszámot: a futár erre küldi a kézbesítési értesítést vagy az átvételi kódot.',
     'checkout.invoice_over_limit' => 'A számlás vásárlás nem érhető el: a rendelés meghaladja cége fennmaradó hitelkeretét ({credit}). Válasszon másik fizetési módot, vagy forduljon a bolthoz.',
     'checkout.error.invalid_payment_method' => 'Válasszon érvényes fizetési módot.',
     'checkout.error.no_available_items' => 'A kosárban nincs elérhető termék.',

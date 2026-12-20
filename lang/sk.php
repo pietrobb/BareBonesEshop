@@ -2547,6 +2547,7 @@ return [
     'checkout.error.email_required' => 'Zadajte e-mailovú adresu.',
     'checkout.error.email_invalid' => 'Zadajte úplnú e-mailovú adresu, napríklad jana@example.com.',
     'checkout.error.phone_invalid' => 'Zadajte telefónne číslo číslicami, napríklad +421 900 123 456.',
+    'checkout.error.phone_required' => 'Zadajte telefónne číslo: dopravca naň pošle SMS o doručení alebo kód na vyzdvihnutie zásielky.',
     'checkout.invoice_over_limit' => 'Nákup na faktúru nie je k dispozícii: objednávka presahuje zostávajúci úver vašej firmy ({credit}). Zvoľte inú platbu alebo kontaktujte obchod.',
     'checkout.error.invalid_payment_method' => 'Vyberte platný spôsob platby.',
     'checkout.error.no_available_items' => 'V košíku nie sú žiadne dostupné produkty.',

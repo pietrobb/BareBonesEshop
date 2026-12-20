@@ -2517,6 +2517,7 @@ return array_replace(require __DIR__ . '/en.php', [
     'checkout.error.email_required' => 'Bitte geben Sie Ihre E-Mail-Adresse ein.',
     'checkout.error.email_invalid' => 'Bitte geben Sie eine vollständige E-Mail-Adresse ein, z. B. jana@example.com.',
     'checkout.error.phone_invalid' => 'Bitte geben Sie die Telefonnummer in Ziffern ein, z. B. +43 660 123 4567.',
+    'checkout.error.phone_required' => 'Bitte geben Sie eine Telefonnummer an: Der Zusteller sendet darauf die Zustell-SMS bzw. den Abholcode.',
     'checkout.invoice_over_limit' => 'Kauf auf Rechnung wird nicht angeboten: Diese Bestellung übersteigt das verbleibende Kreditlimit Ihres Unternehmens ({credit}). Wählen Sie eine andere Zahlungsart oder kontaktieren Sie den Shop.',
     'checkout.error.invalid_payment_method' => 'Wählen Sie eine gültige Zahlungsart.',
     'checkout.error.no_available_items' => 'Keines der Produkte im Warenkorb ist verfügbar.',

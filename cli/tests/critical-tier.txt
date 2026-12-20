@@ -83,3 +83,4 @@ AuditRound68OpsRegression.php   # R68: the worker's daily backup and GDPR retent
 AuditStorefrontCoreRegression.php
 AuditSuiteProgressRegression.php
 UploadedInvoicesRegression.php   # invoices from the merchant's own accounting system: no shop invoice, PDF uploaded to the order and mailed
+ShippedTrackingPhoneRegression.php   # a parcel shipped from the order status keeps its label's number; physical goods require a phone at checkout 
