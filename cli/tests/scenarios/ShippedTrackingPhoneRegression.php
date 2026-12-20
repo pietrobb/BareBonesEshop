@@ -47,7 +47,7 @@ try {
         'Phone: a parcel to a pick-up point without a phone is refused at the phone field (was: placed, Packeta sent no pick-up code by text)');
     assert_true(CheckoutService::invalidFields(['error_code' => 'checkout.error.phone_required']) === ['phone' => true],
         'Phone: the HTML checkout marks and focuses the phone field');
-    $sttEbook = $sttCheckout(97282, ['email' => 'stt-ebook@example.com'], '127.0.7.82');
+    $sttEbook = $sttCheckout(97282, ['email' => 'stt-ebook@example.com', 'shipping_method' => 'digital', 'consents' => ['digital_delivery' => true]], '127.0.7.82');
     assert_true((int)($sttEbook['order_id'] ?? 0) > 0, 'Phone: an order of downloads only is placed without a phone: ' . json_encode($sttEbook['error_code'] ?? null));
     foreach (['cs', 'de', 'en', 'es', 'hu', 'pl', 'sk'] as $sttLang) {
         $sttLangFile = require dirname(TEST_CLI_DIR) . "/lang/{$sttLang}.php";
@@ -96,11 +96,14 @@ try {
     MailService::useAdapter(new LogMail(['log_file' => test_fixture_path('stt-mail') . '/emails.log']));
     WorkerJobs::handleEmailSend(['template' => 'order_shipped', 'to' => 'stt-buyer@example.com', 'order_id' => $sttOrder], []);
     assert_true(str_contains((string)(LogMail::lastCaptured()['html'] ?? ''), 'Z4158696262'), 'Tracking: the shipped e-mail carries the label\'s number');
-    // A number typed when shipping still replaces carrier, number and link together.
-    $pdo->prepare("UPDATE shipments SET status = 'planned' WHERE id = ?")->execute([$sttShipment]);
-    $pdo->prepare("UPDATE shipment_items SET status = 'planned' WHERE shipment_id = ?")->execute([$sttShipment]);
-    Fulfillment::ship($sttShipment, 'GLS', '6100 12');
-    $sttRow = $pdo->query("SELECT carrier, tracking_number FROM shipments WHERE id = {$sttShipment}")->fetch(PDO::FETCH_ASSOC);
+    // A number typed when shipping still sets carrier and number (a second parcel: shipping one twice would deduct stock twice).
+    $sttTyped = (int)($sttCheckout(97281, $sttParcel + ['email' => 'stt-typed@example.com', 'phone' => '+421 900 123 457'], '127.0.7.85')['order_id'] ?? 0);
+    $pdo->prepare("UPDATE orders SET status = 'processing', payment_status = 'paid' WHERE id = ?")->execute([$sttTyped]);
+    Fulfillment::planOrder($sttTyped);
+    $sttTypedShipment = (int)$pdo->query("SELECT id FROM shipments WHERE order_id = {$sttTyped} ORDER BY id LIMIT 1")->fetchColumn();
+    $pdo->prepare("UPDATE shipments SET carrier = 'packeta', tracking_number = 'Z0000000001' WHERE id = ?")->execute([$sttTypedShipment]);
+    Fulfillment::ship($sttTypedShipment, 'GLS', '6100 12');
+    $sttRow = $pdo->query("SELECT carrier, tracking_number FROM shipments WHERE id = {$sttTypedShipment}")->fetch(PDO::FETCH_ASSOC);
     assert_equals(['GLS', '6100 12'], [$sttRow['carrier'] ?? null, $sttRow['tracking_number'] ?? null], 'Tracking: a number given when shipping replaces the label\'s');
 } catch (Throwable $e) {
     $sttFail('shipped parcel', $e);
