@@ -94,6 +94,8 @@ final class ManualOrder {
         if ($billing['error_code'] !== null) return self::refusal((string)$billing['error_code']);
         $priced = self::priced($lines, $buyer, $customerId, null, $locale);
         if (isset($priced['error'])) return self::refusal($priced['error'], (string)($priced['detail'] ?? ''));
+        // As checkout: the address of an order of downloads only is the one it is invoiced to.
+        if ($priced['shipping_method'] === 'digital') $billing['address'] ??= OrderAddress::billingOfDownloads($buyer, $name, (string)$priced['address']['country']);
         if ($billing['address'] !== null) {
             $billing['address'] += array_intersect_key($priced['address'], array_flip(OrderAddress::COMPANY_KEYS));
             $priced['address'] = array_diff_key($priced['address'], array_flip(OrderAddress::COMPANY_KEYS));

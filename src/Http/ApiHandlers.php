@@ -962,6 +962,9 @@ function checkoutExecute(array $input, ?array $runtimeConfig = null): array {
     // Attach logged-in customer_id if a session is active (guest checkout keeps customer_id=null)
     Security::sessionStart();
 
+    // Nothing is delivered for downloads: the address typed is the one the invoice is issued to (was: dropped).
+    if ($digitalOnly) $billing['address'] ??= OrderAddress::billingOfDownloads($input, $name, $country);
+
     $customer = [
         'customer_id'    => $loggedInCustomerId,
         'consents' => $submittedConsents,
