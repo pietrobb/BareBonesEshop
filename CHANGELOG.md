@@ -744,6 +744,10 @@ Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup
   that language's alphabet. Until now most European countries were in their own language ("Hrvatska", "Ελλάδα") and the
   others in English ("Chad") on the same list. Which countries a shop offers does not change. The names are in
   `lang/countries/<locale>.php`; a language without that file uses English.
+- **The address of an order of downloads is on its invoice (found on the guitar.sk shop).** The street, city and postcode
+  typed in the checkout for a cart of downloads only were not stored, so the invoice named the buyer or the company
+  without an address. They are now the billing address of the order: on the invoice, in the confirmation, the account and
+  the admin; the same for an order entered in the admin. The address stays optional. Orders placed before are not changed.
 - **Static pages in the sitemap (request of the guitar.sk shop).** `sitemap_extra` in config.php lists local paths of pages next to
   the shop that are not CMS pages (`['/demo/']`); `/sitemap.xml` has each once, without language versions. Empty by
   default; an entry that is not a plain local path is left out.

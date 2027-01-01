@@ -36,6 +36,10 @@ if ($phase === 'setup') {
         ->execute(['default', $cat, 'R31B-SKU', 'r31b-product', 'R31B Product', 2000, 50, 'active']);
     $warehouse = (int)$db->query('SELECT id FROM warehouses WHERE is_default = 1 ORDER BY id LIMIT 1')->fetchColumn();
     $db->prepare('INSERT INTO warehouse_stock (warehouse_id, sku, qty, reserved) VALUES (?, ?, 50, 0)')->execute([$warehouse, 'R31B-SKU']);
+    $db->prepare('INSERT INTO products (store_id, category_id, sku, slug, name, product_type, price, stock, status, inventory_policy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        ->execute(['default', $cat, 'R31B-FILE', 'r31b-file', 'R31B File', 'downloadable', 2000, 0, 'active', 'continue']);
+    $db->exec("INSERT INTO digital_assets (sku, asset_key, label, storage_path, download_name, content_type, download_limit, expiry_seconds, active)
+        VALUES ('R31B-FILE', 'pdf', 'PDF', 'r31b.pdf', 'r31b.pdf', 'application/pdf', 2, 3600, 1)");
     $db->prepare("INSERT INTO customers (store_id, email, password_hash, name, phone, status) VALUES ('default', ?, ?, ?, ?, 'active')")
         ->execute(['r31b-member@example.test', 'r31b-hash-member', 'R31B Member', '+421900000031']);
     exit(0);
@@ -53,11 +57,12 @@ ini_set('session.use_cookies', '0');
 session_save_path($dir . '/sessions');
 session_start();
 $_SESSION = [];
-$_SERVER['REMOTE_ADDR'] = '127.0.31.2';
+$digital = str_starts_with($action, 'digital_');
+$_SERVER['REMOTE_ADDR'] = $digital ? '127.0.31.3' : '127.0.31.2';
 $_SERVER['HTTP_HOST'] = 'shop.example';
 $_SERVER['REQUEST_URI'] = '/index.php?page=checkout';
 Bootstrap::initLocale('/index.php');
-Cart::add((int)$db->query("SELECT id FROM products WHERE sku = 'R31B-SKU'")->fetchColumn(), null, 1);
+Cart::add((int)$db->query("SELECT id FROM products WHERE sku = '" . ($digital ? 'R31B-FILE' : 'R31B-SKU') . "'")->fetchColumn(), null, 1);
 $member = $db->query("SELECT id, password_hash FROM customers WHERE email = 'r31b-member@example.test'")->fetch();
 if (str_starts_with($action, 'member')) {
     $_SESSION += ['customer_id' => (int)$member['id'], 'customer_last_seen' => time(), 'customer_auth_hash' => hash('sha256', (string)$member['password_hash'])];
@@ -68,7 +73,7 @@ if ($action === 'invoice') {
     $all = $orders();
     $byName = static fn(string $name): int => (int)(array_values(array_filter($all, static fn(array $o): bool => $o['customer_name'] === $name))[0]['id'] ?? 0);
     $out = [];
-    foreach (['billed' => 'R31B Billed', 'same' => 'R31B Same'] as $key => $name) {
+    foreach (['billed' => 'R31B Billed', 'same' => 'R31B Same', 'digital' => 'R31B Digital'] as $key => $name) {
         // Invoices are issued only for paid orders (InvoiceService::canIssue).
         $db->prepare("UPDATE orders SET status = 'paid', payment_status = 'paid' WHERE id = ?")->execute([$byName($name)]);
         $invoice = InvoiceService::issue($byName($name));
@@ -84,7 +89,7 @@ if ($action === 'surfaces') {
     $all = $orders();
     $byName = static fn(string $name): int => (int)(array_values(array_filter($all, static fn(array $o): bool => $o['customer_name'] === $name))[0]['id'] ?? 0);
     $out = [];
-    foreach (['billed' => 'R31B Billed', 'same' => 'R31B Same'] as $key => $name) {
+    foreach (['billed' => 'R31B Billed', 'same' => 'R31B Same', 'digital' => 'R31B Digital'] as $key => $name) {
         $order = Orders::byId($byName($name));
         $vars = OrderAddress::mailVars($order, 'sk');
         $summary = AccountViewModel::orderSummary($order, []);
@@ -110,6 +115,14 @@ if ($action === 'manual' || $action === 'manual_missing') {
     $create = ManualOrder::create(ManualOrder::parseLines('R31B-SKU 1')['lines'], $buyer, false);
     $result(['output' => json_encode($create), 'new_orders' => array_slice($orders(), $before)]);
 }
+if ($action === 'manual_digital') {
+    $before = count($orders());
+    $create = ManualOrder::create(ManualOrder::parseLines('R31B-FILE 1')['lines'], ['name' => 'R31B Manual File', 'email' => 'r31b-manual-file@example.test', 'country' => 'SK',
+        'street' => 'Ručná 3', 'city' => 'Bratislava', 'zip' => '811 01', 'shipping_method' => 'digital', 'payment_method' => 'bank_transfer', 'locale' => 'sk',
+        'company' => 'R31B Firma s.r.o.', 'ico' => '27082440'], false);
+    $edit = ManualOrder::editItems((int)($create['order_id'] ?? 0), ManualOrder::parseLines('R31B-FILE 2')['lines']);
+    $result(['output' => json_encode(['create' => $create, 'edit' => $edit]), 'new_orders' => array_slice($orders(), $before)]);
+}
 if ($action === 'addresses') {
     $result(['output' => json_encode($db->query("SELECT type, name, company, vat_id, street, city, zip, country FROM customer_addresses ORDER BY id")->fetchAll())]);
 }
@@ -125,7 +138,15 @@ if ($action === 'core_json') {
         + array_diff_key($typed, ['checkout' => 1, 'csrf_token' => 1]) + ['payment_method' => $typed['payment'] ?? ''], $config);
     $result(['output' => json_encode($run), 'new_orders' => array_values(array_filter($orders(), static fn(array $o): bool => $o['customer_name'] === 'R31B Json'))]);
 }
+if ($digital) {
+    $file = ['shipping_method' => 'digital', 'payment' => 'bank_transfer',
+        'consents' => array_fill_keys(array_keys(CheckoutService::consentDefinitions('SK', Cart::enriched()['items'])), '1')] + $typed;
+}
 [$method, $post] = match ($action) {
+    'digital_typed' => ['POST', ['name' => 'R31B Digital', 'street' => 'Súborová 5', 'zip' => '811 01'] + $company + $file],
+    'digital_partial' => ['POST', ['name' => 'R31B Partial', 'street' => "\u{200B}", 'zip' => ''] + $file],
+    'digital_blank' => ['POST', ['name' => 'R31B Blank', 'street' => '', 'city' => '', 'zip' => ''] + $company + $file],
+    'digital_billed' => ['POST', ['name' => 'R31B File Billed'] + $company + $billing + $file],
     'guest_get', 'member_get' => ['GET', []],
     'guest_refresh' => ['POST', ['checkout_refresh' => '1'] + $typed],
     'guest_refresh_billing' => ['POST', ['checkout_refresh' => '1'] + $billing + $typed],
@@ -254,6 +275,29 @@ try {
             && $r31bValue($form, 'street') === 'Doručovacia 1' && $r31bValue($form, 'company') === 'R31B Firma s.r.o.' && str_contains($form, 'name="saved_billing_address"'),
             "{$l}: the next form starts with the saved delivery and billing addresses");
 
+        // guitar.sk 2027-01-01: the address typed for an order of downloads only was dropped and missing on the invoice.
+        $r31bFile = static function (string $action) use ($r31bDo): array {
+            [$label, $r] = $r31bDo($action);
+            $row = $r['new_orders'][0] ?? [];
+            return [$label . ' (' . count($r['new_orders']) . ' order, ' . json_encode($row, JSON_UNESCAPED_UNICODE) . ')', json_decode((string)($row['shipping_addr'] ?? ''), true), json_decode((string)($row['billing_addr'] ?? ''), true), $r];
+        };
+        $r31bNowhere = ['street' => '', 'city' => '', 'zip' => '', 'country' => 'SK'];
+        $r31bFirm = ['company' => 'R31B Firma s.r.o.', 'ico' => '27082440', 'dic' => 'CZ27082440'];
+        [$l, $r31bShipping, $r31bBilling] = $r31bFile('digital_typed');
+        assert_equals([$r31bNowhere, ['name' => 'R31B Digital', 'street' => 'Súborová 5', 'city' => 'Bratislava', 'zip' => '81101', 'country' => 'SK'] + $r31bFirm], [$r31bShipping, $r31bBilling],
+            "{$l}: the address typed for downloads is the billing address, with the company; nothing is delivered anywhere");
+        [$l, $r31bShipping, $r31bBilling] = $r31bFile('digital_partial');
+        assert_equals([$r31bNowhere, ['name' => 'R31B Partial', 'street' => '', 'city' => 'Bratislava', 'zip' => '', 'country' => 'SK']], [$r31bShipping, $r31bBilling],
+            "{$l}: the address of downloads is optional, so a part of it is kept and the order is placed");
+        [$l, $r31bShipping, $r31bBilling] = $r31bFile('digital_blank');
+        assert_equals([$r31bNowhere + $r31bFirm, null], [$r31bShipping, $r31bBilling], "{$l}: without an address the order is stored as before");
+        [$l, $r31bShipping, $r31bBilling] = $r31bFile('digital_billed');
+        assert_equals([$r31bNowhere, 'Fakturačná 9', 'CZ'], [$r31bShipping, $r31bBilling['street'] ?? null, $r31bBilling['country'] ?? null], "{$l}: a billing address given apart wins");
+        [$l, $r31bShipping, $r31bBilling, $r] = $r31bFile('manual_digital');
+        $r31bManual = json_decode((string)$r['output'], true) ?: [];
+        assert_true(!empty($r31bManual['create']['ok']) && !empty($r31bManual['edit']['ok']) && $r31bShipping === $r31bNowhere && ($r31bBilling['street'] ?? '') === 'Ručná 3'
+            && ($r31bBilling['zip'] ?? '') === '81101' && ($r31bBilling['ico'] ?? '') === '27082440', "{$l}: an admin order of downloads keeps the address too and can be edited (" . json_encode($r31bManual) . ')');
+
         [$l, $r] = $r31bDo('invoice');
         $r31bInvoice = json_decode((string)$r['output'], true) ?: [];
         $r31bBilled = $r31bInvoice['billed'] ?? [];
@@ -269,8 +313,16 @@ try {
             && !array_key_exists('delivery', $r31bSame),
             "{$l}: an order without a billing address is invoiced to the delivery address as before (" . json_encode($r31bSame) . ')');
 
+        $r31bFileInvoice = $r31bInvoice['digital'] ?? [];
+        assert_true(($r31bFileInvoice['name'] ?? '') === 'R31B Digital' && ($r31bFileInvoice['street'] ?? '') === 'Súborová 5' && ($r31bFileInvoice['city'] ?? '') === 'Bratislava'
+            && ($r31bFileInvoice['zip'] ?? '') === '81101' && ($r31bFileInvoice['company'] ?? '') === 'R31B Firma s.r.o.' && !array_key_exists('delivery', $r31bFileInvoice),
+            "{$l}: an order of downloads is invoiced to the address typed, without a delivery address (" . json_encode($r31bFileInvoice) . ')');
+
         [$l, $r] = $r31bDo('surfaces');
         $r31bSurf = json_decode((string)$r['output'], true) ?: [];
+        $r31bFileMail = (string)($r31bSurf['digital']['mail'] ?? '');
+        assert_true(str_contains($r31bFileMail, '<h3>Fakturačná adresa</h3>') && str_contains($r31bFileMail, 'Súborová 5<br>') && !str_contains($r31bFileMail, '<h3>Doručovacia adresa</h3>'),
+            "{$l}: the confirmation of downloads names the billing address and no delivery address");
         $r31bB = $r31bSurf['billed'] ?? [];
         $r31bS = $r31bSurf['same'] ?? [];
         $r31bHas = static fn(array $lines, string ...$parts): bool => array_diff($parts, $lines) === [];

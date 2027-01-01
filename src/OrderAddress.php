@@ -134,6 +134,20 @@ final class OrderAddress
         return ['address' => $address, 'error' => null, 'error_code' => null];
     }
 
+    /**
+     * The billing address of an order of downloads only that is not billed apart: the address typed in the main fields.
+     * It is optional there, so a part of it is kept as typed; null when none was given.
+     * @return ?array<string,string>
+     */
+    public static function billingOfDownloads(array $input, string $name, string $country): ?array
+    {
+        $text = static fn(string $key): string => mb_substr(Security::typedText((string)preg_replace('/[\x00-\x1F\x7F]+/', ' ', Security::str($input[$key] ?? ''))), 0, self::BILLING_FIELDS['billing_' . $key]);
+        $address = ['street' => $text('street'), 'city' => $text('city'), 'zip' => $text('zip')];
+        if (implode('', $address) === '') return null;
+        $address['zip'] = self::postcode($address['zip'], $country) ?? $address['zip'];
+        return ['name' => $name] + $address + ['country' => $country];
+    }
+
     /** R58: countries whose postcode postcode() checks: five digits ("811 01"). */
     private const FIVE_DIGIT_POSTCODES = ['SK', 'CZ'];
 
