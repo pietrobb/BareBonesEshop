@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Romanian shop language.** The storefront, admin, e-mails, installer and invoice texts are now available in Romanian (`ro`); a Romanian install starts with Romania, the Europe/Bucharest time zone and EUR. Contributed by @laci141.
+
 ### Upgrade notes (2.1.2 → 2.1.3)
 
 Run `php cli/update.php doctor --package=...` before `apply`, and `php cli/setup.php doctor` after it.

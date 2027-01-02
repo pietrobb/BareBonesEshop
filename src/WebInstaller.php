@@ -221,6 +221,7 @@ final class WebInstaller
     public const LOCALE_DEFAULTS = [
         'sk' => ['SK', 'Europe/Bratislava', 'eur'], 'cs' => ['CZ', 'Europe/Prague', 'czk'], 'pl' => ['PL', 'Europe/Warsaw', 'pln'],
         'hu' => ['HU', 'Europe/Budapest', 'huf'], 'de' => ['DE', 'Europe/Berlin', 'eur'], 'es' => ['ES', 'Europe/Madrid', 'eur'],
+        'ro' => ['RO', 'Europe/Bucharest', 'eur'],
         // R54 (review round 19, UX): English names no country, so the merchant picks it (was: the Slovak example store).
         'en' => ['', 'UTC', 'eur'],
     ];
@@ -476,7 +477,7 @@ final class WebInstaller
     /** Currencies the installer offers for the shop (those of the sample stores; price formats and EUR rates exist). */
     public const CURRENCIES = ['eur' => 'EUR (€)', 'czk' => 'CZK (Kč)', 'pln' => 'PLN (zł)', 'huf' => 'HUF (Ft)', 'usd' => 'USD ($)'];
 
-    public const LOCALES = ['en' => 'English', 'sk' => 'Slovenčina', 'cs' => 'Čeština', 'de' => 'Deutsch', 'pl' => 'Polski', 'hu' => 'Magyar', 'es' => 'Español'];
+    public const LOCALES = ['en' => 'English', 'sk' => 'Slovenčina', 'cs' => 'Čeština', 'de' => 'Deutsch', 'pl' => 'Polski', 'hu' => 'Magyar', 'es' => 'Español', 'ro' => 'Română'];
 
     /**
      * R38 UX: the installer was English only. Its language is the one picked from the language links (?lang=, kept in

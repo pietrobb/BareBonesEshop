@@ -233,7 +233,7 @@ class StoreContext {
     public function sellerCountry(): string { return SellerLegal::country($this->sellerLegal()); }
 
     /** Countries of the store languages that name one country (en, de and es are spoken in several). */
-    private const LOCALE_COUNTRY = ['sk' => 'SK', 'cs' => 'CZ', 'pl' => 'PL', 'hu' => 'HU'];
+    private const LOCALE_COUNTRY = ['sk' => 'SK', 'cs' => 'CZ', 'pl' => 'PL', 'hu' => 'HU', 'ro' => 'RO'];
 
     /**
      * R50 (review round 20, medium): the country a store sells to by default (checkout, manual orders): its own "country",
